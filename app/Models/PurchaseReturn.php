@@ -25,6 +25,8 @@ class PurchaseReturn extends Model
         'total_amount',
         'tax_amount',
         'status',
+        'refund_status',
+        'document',
         'notes',
     ];
 

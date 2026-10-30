@@ -43,6 +43,11 @@ class SaleController extends Controller
                 'branch:id,name',
                 'warehouse:id,name',
                 'user:id,name',
+                'lines.product:id,name,sku,barcode',
+                'lines.variation:id,name,sku',
+                'payments.paymentMethod:id,name',
+                'payments.treasury:id,name',
+                'payments.bankAccount:id,bank_name,account_number',
             ])
             ->withCount('lines');
 
@@ -111,13 +116,20 @@ class SaleController extends Controller
             $branchesQuery->where('id', $user->branch_id);
         }
 
+        $paymentMethods = PaymentMethod::where('is_active', true)->select('id', 'name', 'type')->get();
+        $treasuries     = Treasury::where('is_active', true)->select('id', 'name', 'branch_id')->get();
+        $bankAccounts   = BankAccount::where('is_active', true)->select('id', 'bank_name', 'account_number')->get();
+
         return Inertia::render('Sales/Index', [
-            'sales'      => $sales,
-            'filters'    => $request->only(['branch_id', 'warehouse_id', 'contact_id', 'status', 'payment_status', 'search', 'date_from', 'date_to', 'per_page']),
-            'metrics'    => $metrics,
-            'branches'   => $branchesQuery->get(),
-            'warehouses' => Warehouse::select('id', 'name', 'branch_id')->get(),
-            'customers'  => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name', 'phone')->get(),
+            'sales'          => $sales,
+            'filters'        => $request->only(['branch_id', 'warehouse_id', 'contact_id', 'status', 'payment_status', 'search', 'date_from', 'date_to', 'per_page']),
+            'metrics'        => $metrics,
+            'branches'       => $branchesQuery->get(),
+            'warehouses'     => Warehouse::select('id', 'name', 'branch_id')->get(),
+            'customers'      => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name', 'phone')->get(),
+            'paymentMethods' => $paymentMethods,
+            'treasuries'     => $treasuries,
+            'bankAccounts'   => $bankAccounts,
         ]);
     }
 

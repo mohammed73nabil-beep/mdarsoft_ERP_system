@@ -130,6 +130,14 @@ class ContactController extends Controller
             return $contact;
         });
 
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'تم إضافة المورد بنجاح.',
+                'contact' => $contact,
+            ], 201);
+        }
+
         return redirect()->route('contacts.suppliers.show', $contact->id)
             ->with('success', 'تم إضافة المورد بنجاح.');
     }
@@ -328,6 +336,14 @@ class ContactController extends Controller
 
             return $contact;
         });
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'تم إضافة العميل بنجاح.',
+                'contact' => $contact,
+            ], 201);
+        }
 
         return redirect()->route('contacts.customers.show', $contact->id)
             ->with('success', 'تم إضافة العميل بنجاح.');

@@ -96,6 +96,7 @@ Route::get('/purchases/reports/items', [\App\Http\Controllers\PurchaseReportCont
 Route::get('/purchases/reports/products', [\App\Http\Controllers\PurchaseReportController::class, 'products'])->name('purchases.reports.products');
 Route::get('/purchases/reports/products-returns', [\App\Http\Controllers\PurchaseReportController::class, 'productsReturns'])->name('purchases.reports.products_returns');
 Route::get('/purchases/reports/summary', [\App\Http\Controllers\PurchaseReportController::class, 'summary'])->name('purchases.reports.summary');
+Route::get('/purchases/reports/payments', [\App\Http\Controllers\PurchaseReportController::class, 'payments'])->name('purchases.reports.payments');
 
 // مرتجع المشتريات (قبل المعلمات الديناميكية)
 Route::get('/purchases/returns', [\App\Http\Controllers\PurchaseReturnController::class, 'index'])->name('purchases.returns.index');
@@ -103,8 +104,14 @@ Route::get('/purchases/returns/create', [\App\Http\Controllers\PurchaseReturnCon
 Route::post('/purchases/returns', [\App\Http\Controllers\PurchaseReturnController::class, 'store'])->name('purchases.returns.store');
 Route::get('/purchases/returns/{purchaseReturn}', [\App\Http\Controllers\PurchaseReturnController::class, 'show'])->name('purchases.returns.show');
 
-// طلبيات الشراء
-Route::get('/purchases/order-requests', [\App\Http\Controllers\PurchaseController::class, 'orderRequests'])->name('purchases.order_requests');
+// طلبيات الشراء (ADR-33)
+Route::get('/purchases/order-requests', [\App\Http\Controllers\PurchaseRequestController::class, 'index'])->name('purchases.order_requests');
+Route::get('/purchases/order-requests/create', [\App\Http\Controllers\PurchaseRequestController::class, 'create'])->name('purchases.order_requests.create');
+Route::post('/purchases/order-requests', [\App\Http\Controllers\PurchaseRequestController::class, 'store'])->name('purchases.order_requests.store');
+Route::get('/purchases/order-requests/{purchaseRequest}', [\App\Http\Controllers\PurchaseRequestController::class, 'show'])->name('purchases.order_requests.show');
+Route::get('/purchases/order-requests/{purchaseRequest}/edit', [\App\Http\Controllers\PurchaseRequestController::class, 'edit'])->name('purchases.order_requests.edit');
+Route::put('/purchases/order-requests/{purchaseRequest}', [\App\Http\Controllers\PurchaseRequestController::class, 'update'])->name('purchases.order_requests.update');
+Route::delete('/purchases/order-requests/{purchaseRequest}', [\App\Http\Controllers\PurchaseRequestController::class, 'destroy'])->name('purchases.order_requests.destroy');
 
 // فواتير وأوامر الشراء
 Route::get('/purchases/list', [\App\Http\Controllers\PurchaseController::class, 'index'])->name('purchases.index');
@@ -115,6 +122,8 @@ Route::delete('/purchases/{purchase}', [\App\Http\Controllers\PurchaseController
 Route::post('/purchases/{purchase}/receive', [\App\Http\Controllers\PurchaseController::class, 'receive'])->name('purchases.receive');
 Route::post('/purchases/{purchase}/payments', [\App\Http\Controllers\PurchaseController::class, 'recordPayment'])->name('purchases.payments.store');
 Route::delete('/purchases/payments/{payment}', [\App\Http\Controllers\PurchaseController::class, 'deletePayment'])->name('purchases.payments.destroy');
+Route::post('/purchases/{purchase}/document', [\App\Http\Controllers\PurchaseController::class, 'uploadDocument'])->name('purchases.document.upload');
+Route::delete('/purchases/{purchase}/document', [\App\Http\Controllers\PurchaseController::class, 'deleteDocument'])->name('purchases.document.destroy');
 
 // ==========================================
 // 4. المخازن
@@ -258,13 +267,30 @@ Route::get('/products/{product}/edit', [\App\Http\Controllers\ProductController:
 Route::put('/products/{product}', [\App\Http\Controllers\ProductController::class, 'update'])->name('products.update')->whereNumber('product');
 Route::delete('/products/{product}', [\App\Http\Controllers\ProductController::class, 'destroy'])->name('products.destroy')->whereNumber('product');
 Route::post('/products/{product}/toggle-active', [\App\Http\Controllers\ProductController::class, 'toggleActive'])->name('products.toggle_active')->whereNumber('product');
+Route::post('/products/{product}/duplicate', [\App\Http\Controllers\ProductController::class, 'duplicate'])->name('products.duplicate')->whereNumber('product');
 
 // Remaining submodules (placeholders until respective phases)
-Route::get('/products/update-price', fn () => $renderModule('تحديث سعر المنتج', '/products/update-price', 'المنتجات', 'products_update_price'));
-Route::get('/products/print-labels', fn () => $renderModule('طباعة الملصقات', '/products/print-labels', 'المنتجات', 'products_print_labels'));
-Route::get('/products/variations', fn () => $renderModule('التباينات', '/products/variations', 'المنتجات', 'products_variations'));
-Route::get('/products/import', fn () => $renderModule('استيراد المنتجات', '/products/import', 'المنتجات', 'products_import'));
-Route::get('/products/import-opening-stock', fn () => $renderModule('استيراد المخزون الافتتاحي', '/products/import-opening-stock', 'المنتجات', 'products_import_opening_stock'));
+// تحديث أسعار المنتجات
+Route::get('/products/update-price', [\App\Http\Controllers\ProductImportController::class, 'updatePriceIndex'])->name('products.update_price.index');
+Route::get('/products/update-price/template', [\App\Http\Controllers\ProductImportController::class, 'downloadPriceTemplate'])->name('products.update_price.template');
+Route::get('/products/update-price/export', [\App\Http\Controllers\ProductImportController::class, 'exportPrices'])->name('products.update_price.export');
+Route::post('/products/update-price', [\App\Http\Controllers\ProductImportController::class, 'updatePrices'])->name('products.update_price.process');
+Route::get('/products/print-labels', [\App\Http\Controllers\ProductController::class, 'printLabels'])->name('products.print_labels');
+// قوالب التباين (Variation Templates)
+Route::get('/products/variations', [\App\Http\Controllers\VariationTemplateController::class, 'index'])->name('products.variations.index');
+Route::post('/products/variations', [\App\Http\Controllers\VariationTemplateController::class, 'store'])->name('products.variations.store');
+Route::put('/products/variations/{variationTemplate}', [\App\Http\Controllers\VariationTemplateController::class, 'update'])->name('products.variations.update');
+Route::delete('/products/variations/{variationTemplate}', [\App\Http\Controllers\VariationTemplateController::class, 'destroy'])->name('products.variations.destroy');
+// استيراد المنتجات
+Route::get('/products/import', [\App\Http\Controllers\ProductImportController::class, 'importIndex'])->name('products.import.index');
+Route::get('/products/import/template', [\App\Http\Controllers\ProductImportController::class, 'downloadProductTemplate'])->name('products.import.template');
+Route::post('/products/import', [\App\Http\Controllers\ProductImportController::class, 'importProducts'])->name('products.import.process');
+Route::get('/products/import/serial-template', [\App\Http\Controllers\ProductImportController::class, 'downloadSerialTemplate'])->name('products.import.serial_template');
+Route::post('/products/import/serials', [\App\Http\Controllers\ProductImportController::class, 'importSerials'])->name('products.import.serials');
+// استيراد المخزون الافتتاحي
+Route::get('/products/import-opening-stock', [\App\Http\Controllers\ProductImportController::class, 'importOpeningStockIndex'])->name('products.import_opening_stock.index');
+Route::get('/products/import-opening-stock/template', [\App\Http\Controllers\ProductImportController::class, 'downloadOpeningStockTemplate'])->name('products.import_opening_stock.template');
+Route::post('/products/import-opening-stock', [\App\Http\Controllers\ProductImportController::class, 'importOpeningStock'])->name('products.import_opening_stock.process');
 Route::get('/products/add-opening-stock', [\App\Http\Controllers\OpeningStockController::class, 'create'])->name('products.add_opening_stock');
 // مجموعة أسعار البيع (Selling Price Groups)
 Route::get('/products/selling-price-groups', [\App\Http\Controllers\SellingPriceGroupController::class, 'index'])->name('products.selling_price_groups.index');

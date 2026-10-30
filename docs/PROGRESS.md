@@ -1,7 +1,7 @@
 # سجل التقدم والحالة (Project Progress & Status)
 
-> **آخر تحديث:** 2026-10-25  
-> **الحالة الإجمالية:** 204 اختبارات ناجحة بنسبة 100% (1376 تأكيداً) — بناء الأصول ناجح بالكامل وتطابق مخزني نظيف 100%.  
+> **آخر تحديث:** 2026-10-30  
+> **الحالة الإجمالية:** 312 اختباراً ناجحاً بنسبة 100% (1990 تأكيداً) — بناء الأصول ناجح بالكامل (2637 وحدة / 16.51s) وتطابق مخزني نظيف 100% واستكمال جميع شاشات موديول المشتريات العشر بنسبة 100%.  
 > **تنبيه الأمانة الهندسية:** واجهات React ومساراتها مختبرة وموثقة خادمياً (Server-Side / Feature Tests) وبلا اختبارات متصفح آلية (E2E Client-side Tests)، وحركات المشتريات والمبيعات والمخزون مسجلة بدفاتر الأستاذ المساعد والحركات المخزنية فقط دون قيود محاسبية عامة (القيود العامة مؤجلة للمرحلة د).
 
 ---
@@ -11,17 +11,21 @@
 | المرحلة | الجداول | الاختبارات المنفذة | الحالة الفعلية |
 |---|---|---|---|
 | **أ — الأساس (Foundation)** | 15 جدولاً + 5 Spatie = 20 | 24 اختباراً (في 9 ملفات) | منفذة ومختبرة ومستقرة |
-| **ب1 — المنتجات والسيريال** | 9 جداول | 54 اختباراً (21 للموديلات والآلة + 33 لشاشات المنتجات) | منفذة ومختبرة خادمياً |
+| **ب1 — المنتجات والسيريال ومجموعات الأسعار وقوالب التباين وشاشات المنتجات وطباعة الملصقات** | 9 جداول + جدولا variation_templates و variation_template_values | **98 اختباراً** (21 للموديلات والآلة + 40 لشاشات المنتجات وتكرارها وطباعة الملصقات + 12 لمجموعات أسعار البيع + 19 لقوالب التباين + 6 للحقول الإضافية) | منفذة ومختبرة خادمياً |
 | **ب2 — حركات وأرصدة المخزون** | 10 جداول + Triggers | 17 اختباراً (في 5 ملفات مع معالج الاستثناءات) | منفذة ومختبرة ومستقرة |
 | **ب2-شاشات — واجهات المخزون (الدفعة 1)** | — | **6 اختبارات** (InventoryScreensTest) | منفذة ومختبرة خادمياً (واجهة بلا E2E) |
 | **عامة وأساسية (Core & Menu)** | — | 10 اختبارات (Unit + Navigation) | منفذة ومختبرة |
 | **ج1 — جهات التعامل والمشتريات** | 10 جداول | 24 اختباراً (في ملفين) | منفذة ومختبرة خادمياً (القيود العامة مؤجلة للمرحلة د) |
 | **ج1-شاشات — الموردون والعملاء وكشف الحساب (الدفعة 2)** | — | **10 اختبارات** (ContactScreensTest) | منفذة ومختبرة خادمياً (واجهة بلا E2E) |
-| **ج1-شاشات — فواتير المشتريات والمرتجعات والتقارير** | — | **10 اختبارات** (PurchaseScreensTest) | منفذة ومختبرة خادمياً (واجهة بلا E2E) |
-| **ج2 — المبيعات وعروض الأسعار والمسودات ونقاط البيع والشحنات** | 14 جدولاً | **49 اختباراً** (18 لخدمات المبيعات + 10 لشاشات المبيعات + 14 لنقاط البيع والشحنات + 7 لخدمة PosCheckout) | منفذة ومختبرة خادمياً وبناء أصول نظيف |
+| **ج1-شاشات — فواتير المشتريات والمرتجعات والتقارير (الدفعة 1)** | — | **13 اختباراً** (PurchaseScreensTest) | منفذة ومختبرة خادمياً: قائمة «خيار» منسدلة، نافذة إضافة قسط، نافذة عرض المدفوعات، مرتجع، تصدير CSV وإخفاء أعمدة |
+| **ج1-شاشات — نموذج إنشاء الشراء (الدفعة 2) ADR-28** | 2 جدول (أعمدة جديدة) | **15 اختباراً** (PurchaseAdr28Test) | منفذة ومختبرة: خصم سطر/فاتورة، شحن، دفعة فورية، حقول جديدة |
+| **ج1 — تكلفة الأصناف المحملة بالشحن والخصم ADR-30** | عمود landed_unit_cost | **7 اختبارات** (PurchaseLandedCostTest) | منفذة ومختبرة: شحن، خصم عام، ترحيل كسر ADR-26، سيريال، متوسط مرجح، مرتجع |
+| **ج1-شاشات — طلبيات الشراء (الدفعة 3) ADR-33** | جدولا purchase_requests و purchase_request_lines | **9 اختبارات** (PurchaseRequestTest) | منفذة ومختبرة: دورة طلبية شراء تعاقدية مستقلة، لا قيود ولا مخزون، تحويل كامل وجزئي، عزل فروع، صلاحيات |
+| **ج1-شاشات — استكمال شاشات وتقارير المشتريات ADR-34** | عمودا document و refund_status في purchase_returns | **5 اختبارات** (PurchaseAllRemainingScreensTest) | منفذة ومختبرة: نافذة المرفقات، استرداد المرتجع ووثيقته، تقرير سجل مدفوعات المشتريات والشاشات العشر 100% |
+| **ج2 — المبيعات وعروض الأسعار والمسودات ونقاط البيع والشحنات** | 14 جدولاً | **58 اختباراً** (18 لخدمات المبيعات + 10 لشاشات المبيعات + 14 لنقاط البيع والشحنات + 7 لخدمة PosCheckout + 9 إضافية) | منفذة ومختبرة خادمياً وبناء أصول نظيف |
 | **د — القيود والشيكات والبنوك** | 12 جدولاً | لم تبدأ | لم تُبنَ بعد |
 
-**إجمالي الاختبارات الحالي:** **204 passed (1376 assertions)** — خلو تام من أي فشل أو تحذير.
+**إجمالي الاختبارات الحالي:** **312 passed (1990 assertions)** — خلو تام من أي فشل أو تحذير عبر 30 ملف اختبار.
 
 ---
 
@@ -45,11 +49,14 @@
 - `tests/Feature/PhaseA/PosSessionTest.php`: **2**
 - `tests/Feature/PhaseA/WarehouseDefaultTest.php`: **2**
 
-### 2.3 المرحلة ب1 — المنتجات والسيريال وشاشاتها (54 اختباراً):
+### 2.3 المرحلة ب1 — المنتجات والسيريال ومجموعات الأسعار وقوالب التباين والدفعة 2 وشاشات الباركود (98 اختباراً):
 - `tests/Feature/PhaseB1/ProductCatalogTest.php`: **7**
 - `tests/Feature/PhaseB1/ProductSerialTest.php`: **4**
 - `tests/Feature/PhaseB1/SerialStateMachineTest.php`: **10** (الانتقالات، الحماية، Triggers، والتزامن)
-- `tests/Feature/PhaseB1/ProductScreensTest.php`: **33** (فحص مسارات وصلاحيات وقواعد شاشات المنتجات)
+- `tests/Feature/PhaseB1/ProductScreensTest.php`: **40** (فحص مسارات وصلاحيات وقواعد شاشات المنتجات، وتكرار المنتج، وفرز الأعمدة، وتقارير المخزون، وشاشة طباعة الملصقات والباركود)
+- `tests/Feature/PhaseB1/SellingPriceGroupTest.php`: **12** (إدارة مجموعات أسعار البيع، الصلاحيات 200/403، البحث، الترقيم، والتحقق من منع حذف المجموعات المرتبطة)
+- `tests/Feature/PhaseB1/VariationTemplateTest.php`: **19** (قوالب التباين CRUD، الصلاحيات 200/403، البحث، ترقيم الخادم، منع حذف القوالب المستخدمة في منتجات، استجابات JSON)
+- `tests/Feature/PhaseB1/ProductExtraFieldsTest.php`: **6** (حقول الدفعة 2: egscode، نوع الباركود، الصنف الفرعي، مواقع الرفوف لكل مستودع، رفع واستبدال ملف البروشور، الوزن ووقت التحضير، الضريبة شاملة/غير شاملة)
 
 ### 2.4 المرحلة ب2 — حركات وأرصدة المخزون (17 اختباراً):
 - `tests/Feature/PhaseB2/InventoryTransferTest.php`: **3**
@@ -84,8 +91,7 @@
   - `contact_delete_with_purchase_orders_is_prevented_and_unused_is_soft_deleted`: حماية الحذف عند وجود فواتير وحذف ناعم لمن لا حركات له
   - `contact_groups_index_store_update_and_delete_lifecycle`: إدارة مجموعات جهات التعامل ونسب الخصم
 
-### 2.5.2 واجهات المشتريات — فواتير المشتريات والمرتجعات والتقارير (10 اختبارات):
-- `tests/Feature/PhaseC1/PurchaseScreensTest.php`: **10**
+### 2.5.2 واجهات المشتريات — فواتير المشتريات والمرتجعات والتقارير (13 اختباراً — الدفعة 1):- `tests/Feature/PhaseC1/PurchaseScreensTest.php`: **13**
   - `purchases_index_requires_permission_and_returns_200_for_admin`: شاشة قائمة الفواتير والأوامر
   - `purchases_create_page_requires_permission_and_returns_200_for_admin`: شاشة إنشاء أمر/فاتورة شراء
   - `purchase_store_lifecycle_and_validation`: إنشاء أمر شراء مع التحقق وصلاحيات الفروع
@@ -96,6 +102,53 @@
   - `purchase_order_requests_screen`: شاشة طلبات الشراء وقيد الاستلام
   - `purchase_reports_screens_render_200`: تقارير المشتريات الأربعة
   - `branch_isolation_in_purchases`: عزل الفروع في فواتير الشراء
+  - `purchases_index_provides_dropdown_and_modal_dependencies`: توفير بيانات وسائط الدفع والخزائن والحسابات لقائمة المشتريات
+  - `purchases_index_record_payment_action_and_permissions`: تسجيل دفعة قسط من النافذة المنبثقة للقائمة وحذفها وصلاحيات 403
+  - `purchases_index_delete_order_rules`: التحقق من حذف أمر الشراء غير المستلم وحظر حذف المستلم أو المسدد
+
+### 2.5.3 واجهات المشتريات — نموذج إنشاء الشراء ADR-28 (15 اختباراً — الدفعة 2):
+- `tests/Feature/PhaseC1/PurchaseAdr28Test.php`: **15**
+  - `line_discount_fixed_amount_reduces_total`: خصم السطر بالمبلغ يخصم من الإجمالي صحيحاً
+  - `line_discount_percent_calculates_amount`: خصم السطر بالنسبة % يحسب المبلغ ويخصمه
+  - `invoice_discount_fixed_reduces_total`: خصم الفاتورة (نوع fixed) يخصم من إجمالي الأسطر
+  - `invoice_discount_percentage_reduces_total`: خصم الفاتورة (نسبة %) يحسب المبلغ ويخصمه
+  - `shipping_charges_added_to_total`: مصاريف الشحن تُضاف للإجمالي + حفظ التفاصيل والعنوان
+  - `invoice_discount_and_shipping_combined`: خصم فاتورة + شحن معاً في إجمالي واحد صحيح
+  - `payment_term_fields_are_saved`: حقلا payment_term_number و payment_term_type يُحفظان
+  - `document_path_is_saved`: مسار الوثيقة يُحفظ في عمود `document`
+  - `line_new_fields_are_saved`: حقول السطر الجديدة (discount_percent, profit_margin, selling_price_inc_tax) تُحفظ
+  - `initial_payment_creates_payment_and_updates_paid_amount`: دفعة فورية تُنشئ سجل دفع وتحدّث paid_amount=partial
+  - `initial_payment_full_marks_order_as_paid`: دفعة فورية بالكامل تضع payment_status=paid
+  - `no_initial_payment_creates_no_payment`: بدون initial_payment لا تُنشأ دفعة والحالة unpaid
+  - `combined_line_percent_invoice_percent_and_shipping`: سيناريو مركّب: خصم % سطر + خصم % فاتورة + شحن
+  - `line_discount_amount_takes_precedence_over_percent`: discount_amount له الأولوية على discount_percent
+  - `http_store_accepts_adr28_fields`: POST /purchases يقبل كل حقول ADR-28 ويحفظها في DB
+
+
+
+### 2.5.4 تكلفة الأصناف المحملة بالشحن والخصم ADR-30 (7 اختبارات):
+- 	ests/Feature/PhaseC1/PurchaseLandedCostTest.php: **7**
+  - shipping_only_allocated_to_lines: توزيع الشحن بنسبة قيمة السطر ورفعه لـ landed_unit_cost وتحديث avg_cost.
+  - invoice_discount_only_allocated_to_lines: توزيع خصم الفاتورة العام وتخفيضه لتكلفة الأصناف المخزنية.
+  - combined_shipping_and_discount_with_rounding_carry: شحن + خصم مع ترحيل كسر التقريب للسطر الأخير (ADR-26).
+  - serial_product_cost_price_uses_landed_unit_cost: تسجيل cost_price لسيريال الجهاز بالتكلفة المحملة.
+  - weighted_average_cost_after_two_purchases_with_landed_cost: احتساب المتوسط المرجح بدقة بعد عمليتي شراء متتاليتين.
+  - purchase_return_uses_landed_unit_cost: خروج مرتجع المشتريات بالتكلفة المحملة landed_unit_cost.
+  - purchase_without_shipping_or_discount_keeps_unit_cost: بقاء التكلفة دون تغيير في غياب الشحن والخصم.
+
+
+
+### 2.5.5 واجهات طلبيات الشراء — الدفعة 3 ADR-33 (9 اختبارات):
+- 	ests/Feature/PhaseC1/PurchaseRequestTest.php: **9**
+  - create_purchase_request_with_full_fields: إنشاء طلبية شراء بحقول الشحن والمورد والتسليم وترقيم PR.
+  - purchase_request_creates_no_stock_movements_and_no_ledger_entries: القاعدة: لا حركات مخزنية ولا قيود ولا ذمة.
+  - convert_full_request_to_purchase_order_marks_completed: تحويل كامل للكميات يضع حالة completed والمتبقي 0.
+  - partial_conversion_then_second_conversion: تحويل جزئي بحالة partial ثم تحويل ثانٍ للمتبقي.
+  - prevent_invoicing_more_than_remaining_quantity: التحقق من منع فوترة أكثر من الكمية المتبقية.
+  - prevent_editing_or_deleting_converted_request: منع تعديل طلبية بعد تحويلها.
+  - prevent_deleting_converted_request: منع حذف طلبية بعد تحويلها.
+  - ranch_isolation_in_purchase_requests: عزل الفروع في استعراض الطلبيات.
+  - purchase_requests_permissions: حماية المسارات بالصلاحيات (200/403).
 
 ### 2.6 المرحلة ج2 — المبيعات وعروض الأسعار والمسودات (28 اختباراً — **منفذة ومختبرة خادمياً**):
 - `tests/Feature/PhaseC2/SaleOrderTest.php`: **18**
@@ -542,4 +595,6 @@ bootstrap/ssr/ssr.js  462.66 kB
 | 2026-10-23 | واجهات المخزون (الدفعة 1): 16 شاشة React تفاعلية (بضاعة أول المدة، أذونات الإضافة والصرف، التحويلات، التالف، وتقارير الجرد الأربعة)، و 6 اختبارات Feature شاملة لصلاحيات RBAC وتدفقات العمليات وعزل الفروع. | `resources/js/Pages/Inventory/*`, `InventoryScreensTest.php` | 131 passed (732 assertions) + Vite build ناجح |
 | 2026-10-24 | واجهات جهات التعامل والمشتريات (الدفعة 2): 10 شاشات للموردين والعملاء وكشف الحساب ومجموعات جهات التعامل، مع 10 اختبارات شاملة للـ Sub-ledger. وفواتير المشتريات والمرتجعات والتقارير مع 10 اختبارات إضافية. | `resources/js/Pages/Contacts/*`, `resources/js/Pages/Purchases/*`, `ContactScreensTest.php`, `PurchaseScreensTest.php` | 155 passed (1045 assertions) + Vite build ناجح |
 | 2026-10-24 | المرحلة ج2 (المبيعات والمسودات وعروض الأسعار والخصومات): 13 جدولاً، نماذج ومصانع، خدمة SaleService، 12 شاشة React تفاعلية، وسد الثغرات المعلقة (عزل الفروع، إغلاق السنة المالية، استجابات نقص المخزون Inertia/JSON، ومزامنة الدفعات بعد الحذف، واختبار ADR-20)، مع 28 اختبار Feature شامل. | `migrations 040001-040013`, `SaleService.php`, `resources/js/Pages/Sales/*`, `SaleOrderTest.php`, `SaleScreensTest.php` | 183 passed (1257 assertions) + Vite build ناجح |
+| 2026-10-26 | الدفعات 1 إلى 6 من موديول المنتجات: مجموعات أسعار البيع كاملة، توسعة أعمدة جدول المنتجات ومواقع الرفوف، شاشة المنتجات الرئيسية بفلاترها والطباعة والتصدير، شاشة قوالب التباينات مع القيم المرتبطة، وشاشة طباعة الملصقات والباركود SVG بـ 7 مقاسات قياسية، وتعزيز بضاعة أول المدة بالبحث السريع والباركود. | `SellingPriceGroupController.php`, `VariationTemplateController.php`, `PrintLabels.jsx`, `SellingPriceGroups.jsx`, `Variations.jsx`, `migrations/*` | جميع اختبارات PhaseB1 و PhaseB2 ناجحة 100% |
+| 2026-10-27 | الدفعة 7 وإتمام موديول المنتجات 100%: بناء `ProductImportController` بـ 13 مساراً معتمداً، شاشة استيراد المنتجات والسيريالات `Import.jsx` بجدول إرشادات متكامل لـ 43 حقلاً وبانرات الباركود والسيريال، شاشة تحديث الأسعار `UpdatePrice.jsx` مع تصدير الأسعار وتطبيق التحديث والإرشادات الأربعة، شاشة استيراد المخزون الافتتاحي `ImportOpeningStock.jsx` بالأعمدة الستة وتثبيت السندات، وتغطية شاملة بـ 16 اختبار Feature بـ 81 تأكيداً ناجحاً بنسبة 100% (إجمالي 137 اختبار PhaseB ناجح بـ 625 تأكيداً). | `ProductImportController.php`, `Products/Import.jsx`, `Products/UpdatePrice.jsx`, `Products/ImportOpeningStock.jsx`, `ProductImportTest.php`, `docs/screens/products-gap.md` | 16/16 passed (81 assertions) في اختبار الاستيراد، و 137/137 passed (625 assertions) في PhaseB |
 

@@ -70,13 +70,13 @@ export default function Index({ suppliers, groups, filters }) {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <div>
-                    <div className="flex items-center gap-2 text-sm text-slate-400 mb-1">
-                        <Link href="/contacts" className="hover:text-white transition">جهات الاتصال</Link>
+                    <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
+                        <Link href="/contacts" className="hover:text-slate-700 transition">جهات الاتصال</Link>
                         <span>/</span>
-                        <span className="text-white font-bold">الموردين</span>
+                        <span className="text-slate-800 font-bold">الموردين</span>
                     </div>
-                    <h2 className="text-2xl font-black text-white flex items-center gap-2">
-                        <Truck className="text-emerald-500" size={26} />
+                    <h2 className="text-xl font-black text-slate-800 flex items-center gap-2">
+                        <Truck className="text-[#1E6CB6]" size={24} />
                         <span>قائمة الموردين</span>
                     </h2>
                 </div>
@@ -84,9 +84,9 @@ export default function Index({ suppliers, groups, filters }) {
                 {canCreate && (
                     <Link
                         href="/contacts/suppliers/create"
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/30 transition"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-bold text-xs shadow-sm hover:shadow transition"
                     >
-                        <Plus size={18} />
+                        <Plus size={16} />
                         <span>إضافة مورد جديد</span>
                     </Link>
                 )}
@@ -94,38 +94,38 @@ export default function Index({ suppliers, groups, filters }) {
 
             {/* Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg">
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition">
                     <div className="flex items-center justify-between mb-2">
-                        <span className="text-sm font-bold text-slate-400">إجمالي الموردين</span>
-                        <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400">
-                            <Truck size={20} />
+                        <span className="text-xs font-bold text-slate-500">إجمالي الموردين</span>
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
+                            <Truck size={18} />
                         </div>
                     </div>
-                    <div className="text-2xl font-black text-white">{totalCount}</div>
+                    <div className="text-2xl font-black text-slate-800">{totalCount}</div>
                 </div>
 
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg">
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition">
                     <div className="flex items-center justify-between mb-2">
-                        <span className="text-sm font-bold text-slate-400">إجمالي المستحق في الصفحة</span>
-                        <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-400">
-                            <CreditCard size={20} />
+                        <span className="text-xs font-bold text-slate-500">إجمالي المستحق في الصفحة</span>
+                        <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
+                            <CreditCard size={18} />
                         </div>
                     </div>
-                    <div className="text-2xl font-black text-amber-400">
-                        {totalPayable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-slate-400 font-normal">ر.س</span>
+                    <div className="text-2xl font-black text-amber-600">
+                        {totalPayable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-slate-400 font-medium">ر.س</span>
                     </div>
                 </div>
 
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg">
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition">
                     <div className="flex items-center justify-between mb-2">
-                        <span className="text-sm font-bold text-slate-400">إدارة المجموعات</span>
-                        <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400">
-                            <Building2 size={20} />
+                        <span className="text-xs font-bold text-slate-500">إدارة المجموعات</span>
+                        <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#1E6CB6]">
+                            <Building2 size={18} />
                         </div>
                     </div>
                     <Link
                         href="/contacts/customer-groups"
-                        className="text-sm font-bold text-blue-400 hover:text-blue-300 transition flex items-center gap-1 mt-2"
+                        className="text-xs font-bold text-[#1E6CB6] hover:text-[#15528A] transition flex items-center gap-1 mt-2"
                     >
                         <span>عرض وتعديل المجموعات</span>
                         <span>←</span>
@@ -134,11 +134,11 @@ export default function Index({ suppliers, groups, filters }) {
             </div>
 
             {/* Filters Bar */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 mb-6 shadow-xl">
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 mb-6 shadow-2xs">
                 <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                     <div>
-                        <label className="block text-sm font-bold text-slate-300 mb-1.5 flex items-center gap-2">
-                            <Search size={16} className="text-slate-400" />
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                            <Search size={14} className="text-slate-400" />
                             <span>البحث (الاسم / الكود / الهاتف)</span>
                         </label>
                         <input
@@ -147,19 +147,19 @@ export default function Index({ suppliers, groups, filters }) {
                             onChange={(e) => setSearch(e.target.value)}
                             onKeyDown={(e) => e.key === 'Enter' && applyFilters()}
                             placeholder="ابحث بالاسم، الكود، الهاتف، الضريبة..."
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                         />
                     </div>
 
                     <div>
-                        <label className="block text-sm font-bold text-slate-300 mb-1.5 flex items-center gap-2">
-                            <Building2 size={16} className="text-slate-400" />
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                            <Building2 size={14} className="text-slate-400" />
                             <span>المجموعة</span>
                         </label>
                         <select
                             value={groupId}
                             onChange={(e) => setGroupId(e.target.value)}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                         >
                             <option value="">جميع المجموعات</option>
                             {groups?.map((g) => (
@@ -169,11 +169,11 @@ export default function Index({ suppliers, groups, filters }) {
                     </div>
 
                     <div>
-                        <label className="block text-sm font-bold text-slate-300 mb-1.5">الحالة</label>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">الحالة</label>
                         <select
                             value={isActive}
                             onChange={(e) => setIsActive(e.target.value)}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                         >
                             <option value="">جميع الحالات</option>
                             <option value="1">نشط</option>
@@ -185,42 +185,42 @@ export default function Index({ suppliers, groups, filters }) {
                         <button
                             type="button"
                             onClick={applyFilters}
-                            className="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 px-4 rounded-xl text-sm transition flex items-center justify-center gap-2 border border-slate-700"
+                            className="flex-1 bg-[#1E6CB6] hover:bg-[#15528A] text-white font-bold py-2 px-4 rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-2xs"
                         >
-                            <Filter size={16} />
+                            <Filter size={15} />
                             <span>تطبيق</span>
                         </button>
                         <button
                             type="button"
                             onClick={resetFilters}
-                            className="p-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white transition border border-slate-800"
+                            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition border border-slate-200"
                             title="إعادة تعيين"
                         >
-                            <RotateCcw size={18} />
+                            <RotateCcw size={16} />
                         </button>
                     </div>
                 </div>
             </div>
 
             {/* Table */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+            <div className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs">
                 <div className="overflow-x-auto">
-                    <table className="w-full text-right text-sm text-slate-300">
-                        <thead className="bg-slate-950/60 text-slate-400 font-bold border-b border-slate-800 text-xs uppercase">
+                    <table className="w-full text-right text-xs text-slate-700">
+                        <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 uppercase">
                             <tr>
-                                <th className="px-5 py-4">الرمز</th>
-                                <th className="px-5 py-4">اسم المورد</th>
-                                <th className="px-5 py-4">الهاتف / البريد</th>
-                                <th className="px-5 py-4">المجموعة</th>
-                                <th className="px-5 py-4 text-left">الرصيد المستحق</th>
-                                <th className="px-5 py-4 text-center">الحالة</th>
-                                <th className="px-5 py-4 text-center">الإجراءات</th>
+                                <th className="px-5 py-3.5">الرمز</th>
+                                <th className="px-5 py-3.5">اسم المورد</th>
+                                <th className="px-5 py-3.5">الهاتف / البريد</th>
+                                <th className="px-5 py-3.5">المجموعة</th>
+                                <th className="px-5 py-3.5 text-left">الرصيد المستحق</th>
+                                <th className="px-5 py-3.5 text-center">الحالة</th>
+                                <th className="px-5 py-3.5 text-center">الإجراءات</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-800/60">
+                        <tbody className="divide-y divide-slate-100">
                             {suppliers?.data?.length === 0 ? (
                                 <tr>
-                                    <td colSpan="7" className="px-5 py-12 text-center text-slate-500 font-bold">
+                                    <td colSpan="7" className="px-5 py-12 text-center text-slate-400 font-bold">
                                         لا يوجد موردين مطابقين للبحث.
                                     </td>
                                 </tr>
@@ -228,100 +228,100 @@ export default function Index({ suppliers, groups, filters }) {
                                 suppliers?.data?.map((s) => {
                                     const balance = parseFloat(s.current_balance) || 0;
                                     return (
-                                        <tr key={s.id} className="hover:bg-slate-800/40 transition">
-                                            <td className="px-5 py-4 font-mono font-bold text-emerald-400">
+                                        <tr key={s.id} className="hover:bg-slate-50/80 transition">
+                                            <td className="px-5 py-3.5 font-mono font-bold text-[#1E6CB6]">
                                                 {s.code || `SUP-${s.id}`}
                                             </td>
-                                            <td className="px-5 py-4 font-bold text-white">
+                                            <td className="px-5 py-3.5 font-bold text-slate-800">
                                                 <Link
                                                     href={`/contacts/suppliers/${s.id}`}
-                                                    className="hover:text-emerald-400 transition"
+                                                    className="hover:text-[#1E6CB6] transition"
                                                 >
                                                     {s.name}
                                                 </Link>
                                                 {s.type === 'both' && (
-                                                    <span className="mr-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                                                    <span className="mr-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#1E6CB6] border border-blue-200">
                                                         عميل ومورد
                                                     </span>
                                                 )}
                                             </td>
-                                            <td className="px-5 py-4 text-slate-400 text-xs space-y-1">
+                                            <td className="px-5 py-3.5 text-slate-500 text-xs space-y-1">
                                                 {s.phone && (
-                                                    <div className="flex items-center gap-1.5 text-slate-300">
-                                                        <Phone size={13} className="text-slate-500" />
+                                                    <div className="flex items-center gap-1.5 text-slate-600">
+                                                        <Phone size={12} className="text-slate-400" />
                                                         <span dir="ltr">{s.phone}</span>
                                                     </div>
                                                 )}
                                                 {s.email && (
-                                                    <div className="flex items-center gap-1.5 text-slate-400">
-                                                        <Mail size={13} className="text-slate-500" />
+                                                    <div className="flex items-center gap-1.5 text-slate-500">
+                                                        <Mail size={12} className="text-slate-400" />
                                                         <span>{s.email}</span>
                                                     </div>
                                                 )}
                                                 {!s.phone && !s.email && <span>—</span>}
                                             </td>
-                                            <td className="px-5 py-4 text-slate-300 text-xs">
+                                            <td className="px-5 py-3.5 text-slate-600 text-xs">
                                                 {s.group?.name || '—'}
                                             </td>
-                                            <td className="px-5 py-4 text-left font-mono font-bold">
-                                                <span className={balance > 0 ? 'text-amber-400' : balance < 0 ? 'text-blue-400' : 'text-slate-400'}>
+                                            <td className="px-5 py-3.5 text-left font-mono font-bold">
+                                                <span className={balance > 0 ? 'text-amber-600' : balance < 0 ? 'text-[#1E6CB6]' : 'text-slate-500'}>
                                                     {balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                 </span>
-                                                <span className="text-xs text-slate-500 mr-1">ر.س</span>
+                                                <span className="text-[11px] text-slate-400 mr-1">ر.س</span>
                                             </td>
-                                            <td className="px-5 py-4 text-center">
+                                            <td className="px-5 py-3.5 text-center">
                                                 <button
                                                     type="button"
                                                     onClick={() => handleToggleActive(s.id)}
-                                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold transition ${
+                                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold transition border ${
                                                         s.is_active
-                                                            ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
-                                                            : 'bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'
+                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                                            : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                                                     }`}
                                                 >
                                                     {s.is_active ? (
                                                         <>
-                                                            <CheckCircle2 size={13} />
+                                                            <CheckCircle2 size={12} />
                                                             <span>نشط</span>
                                                         </>
                                                     ) : (
                                                         <>
-                                                            <XCircle size={13} />
+                                                            <XCircle size={12} />
                                                             <span>معطل</span>
                                                         </>
                                                     )}
                                                 </button>
                                             </td>
-                                            <td className="px-5 py-4 text-center">
+                                            <td className="px-5 py-3.5 text-center">
                                                 <div className="flex items-center justify-center gap-1.5">
                                                     <Link
                                                         href={`/contacts/suppliers/${s.id}`}
-                                                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+                                                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition"
                                                         title="عرض التفاصيل"
                                                     >
-                                                        <Eye size={15} />
+                                                        <Eye size={14} />
                                                     </Link>
                                                     <Link
                                                         href={`/contacts/${s.id}/ledger`}
-                                                        className="p-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition"
+                                                        className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1E6CB6] transition"
                                                         title="كشف الحساب"
                                                     >
-                                                        <FileText size={15} />
+                                                        <FileText size={14} />
                                                     </Link>
                                                     <Link
                                                         href={`/contacts/suppliers/${s.id}/edit`}
-                                                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+                                                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition"
                                                         title="تعديل"
                                                     >
-                                                        <Edit3 size={15} />
+                                                        <Edit3 size={14} />
                                                     </Link>
                                                     <button
                                                         type="button"
                                                         onClick={() => handleDelete(s.id, s.name)}
-                                                        className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition"
+                                                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
                                                         title="حذف"
                                                     >
-                                                        <Trash2 size={15} />
+                                                        <Trash2 size={14} />
                                                     </button>
                                                 </div>
                                             </td>
@@ -335,7 +335,7 @@ export default function Index({ suppliers, groups, filters }) {
 
                 {/* Pagination */}
                 {suppliers?.links?.length > 3 && (
-                    <div className="p-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+                    <div className="p-4 border-t border-slate-200 bg-slate-50/50 flex items-center justify-between text-xs text-slate-500">
                         <div>
                             عرض {suppliers?.from || 0} إلى {suppliers?.to || 0} من أصل {suppliers?.total || 0} مورد
                         </div>
@@ -346,12 +346,12 @@ export default function Index({ suppliers, groups, filters }) {
                                     href={link.url || '#'}
                                     preserveScroll
                                     preserveState
-                                    className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                                    className={`px-3 py-1.5 rounded-lg font-bold transition text-xs ${
                                         link.active
-                                            ? 'bg-emerald-600 text-white'
+                                            ? 'bg-[#1E6CB6] text-white shadow-2xs'
                                             : !link.url
-                                            ? 'text-slate-600 cursor-not-allowed'
-                                            : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                                            ? 'text-slate-400 cursor-not-allowed bg-transparent'
+                                            : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
                                     }`}
                                     dangerouslySetInnerHTML={{ __html: link.label }}
                                 />

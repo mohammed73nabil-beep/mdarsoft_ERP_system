@@ -6,6 +6,7 @@ use App\Models\Brand;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductSerial;
+use App\Models\ProductVariation;
 use App\Models\Unit;
 use App\Models\User;
 use App\Models\Warranty;
@@ -403,5 +404,132 @@ class ProductScreensTest extends TestCase
         $this->actingAs($this->noPermUser)
             ->getJson('/products/quick-query')
             ->assertStatus(403);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 13. تكرار المنتج (Duplicate Product)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public function test_duplicate_product_clones_product_and_variations(): void
+    {
+        $unit = Unit::factory()->create();
+        $product = Product::factory()->create([
+            'name' => 'سامسونج S24 الترا',
+            'sku' => 'S24-ULTRA',
+            'barcode' => '8806091234567',
+            'item_no' => 'ITM-9901',
+            'supplier_product_code' => 'SUP-771',
+            'unit_id' => $unit->id,
+            'type' => 'variable',
+            'cost_price' => 3200,
+            'selling_price' => 4500,
+        ]);
+
+        ProductVariation::create([
+            'product_id' => $product->id,
+            'name' => 'لون أسود - 256GB',
+            'sku' => 'S24-BLK-256',
+            'cost_price' => 3200,
+            'selling_price' => 4500,
+        ]);
+
+        $response = $this->actingAs($this->admin)->post("/products/{$product->id}/duplicate");
+        $response->assertRedirect('/products');
+        $response->assertSessionHas('success');
+
+        $this->assertDatabaseHas('products', [
+            'name' => 'سامسونج S24 الترا (نسخة)',
+            'unit_id' => $unit->id,
+            'cost_price' => 3200,
+            'selling_price' => 4500,
+            'type' => 'variable',
+        ]);
+
+        $duplicate = Product::where('name', 'سامسونج S24 الترا (نسخة)')->first();
+        $this->assertNotNull($duplicate);
+        $this->assertStringStartsWith('S24-ULTRA-COPY-', $duplicate->sku);
+        $this->assertCount(1, $duplicate->variations);
+        $this->assertEquals('لون أسود - 256GB', $duplicate->variations->first()->name);
+    }
+
+    public function test_duplicate_product_rejects_unauthorized_user(): void
+    {
+        $product = Product::factory()->create();
+
+        $this->actingAs($this->noPermUser)
+            ->post("/products/{$product->id}/duplicate")
+            ->assertStatus(403);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 14. بيانات تقرير المخزون والفرز في شاشة المنتجات
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public function test_products_index_passes_stock_balances_and_metrics_to_inertia(): void
+    {
+        $response = $this->actingAs($this->admin)->get('/products');
+        $response->assertStatus(200);
+        $response->assertInertia(fn ($page) => $page
+            ->component('Products/Index')
+            ->has('products')
+            ->has('stockBalances')
+            ->has('stockReportMetrics')
+            ->has('userBranch')
+        );
+    }
+
+    public function test_products_index_supports_sorting_by_type_and_item_no(): void
+    {
+        $this->actingAs($this->admin)
+            ->get('/products?sort_by=type&sort_direction=asc')
+            ->assertStatus(200);
+
+        $this->actingAs($this->admin)
+            ->get('/products?sort_by=item_no&sort_direction=desc')
+            ->assertStatus(200);
+
+        $this->actingAs($this->admin)
+            ->get('/products?sort_by=supplier_product_code&sort_direction=asc')
+            ->assertStatus(200);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 15. طباعة الملصقات والباركود (Print Labels)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public function test_print_labels_screen_returns_200_for_admin(): void
+    {
+        $response = $this->actingAs($this->admin)->get('/products/print-labels');
+        $response->assertStatus(200);
+        $response->assertInertia(fn ($page) => $page
+            ->component('Products/PrintLabels')
+            ->has('catalog')
+            ->has('sellingPriceGroups')
+            ->has('businessName')
+        );
+    }
+
+    public function test_print_labels_screen_returns_403_without_permission(): void
+    {
+        $this->actingAs($this->noPermUser)
+            ->get('/products/print-labels')
+            ->assertStatus(403);
+    }
+
+    public function test_print_labels_screen_preloads_product_by_id(): void
+    {
+        $product = Product::factory()->create([
+            'name' => 'شاومي ريدمي نوت 13',
+            'sku' => 'NOTE13-PRO',
+            'barcode' => '6941812700000',
+        ]);
+
+        $response = $this->actingAs($this->admin)->get("/products/print-labels?product_id={$product->id}");
+        $response->assertStatus(200);
+        $response->assertInertia(fn ($page) => $page
+            ->component('Products/PrintLabels')
+            ->where('initialProduct.id', $product->id)
+            ->where('initialProduct.name', 'شاومي ريدمي نوت 13')
+        );
     }
 }

@@ -52,65 +52,125 @@ class PurchaseService
                 'PO'
             );
 
+            // ── حساب أسطر الفاتورة ──
             $processedLines = collect($data['lines'])->map(function ($line) {
-                $qty = (float) $line['quantity'];
+                $qty  = (float) $line['quantity'];
                 $cost = (float) $line['unit_cost'];
-                $discount = (float) ($line['discount_amount'] ?? 0);
-                $tax = (float) ($line['tax_amount'] ?? 0);
-                $subtotal = ($cost * $qty) - $discount;
-                $lineTotal = isset($line['total_amount']) ? (float) $line['total_amount'] : ($subtotal + $tax);
+
+                // خصم على مستوى السطر: مبلغ مباشر أو نسبة مئوية
+                $lineDiscountPct = (float) ($line['discount_percent'] ?? 0);
+                $lineDiscountAmt = (float) ($line['discount_amount'] ?? 0);
+                if ($lineDiscountPct > 0 && $lineDiscountAmt == 0) {
+                    $lineDiscountAmt = round($cost * $qty * $lineDiscountPct / 100, 4);
+                }
+
+                $tax  = (float) ($line['tax_amount'] ?? 0);
+                $lineSubtotal = max(0, ($cost * $qty) - $lineDiscountAmt);
+                $lineTotal = isset($line['total_amount']) && (float) $line['total_amount'] > 0
+                    ? (float) $line['total_amount']
+                    : ($lineSubtotal + $tax);
 
                 return [
                     ...$line,
-                    'quantity'        => $qty,
-                    'unit_cost'       => $cost,
-                    'discount_amount' => $discount,
-                    'tax_amount'      => $tax,
-                    'subtotal'        => $subtotal,
-                    'total_amount'    => $lineTotal,
+                    'quantity'             => $qty,
+                    'unit_cost'            => $cost,
+                    'discount_amount'      => $lineDiscountAmt,
+                    'discount_percent'     => $lineDiscountPct,
+                    'tax_amount'           => $tax,
+                    'subtotal'             => $lineSubtotal,
+                    'total_amount'         => $lineTotal,
+                    'profit_margin'        => (float) ($line['profit_margin'] ?? 0),
+                    'selling_price_inc_tax'=> (float) ($line['selling_price_inc_tax'] ?? 0),
                 ];
             });
 
-            $subtotal    = $processedLines->sum('subtotal');
-            $discountAmt = $processedLines->sum('discount_amount');
-            $taxAmount   = $processedLines->sum('tax_amount');
-            $shippingAmt = (float) ($data['shipping_amount'] ?? 0);
-            $totalAmount = $subtotal + $taxAmount + $shippingAmt;
+            // ── إجماليات الأسطر ──
+            $linesSubtotal = $processedLines->sum('subtotal');
+            $linesDiscount = $processedLines->sum('discount_amount');
+            $linesTax      = $processedLines->sum('tax_amount');
+
+            // ── خصم على مستوى الفاتورة (ADR-28) ──
+            $invoiceDiscountType = $data['discount_type'] ?? 'fixed';   // fixed|percentage
+            $invoiceDiscountRate = (float) ($data['discount_rate'] ?? 0);
+            if ($invoiceDiscountType === 'percentage') {
+                $invoiceDiscountAmt = round($linesSubtotal * $invoiceDiscountRate / 100, 4);
+            } else {
+                $invoiceDiscountAmt = round($invoiceDiscountRate, 4);
+            }
+
+            // ── ضريبة على مستوى الفاتورة (إن وُجدت كحقل منفصل) ──
+            $invoiceTaxAmt = (float) ($data['invoice_tax_amount'] ?? 0);
+
+            // ── الشحن ──
+            $shippingAmt = (float) ($data['shipping_charges'] ?? $data['shipping_amount'] ?? 0);
+
+            // ── الإجمالي النهائي ──
+            $totalDiscount = $linesDiscount + $invoiceDiscountAmt;
+            $totalTax      = $linesTax + $invoiceTaxAmt;
+            $totalAmount   = max(0, $linesSubtotal - $invoiceDiscountAmt + $totalTax + $shippingAmt);
 
             $order = PurchaseOrder::create([
-                'order_number'    => $orderNumber,
-                'date'            => $data['date'],
-                'fiscal_year_id'  => $fiscalYearId,
-                'contact_id'      => $data['contact_id'] ?? null,
-                'branch_id'       => $data['branch_id'],
-                'warehouse_id'    => $data['warehouse_id'],
-                'user_id'         => Auth::id(),
-                'subtotal'        => round($subtotal, 4),
-                'discount_amount' => round($discountAmt, 4),
-                'tax_amount'      => round($taxAmount, 4),
-                'shipping_amount' => round($shippingAmt, 4),
-                'total_amount'    => round($totalAmount, 4),
-                'paid_amount'     => 0,
-                'payment_status'  => 'unpaid',
-                'status'          => 'confirmed',
-                'notes'           => $data['notes'] ?? null,
+                'order_number'        => $orderNumber,
+                'purchase_request_id' => $data['purchase_request_id'] ?? null,
+                'date'                => $data['date'],
+                'fiscal_year_id'     => $fiscalYearId,
+                'contact_id'         => $data['contact_id'] ?? null,
+                'branch_id'          => $data['branch_id'],
+                'warehouse_id'       => $data['warehouse_id'],
+                'user_id'            => Auth::id(),
+                // المجاميع
+                'subtotal'           => round($linesSubtotal, 4),
+                'discount_amount'    => round($totalDiscount, 4),
+                'tax_amount'         => round($totalTax, 4),
+                'shipping_amount'    => round($shippingAmt, 4),
+                'total_amount'       => round($totalAmount, 4),
+                'paid_amount'        => 0,
+                'payment_status'     => 'unpaid',
+                'status'             => 'confirmed',
+                'notes'              => $data['notes'] ?? null,
+                // حقول ADR-28
+                'discount_type'      => $invoiceDiscountType,
+                'discount_rate'      => $invoiceDiscountRate,
+                'shipping_charges'   => round($shippingAmt, 4),
+                'shipping_details'   => $data['shipping_details'] ?? null,
+                'shipping_address'   => $data['shipping_address'] ?? null,
+                'payment_term_number'=> $data['payment_term_number'] ?? null,
+                'payment_term_type'  => $data['payment_term_type'] ?? null,
+                'cost_center_id'     => $data['cost_center_id'] ?? null,
+                'document'           => $data['document'] ?? null,
             ]);
 
             foreach ($processedLines as $line) {
                 PurchaseOrderLine::create([
-                    'purchase_order_id' => $order->id,
-                    'product_id'        => $line['product_id'],
-                    'variation_id'      => $line['variation_id'] ?? null,
-                    'quantity'          => $line['quantity'],
-                    'unit_id'           => $line['unit_id'] ?? \App\Models\Product::find($line['product_id'])?->unit_id,
-                    'unit_cost'         => round((float) $line['unit_cost'], 4),
-                    'discount_amount'   => round((float) $line['discount_amount'], 4),
-                    'tax_id'            => $line['tax_id'] ?? null,
-                    'tax_amount'        => round((float) $line['tax_amount'], 4),
-                    'total_amount'      => round((float) $line['total_amount'], 4),
-                    'expiry_date'       => $line['expiry_date'] ?? null,
-                    'notes'             => $line['notes'] ?? null,
+                    'purchase_order_id'        => $order->id,
+                    'purchase_request_line_id' => $line['purchase_request_line_id'] ?? null,
+                    'product_id'               => $line['product_id'],
+                    'variation_id'         => $line['variation_id'] ?? null,
+                    'quantity'             => $line['quantity'],
+                    'unit_id'              => $line['unit_id'] ?? \App\Models\Product::find($line['product_id'])?->unit_id,
+                    'unit_cost'            => round((float) $line['unit_cost'], 4),
+                    'discount_amount'      => round((float) $line['discount_amount'], 4),
+                    'discount_percent'     => round((float) $line['discount_percent'], 4),
+                    'tax_id'               => $line['tax_id'] ?? null,
+                    'tax_amount'           => round((float) $line['tax_amount'], 4),
+                    'total_amount'         => round((float) $line['total_amount'], 4),
+                    'profit_margin'        => round((float) $line['profit_margin'], 4),
+                    'selling_price_inc_tax'=> round((float) $line['selling_price_inc_tax'], 4),
+                    'expiry_date'          => $line['expiry_date'] ?? null,
+                    'notes'                => $line['notes'] ?? null,
                 ]);
+            }
+
+            // ── دفعة فورية عند الحفظ (initial_payment) ──
+            if (!empty($data['initial_payment']['amount']) && (float) $data['initial_payment']['amount'] > 0) {
+                $this->recordPayment($order, $data['initial_payment']);
+                $order->refresh();
+            }
+
+            // ── تحديث حالة طلبية الشراء المرتبطة (إن وُجدت) ──
+            if ($order->purchase_request_id) {
+                $purchaseRequest = \App\Models\PurchaseRequest::find($order->purchase_request_id);
+                $purchaseRequest?->refreshStatus();
             }
 
             return $order->fresh('lines');
@@ -142,7 +202,55 @@ class PurchaseService
         return DB::transaction(function () use ($order, $receiveData) {
             $order->loadMissing('lines.product');
 
+            // ── ADR-30: توزيع الشحن والخصم العام على أسطر الفاتورة (landed_unit_cost) ──
+            $shipping = (float) ($order->shipping_charges ?: $order->shipping_amount ?: 0);
+            $invDiscount = 0.0;
+            if ($order->discount_type === 'percentage') {
+                $sub = (float) ($order->subtotal ?: 0);
+                $invDiscount = $sub * ((float) ($order->discount_rate ?: 0)) / 100;
+            } else {
+                $invDiscount = (float) ($order->discount_rate ?: 0);
+            }
+            $netOverhead = round($shipping - $invDiscount, 2);
+
+            $lineSubtotals = [];
+            foreach ($order->lines as $l) {
+                $qty = (float) $l->quantity;
+                $cost = (float) $l->unit_cost;
+                $lineDiscAmt = (float) ($l->discount_amount ?: 0);
+                if ($lineDiscAmt == 0 && (float) ($l->discount_percent ?: 0) > 0) {
+                    $lineDiscAmt = $cost * $qty * ((float) $l->discount_percent) / 100;
+                }
+                $lineSubtotals[$l->id] = max(0, ($cost * $qty) - $lineDiscAmt);
+            }
+            $totalLinesSubtotal = array_sum($lineSubtotals);
+
+            $lineCount = $order->lines->count();
+            $allocatedSoFar = 0.0;
+            $index = 0;
+
             foreach ($order->lines as $line) {
+                $index++;
+                $qty = (float) $line->quantity;
+
+                if (abs($netOverhead) < 0.0001 || $totalLinesSubtotal <= 0 || $qty <= 0) {
+                    $landedUnitCost = round((float) $line->unit_cost, 2);
+                } else {
+                    if ($index === $lineCount) {
+                        // ترحيل فرق الكسر للسطر الأخير (ADR-26)
+                        $lineShare = round($netOverhead - $allocatedSoFar, 2);
+                    } else {
+                        $ratio = $lineSubtotals[$line->id] / $totalLinesSubtotal;
+                        $lineShare = round($netOverhead * $ratio, 2);
+                        $allocatedSoFar += $lineShare;
+                    }
+                    $baseLineCost = (float) $line->unit_cost * $qty;
+                    $landedUnitCost = round(max(0, ($baseLineCost + $lineShare) / $qty), 2);
+                }
+
+                $line->update(['landed_unit_cost' => $landedUnitCost]);
+                $effectiveCost = $landedUnitCost;
+
                 $lineData = $receiveData[$line->id] ?? [];
                 $product  = $line->product;
 
@@ -186,13 +294,13 @@ class PurchaseService
                                 'to_status'         => 'in_stock',
                                 'reference_type'    => 'PurchaseOrder',
                                 'reference_id'      => $order->id,
-                                'unit_cost'         => $line->unit_cost,
+                                'unit_cost'         => $effectiveCost,
                                 'created_by'        => Auth::id(),
                             ]);
                         }
 
                         $serial->update([
-                            'cost_price'   => $line->unit_cost,
+                            'cost_price'   => $effectiveCost,
                             'warehouse_id' => $order->warehouse_id,
                         ]);
 
@@ -206,7 +314,7 @@ class PurchaseService
                             variationId:   $line->variation_id,
                             warehouseId:   $order->warehouse_id,
                             quantity:      1,
-                            unitCost:      $line->unit_cost,
+                            unitCost:      $effectiveCost,
                             movementType:  'purchase_in',
                             referenceType: 'PurchaseOrder',
                             referenceId:   $order->id,
@@ -221,7 +329,7 @@ class PurchaseService
                         variationId:   $line->variation_id,
                         warehouseId:   $order->warehouse_id,
                         quantity:      $line->quantity,
-                        unitCost:      $line->unit_cost,
+                        unitCost:      $effectiveCost,
                         movementType:  'purchase_in',
                         referenceType: 'PurchaseOrder',
                         referenceId:   $order->id,
@@ -354,6 +462,8 @@ class PurchaseService
                 'total_amount'         => round((float) $totalAmount, 4),
                 'tax_amount'           => round((float) $taxAmount, 4),
                 'status'               => 'confirmed',
+                'refund_status'        => $data['refund_status'] ?? 'credited',
+                'document'             => $data['document'] ?? null,
                 'notes'                => $data['notes'] ?? null,
             ]);
 
@@ -435,12 +545,17 @@ class PurchaseService
                         );
                     }
                 } else {
+                    // المرتجع يخرج بـ landed_unit_cost (ADR-30)
+                    $returnCost = $originalLine->landed_unit_cost !== null
+                        ? (float) $originalLine->landed_unit_cost
+                        : (float) $lineData['unit_cost'];
+
                     $this->stockService->recordOut(
                         productId:     $lineData['product_id'],
                         variationId:   $lineData['variation_id'] ?? null,
                         warehouseId:   $data['warehouse_id'],
                         quantity:      $lineData['quantity'],
-                        unitCost:      null,
+                        unitCost:      $returnCost,
                         movementType:  'purchase_return_out',
                         referenceType: 'PurchaseReturn',
                         referenceId:   $return->id,

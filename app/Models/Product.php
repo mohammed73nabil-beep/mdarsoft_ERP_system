@@ -17,7 +17,12 @@ class Product extends Model
         'name',
         'sku',
         'barcode',
+        'barcode_type',
+        'egscode',
+        'item_no',
+        'supplier_product_code',
         'category_id',
+        'sub_category_id',
         'brand_id',
         'unit_id',
         'purchase_unit_id',
@@ -29,11 +34,15 @@ class Product extends Model
         'min_selling_price',
         'reorder_level',
         'tax_id',
+        'tax_type',
         'income_account_id',
         'cogs_account_id',
         'inventory_account_id',
         'description',
+        'weight',
+        'preparation_time_in_minutes',
         'image',
+        'brochure',
         'is_active',
     ];
 
@@ -44,6 +53,8 @@ class Product extends Model
         'selling_price' => 'decimal:4',
         'min_selling_price' => 'decimal:4',
         'reorder_level' => 'decimal:4',
+        'weight' => 'decimal:4',
+        'preparation_time_in_minutes' => 'integer',
     ];
 
     public function isSingle(): bool
@@ -69,6 +80,11 @@ class Product extends Model
     public function category(): BelongsTo
     {
         return $this->belongsTo(ProductCategory::class, 'category_id');
+    }
+
+    public function subCategory(): BelongsTo
+    {
+        return $this->belongsTo(ProductCategory::class, 'sub_category_id');
     }
 
     public function brand(): BelongsTo
@@ -134,5 +150,10 @@ class Product extends Model
     public function stockMovements(): HasMany
     {
         return $this->hasMany(StockMovement::class, 'product_id');
+    }
+
+    public function rackLocations(): HasMany
+    {
+        return $this->hasMany(ProductRackLocation::class, 'product_id');
     }
 }

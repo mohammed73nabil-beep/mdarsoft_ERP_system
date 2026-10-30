@@ -77,14 +77,33 @@ class OpeningStockController extends Controller
         $user = $request->user();
         $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
 
+        $initialProduct = null;
+        if ($request->filled('product_id')) {
+            $initialProduct = Product::where('id', $request->product_id)
+                ->with([
+                    'variations:id,product_id,name,sku,cost_price',
+                    'unit:id,name,symbol',
+                    'tax:id,name,rate'
+                ])
+                ->select('id', 'name', 'sku', 'barcode', 'tracking_type', 'type', 'cost_price', 'unit_id', 'tax_id', 'tax_type')
+                ->first();
+        }
+
         $products = Product::where('is_active', true)
-            ->with(['variations:id,product_id,name,sku,cost_price', 'unit:id,name,symbol'])
-            ->select('id', 'name', 'sku', 'barcode', 'tracking_type', 'type', 'cost_price', 'unit_id')
+            ->with(['variations:id,product_id,name,sku,cost_price', 'unit:id,name,symbol', 'tax:id,name,rate'])
+            ->select('id', 'name', 'sku', 'barcode', 'tracking_type', 'type', 'cost_price', 'unit_id', 'tax_id', 'tax_type')
+            ->orderBy('name')
+            ->get();
+
+        $warehouses = Warehouse::whereIn('id', $allowedWarehouseIds)
+            ->with('branch:id,name')
+            ->select('id', 'name', 'branch_id')
             ->get();
 
         return Inertia::render('Inventory/OpeningStock/Create', [
-            'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name', 'branch_id')->get(),
-            'products'   => $products,
+            'warehouses'     => $warehouses,
+            'products'       => $products,
+            'initialProduct' => $initialProduct,
         ]);
     }
 
@@ -101,12 +120,24 @@ class OpeningStockController extends Controller
             ?? FiscalYear::first();
 
         $openingStock = DB::transaction(function () use ($request, $user, $branchId, $fiscalYear, $warehouse) {
+            $voucherNotes = $request->notes;
+            $prefixParts = [];
+            if ($request->filled('reference_no')) {
+                $prefixParts[] = 'رقم مرجعي: ' . $request->reference_no;
+            }
+            if ($request->filled('purchase_order')) {
+                $prefixParts[] = 'طلبية شراء: ' . $request->purchase_order;
+            }
+            if (!empty($prefixParts)) {
+                $voucherNotes = implode(' | ', $prefixParts) . ($voucherNotes ? "\n" . $voucherNotes : '');
+            }
+
             $voucher = OpeningStock::create([
                 'fiscal_year_id' => $fiscalYear?->id,
                 'branch_id'      => $branchId,
                 'date'           => $request->date,
                 'status'         => 'draft',
-                'notes'          => $request->notes,
+                'notes'          => $voucherNotes,
                 'created_by'     => $user->id,
             ]);
 

@@ -36,6 +36,8 @@
 | ADR-24 | نقل تكلفة السيريال الفعلية إلى `sale_line_serials.cost_price` ومرتجعه | تسجيلها في سطر الفاتورة | تفاوت تكلفة الأجهزة من نفس الصنف بالسيريال وتخصيص سطر الفاتورة للمنتجات العادية فقط. |
 | ADR-25 | تكلفة التحويل المخزني: `transfer_out` بمتوسط المصدر ولا يغيره، و `transfer_in` يعيد حساب متوسط الوجهة | تغيير متوسط المصدر | خروج بضاعة بمتوسطها الحسابي لا يغير متوسط المتبقي ويحافظ على عدالة التكلفة. |
 | ADR-26 | تقريب مبالغ قيود COGS لخانتين عشريتين مع ترحيل فروق الكسور | الترحيل بـ 4 خانات للقيد | معايير المحاسبة والقيود تتطلب خانتين عشريتين (قروش/هللات) لضمان توازن المدين والدائن. |
+| ADR-27 | فصل قوالب التباينات العامة `variation_templates` وقيمها `variation_template_values` عن تباينات المنتجات | تكرار إدخال سمات التباين يدوياً في كل منتج | نمط Ultra Soft ERP: قوالب عامة قابلة لإعادة الاستخدام (مثل اللون، المقاس، السعة) تمنع أخطاء الإدخال وتسهّل توليد تباينات المنتجات مع منع حذف أي قالب مستخدم في منتج. |
+| ADR-28 | توسيع حقول فاتورة الشراء وأسطرها لتطابق مرجع Ultra Soft ERP (شروط السداد، الشحن، خصم الفاتورة، هوامش الربح) | الاكتفاء بحسابات السطور فقط وحرمان الفاتورة من خصم الرأس ومصاريف الشحن | تمكين تسجيل شروط السداد (أيام/أشهر)، تفاصيل وعنوان ومصاريف الشحن، وخصم رأس الفاتورة (نسبة/ثابت) مع حسابه في الإجماليات، وإتاحة هوامش الربح المقترحة لسطور المنتجات، وتجهيز حقل مركز التكلفة للربط المستقبلي. |
 
 ---
 
@@ -451,6 +453,27 @@ product_variations
 ├── image NULL, is_active BOOLEAN, created_at, updated_at TIMESTAMPS
 ```
 
+### 4.6.1 `variation_templates` و `variation_template_values` — قوالب التباينات العامة (ADR-27)
+
+```
+variation_templates
+├── id                     BIGINT UNSIGNED PK
+├── name                   VARCHAR(191) UNIQUE NOT NULL
+├── created_at, updated_at TIMESTAMPS
+
+variation_template_values
+├── id                     BIGINT UNSIGNED PK
+├── variation_template_id  BIGINT UNSIGNED FK→variation_templates.id CASCADE DELETE
+├── value                  VARCHAR(191) NOT NULL
+├── created_at, updated_at TIMESTAMPS
+-- UNIQUE(variation_template_id, value)
+```
+
+**قواعد الربط والحماية:**
+1. حذف القالب يحذف قيمه تلقائياً (Cascade Delete).
+2. يُمنع منعاً باتاً حذف أي قالب تباين أو قيمة ترتبط بمنتج أو استُخدمت في توليد تباينات منتج (`product_variations`).
+
+
 ### 4.7 `product_price_group_prices`
 
 ```
@@ -788,6 +811,8 @@ sale_returns
 ├── contact_id NULL, branch_id, warehouse_id, user_id
 ├── total_amount, tax_amount DECIMAL(18,4)
 ├── status ENUM('draft','confirmed','cancelled') DEFAULT 'draft'
+├── refund_status VARCHAR(50) DEFAULT 'credited'  -- [ADR-34] حالة الاسترداد: credited (مخصوم من الحساب), refunded (مسترد نقداً), pending (معلق)
+├── document VARCHAR(500) NULL  -- [ADR-34] مسار وثيقة المرتجع المرفوعة
 ├── refund_method ENUM('cash','credit','replacement') DEFAULT 'cash'
 ├── notes NULL, created_at, updated_at TIMESTAMPS
 
@@ -849,6 +874,49 @@ discounts                          [إصلاح #9]
 
 > purchase_requests مؤجلة للمرحلة 2 (ADR-10)
 
+
+### 7.0 `purchase_requests` و `purchase_request_lines` (ADR-33)
+
+```
+purchase_requests
+├── id                     BIGINT UNSIGNED PK
+├── request_number         VARCHAR(50) UNIQUE NOT NULL  -- عبر DocumentSequenceService (PR)
+├── date                   DATE NOT NULL
+├── delivery_date          DATE NULL
+├── supplier_id            BIGINT UNSIGNED FK→contacts.id NOT NULL
+├── branch_id              BIGINT UNSIGNED FK→branches.id NOT NULL
+├── warehouse_id           BIGINT UNSIGNED FK→warehouses.id NOT NULL
+├── fiscal_year_id         BIGINT UNSIGNED FK→fiscal_years.id NOT NULL
+├── status                 ENUM('ordered', 'partial', 'completed', 'cancelled') DEFAULT 'ordered'
+├── payment_term_number    INT NULL
+├── payment_term_type      ENUM('days', 'months') NULL
+├── shipping_details       TEXT NULL
+├── shipping_address       TEXT NULL
+├── shipping_charges       DECIMAL(18,4) DEFAULT 0
+├── shipping_status        VARCHAR(50) NULL
+├── delivered_to           VARCHAR(191) NULL
+├── shipping_documents     VARCHAR(500) NULL
+├── document               VARCHAR(500) NULL
+├── notes                  TEXT NULL
+├── cost_center_id         BIGINT UNSIGNED NULL
+├── created_by             BIGINT UNSIGNED FK→users.id
+├── created_at, updated_at TIMESTAMPS
+├── deleted_at             TIMESTAMP NULL (SoftDeletes)
+
+purchase_request_lines
+├── id                     BIGINT UNSIGNED PK
+├── purchase_request_id    BIGINT UNSIGNED FK→purchase_requests.id CASCADE DELETE
+├── product_id             BIGINT UNSIGNED FK→products.id NOT NULL
+├── variation_id           BIGINT UNSIGNED FK→product_variations.id NULL
+├── quantity               DECIMAL(18,4) NOT NULL
+├── unit_cost              DECIMAL(18,4) NOT NULL
+├── discount_percent       DECIMAL(8,4) DEFAULT 0
+├── tax_id                 BIGINT UNSIGNED NULL
+├── tax_amount             DECIMAL(18,4) DEFAULT 0
+├── line_total             DECIMAL(18,4) NOT NULL
+├── created_at, updated_at TIMESTAMPS
+```
+
 ### 7.1 `purchase_orders`
 
 ```
@@ -861,7 +929,20 @@ purchase_orders
 ├── branch_id         BIGINT UNSIGNED FK→branches.id NOT NULL
 ├── warehouse_id      BIGINT UNSIGNED FK→warehouses.id NOT NULL
 ├── user_id           BIGINT UNSIGNED FK→users.id
-├── subtotal, discount_amount, tax_amount, shipping_amount, total_amount DECIMAL(18,4)
+├── cost_center_id    BIGINT UNSIGNED NULL   -- [ADR-28: مركز التكلفة - مهيأ بلا منطق حالياً]
+├── payment_term_number INT NULL             -- [ADR-28: فترة الدفع رقماً]
+├── payment_term_type ENUM('days','months') NULL -- [ADR-28: نوع فترة الدفع]
+├── discount_type     ENUM('fixed','percentage') DEFAULT 'fixed' -- [ADR-28: نوع خصم الفاتورة]
+├── discount_rate     DECIMAL(18,4) DEFAULT 0 -- [ADR-28: قيمة أو نسبة خصم الفاتورة]
+├── subtotal          DECIMAL(18,4) DEFAULT 0
+├── discount_amount   DECIMAL(18,4) DEFAULT 0 -- إجمالي الخصومات (سطور + رأس الفاتورة)
+├── tax_amount        DECIMAL(18,4) DEFAULT 0 -- إجمالي الضرائب
+├── shipping_amount   DECIMAL(18,4) DEFAULT 0 -- مصاريف الشحن
+├── shipping_charges  DECIMAL(18,4) DEFAULT 0 -- [ADR-28: تكاليف الشحن الإضافية]
+├── shipping_details  TEXT NULL               -- [ADR-28: تفاصيل الشحن]
+├── shipping_address  TEXT NULL               -- [ADR-28: عنوان تسليم الشحنة]
+├── document          VARCHAR(500) NULL       -- [ADR-28: مسار وثيقة الفاتورة المرفقة]
+├── total_amount      DECIMAL(18,4) DEFAULT 0
 ├── paid_amount       DECIMAL(18,4) DEFAULT 0   [ADR-06]
 ├── payment_status    ENUM('unpaid','partial','paid') DEFAULT 'unpaid'
 ├── status            ENUM('confirmed','received','completed','cancelled') DEFAULT 'confirmed'
@@ -876,7 +957,14 @@ purchase_orders
 ```
 purchase_order_lines
 ├── id, purchase_order_id CASCADE DELETE, product_id, variation_id NULL
-├── quantity, unit_id, unit_cost, discount_amount, tax_id NULL, tax_amount, total_amount DECIMAL(18,4)
+├── quantity, unit_id, unit_cost
+├── discount_percent  DECIMAL(8,4) DEFAULT 0  -- [ADR-28: نسبة خصم السطر %]
+├── discount_amount   DECIMAL(18,4) DEFAULT 0
+├── tax_id NULL, tax_amount DECIMAL(18,4) DEFAULT 0
+├── total_amount      DECIMAL(18,4) NOT NULL
+├── profit_margin     DECIMAL(8,4) DEFAULT 0  -- [ADR-28: هامش الربح %]
+├── selling_price_inc_tax DECIMAL(18,4) DEFAULT 0 -- [ADR-28: سعر البيع شامل الضريبة المقترح]
+├── landed_unit_cost  DECIMAL(18,4) NULL       -- [ADR-30: تكلفة الوحدة المحملة بالشحن وصافي خصم الفاتورة]
 ├── expiry_date NULL, notes NULL, created_at TIMESTAMP
 
 purchase_line_serials
@@ -906,6 +994,8 @@ purchase_returns
 ├── contact_id, branch_id, warehouse_id, user_id
 ├── total_amount, tax_amount DECIMAL(18,4)
 ├── status ENUM('draft','confirmed','cancelled') DEFAULT 'draft'
+├── refund_status VARCHAR(50) DEFAULT 'credited'  -- [ADR-34] حالة الاسترداد: credited (مخصوم من الحساب), refunded (مسترد نقداً), pending (معلق)
+├── document VARCHAR(500) NULL  -- [ADR-34] مسار وثيقة المرتجع المرفوعة
 ├── notes NULL, created_at, updated_at TIMESTAMPS
 
 purchase_return_lines

@@ -59,6 +59,7 @@ class DocumentSequenceService
             'sale_draft' => 'DFT',
             'quotation' => 'QUO',
             'purchase' => 'PUR',
+            'purchase_request' => 'PR',
             'purchase_return' => 'PRT',
             'journal_entry' => 'JE',
             'voucher_payment' => 'PAY',

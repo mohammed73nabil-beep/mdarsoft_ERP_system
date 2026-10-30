@@ -14,10 +14,12 @@ class StoreOpeningStockRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'warehouse_id' => ['required', 'exists:warehouses,id'],
-            'date'         => ['required', 'date'],
-            'notes'        => ['nullable', 'string', 'max:1000'],
-            'lines'        => ['required', 'array', 'min:1'],
+            'warehouse_id'   => ['required', 'exists:warehouses,id'],
+            'date'           => ['required', 'date'],
+            'reference_no'   => ['nullable', 'string', 'max:100'],
+            'purchase_order' => ['nullable', 'string', 'max:100'],
+            'notes'          => ['nullable', 'string', 'max:1000'],
+            'lines'          => ['required', 'array', 'min:1'],
             'lines.*.product_id'   => ['required', 'exists:products,id'],
             'lines.*.variation_id' => ['nullable', 'exists:product_variations,id'],
             'lines.*.quantity'     => ['required', 'numeric', 'gt:0'],

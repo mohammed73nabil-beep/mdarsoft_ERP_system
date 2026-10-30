@@ -403,7 +403,7 @@ class PurchaseScreensTest extends TestCase
             route('purchases.reports.items')            => 'Purchases/Reports/ItemsReport',
             route('purchases.reports.products')         => 'Purchases/Reports/ProductsReport',
             route('purchases.reports.products_returns') => 'Purchases/Reports/ProductsReturnsReport',
-            route('purchases.reports.summary')          => 'Purchases/Reports/SummaryReport',
+            route('purchases.reports.summary')          => 'Purchases/Reports/PaymentsReport',
         ];
 
         foreach ($reports as $url => $component) {
@@ -462,5 +462,111 @@ class PurchaseScreensTest extends TestCase
             ->has('orders.data', 1)
             ->where('orders.data.0.id', $orderBranch1->id)
         );
+    }
+
+    public function test_purchases_index_provides_dropdown_and_modal_dependencies(): void
+    {
+        $response = $this->actingAs($this->admin)->get(route('purchases.index'));
+        $response->assertOk();
+        $response->assertInertia(fn ($page) => $page
+            ->component('Purchases/Index')
+            ->has('orders')
+            ->has('paymentMethods')
+            ->has('treasuries')
+            ->has('bankAccounts')
+        );
+    }
+
+    public function test_purchases_index_record_payment_action_and_permissions(): void
+    {
+        $this->noPermUser->update(['branch_id' => $this->branch->id]);
+
+        $order = PurchaseOrder::create([
+            'order_number'    => 'PO-PAY-001',
+            'date'            => '2026-03-01',
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 1000.00,
+            'tax_amount'      => 150.00,
+            'total_amount'    => 1150.00,
+            'paid_amount'     => 0,
+            'payment_status'  => 'unpaid',
+            'status'          => 'received',
+        ]);
+
+        // 1. Unauthorized user cannot record payment
+        $responseForbidden = $this->actingAs($this->noPermUser)->post(route('purchases.payments.store', $order->id), [
+            'date'              => '2026-03-02',
+            'amount'            => 500.00,
+            'payment_method_id' => $this->paymentMethod->id,
+        ]);
+        $responseForbidden->assertForbidden();
+
+        // 2. Admin successfully records payment from modal action
+        $responseOk = $this->actingAs($this->admin)->post(route('purchases.payments.store', $order->id), [
+            'date'              => '2026-03-02',
+            'amount'            => 500.00,
+            'payment_method_id' => $this->paymentMethod->id,
+            'reference'         => 'PAY-MODAL-01',
+        ]);
+        $responseOk->assertRedirect();
+
+        $order->refresh();
+        $this->assertEquals(500.00, (float) $order->paid_amount);
+        $this->assertSame('partial', $order->payment_status);
+
+        $payment = PurchasePayment::where('purchase_order_id', $order->id)->first();
+        $this->assertNotNull($payment);
+
+        // 3. Delete payment from view payments modal action
+        $responseDelete = $this->actingAs($this->admin)->delete(route('purchases.payments.destroy', $payment->id));
+        $responseDelete->assertRedirect();
+
+        $order->refresh();
+        $this->assertEquals(0, (float) $order->paid_amount);
+        $this->assertSame('unpaid', $order->payment_status);
+    }
+
+    public function test_purchases_index_delete_order_rules(): void
+    {
+        // 1. Confirmed without payments can be deleted (soft deleted)
+        $confirmedOrder = PurchaseOrder::create([
+            'order_number'    => 'PO-DEL-CONF',
+            'date'            => '2026-03-01',
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 500.00,
+            'total_amount'    => 575.00,
+            'status'          => 'confirmed',
+        ]);
+
+        $resDeleteOk = $this->actingAs($this->admin)->delete(route('purchases.destroy', $confirmedOrder->id));
+        $resDeleteOk->assertRedirect(route('purchases.index'));
+        $this->assertSoftDeleted('purchase_orders', ['id' => $confirmedOrder->id]);
+
+        // 2. Received order cannot be deleted
+        $receivedOrder = PurchaseOrder::create([
+            'order_number'    => 'PO-DEL-REC',
+            'date'            => '2026-03-01',
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 500.00,
+            'total_amount'    => 575.00,
+            'status'          => 'received',
+        ]);
+
+        $resDeleteFail = $this->actingAs($this->admin)->delete(route('purchases.destroy', $receivedOrder->id));
+        $resDeleteFail->assertRedirect();
+        $resDeleteFail->assertSessionHas('error');
+        $this->assertDatabaseHas('purchase_orders', ['id' => $receivedOrder->id]);
     }
 }
