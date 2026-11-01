@@ -147,3 +147,4 @@ class SaleImportController extends Controller
         return back()->with('success', "تم فحص وقراءة {$importedCount} سجل بنجاح. القالب صالح للاستيراد.");
     }
 }
+

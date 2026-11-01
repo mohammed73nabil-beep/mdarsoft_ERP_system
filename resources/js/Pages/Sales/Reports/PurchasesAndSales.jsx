@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router, Link } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import {
     ArrowUpDown,
@@ -9,11 +9,10 @@ import {
     TrendingUp,
     TrendingDown,
     Printer,
-    RefreshCw,
-    AlertCircle,
-    CheckCircle2,
-    ShoppingBag,
+    Filter,
+    RotateCcw,
     ShoppingCart,
+    ShoppingBag,
     Undo2,
 } from 'lucide-react';
 
@@ -57,40 +56,47 @@ export default function PurchasesAndSales({
             <Head title="تقرير المشتريات والمبيعات" />
 
             <div className="space-y-6">
-                {/* Header */}
+                {/* Header & Breadcrumbs */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:hidden">
-                    <div className="flex items-center gap-3">
-                        <div className="p-2.5 bg-blue-500/10 rounded-xl border border-blue-500/20 text-blue-400">
-                            <ArrowUpDown className="w-6 h-6" />
+                    <div>
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+                            <Link href="/" className="hover:text-[#1E6CB6] transition">الرئيسية</Link>
+                            <span>/</span>
+                            <Link href="/sales/all" className="hover:text-[#1E6CB6] transition">المبيعات</Link>
+                            <span>/</span>
+                            <span className="text-slate-800 font-bold">مقارنة المشتريات والمبيعات</span>
                         </div>
-                        <div>
-                            <h1 className="text-xl font-bold text-white tracking-wide">مقارنة المشتريات والمبيعات</h1>
-                            <p className="text-xs text-slate-400">تحليل مقارن للمبيعات والمشتريات والمرتجعات وحصيلة النشاط</p>
-                        </div>
+                        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-[#1E6CB6]">
+                                <ArrowUpDown className="w-5 h-5" />
+                            </div>
+                            <span>مقارنة المشتريات والمبيعات</span>
+                        </h1>
+                        <p className="text-xs text-slate-500 mt-0.5">تحليل مقارن للمبيعات والمشتريات والمرتجعات وحصيلة النشاط الفعلي</p>
                     </div>
 
                     <div className="flex items-center gap-2">
                         <button
                             onClick={() => window.print()}
-                            className="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition shadow-sm"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs transition"
                         >
-                            <Printer className="w-4 h-4" />
-                            طباعة التقرير
+                            <Printer className="w-4 h-4 text-slate-500" />
+                            <span>طباعة التقرير</span>
                         </button>
                     </div>
                 </div>
 
                 {/* Filters */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 print:hidden">
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs print:hidden">
                     <form onSubmit={handleFilter} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
                         <div>
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">الفرع</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">الفرع</label>
                             <div className="relative">
-                                <Building2 className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <Building2 className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <select
                                     value={branchId}
                                     onChange={(e) => setBranchId(e.target.value)}
-                                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 pr-9 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
+                                    className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
                                 >
                                     <option value="">كل الفروع</option>
                                     {branches.map((b) => (
@@ -101,27 +107,27 @@ export default function PurchasesAndSales({
                         </div>
 
                         <div>
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">من تاريخ</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">من تاريخ</label>
                             <div className="relative">
-                                <Calendar className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                     type="date"
                                     value={dateFrom}
                                     onChange={(e) => setDateFrom(e.target.value)}
-                                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 pr-9 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
+                                    className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
                                 />
                             </div>
                         </div>
 
                         <div>
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">إلى تاريخ</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">إلى تاريخ</label>
                             <div className="relative">
-                                <Calendar className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                     type="date"
                                     value={dateTo}
                                     onChange={(e) => setDateTo(e.target.value)}
-                                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 pr-9 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
+                                    className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
                                 />
                             </div>
                         </div>
@@ -129,39 +135,56 @@ export default function PurchasesAndSales({
                         <div className="flex gap-2">
                             <button
                                 type="submit"
-                                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition"
+                                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 bg-[#1E6CB6] hover:bg-[#165896] text-white rounded-xl text-xs font-bold shadow-xs transition"
                             >
-                                <RefreshCw className="w-4 h-4" />
-                                تطبيق
+                                <Filter className="w-3.5 h-3.5" />
+                                <span>تطبيق</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={handleReset}
-                                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-sm font-medium border border-slate-700 transition"
+                                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition flex items-center gap-1"
                             >
-                                إعادة تعيين
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>مسح</span>
                             </button>
                         </div>
                     </form>
                 </div>
 
                 {/* Net Difference Highlight Box */}
-                <div className={`p-6 rounded-2xl border ${isPositive ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300' : 'bg-rose-950/20 border-rose-500/30 text-rose-300'}`}>
+                <div className={`p-6 rounded-2xl border shadow-2xs ${
+                    isPositive 
+                        ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' 
+                        : 'bg-rose-50/70 border-rose-200 text-rose-900'
+                }`}>
                     <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                            <div className={`p-3 rounded-2xl ${isPositive ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}`}>
-                                {isPositive ? <TrendingUp className="w-8 h-8" /> : <TrendingDown className="w-8 h-8" />}
+                        <div className="flex items-center gap-3.5">
+                            <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${
+                                isPositive ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+                            }`}>
+                                {isPositive ? <TrendingUp className="w-6 h-6" /> : <TrendingDown className="w-6 h-6" />}
                             </div>
                             <div>
-                                <span className="text-xs uppercase font-bold tracking-wider text-slate-400">الحصيلة الإجمالية (صافي المبيعات - صافي المشتريات)</span>
-                                <h2 className="text-2xl font-black text-white">{formatCurrency(Math.abs(difference))}</h2>
+                                <span className="text-xs uppercase font-bold tracking-wider text-slate-500 block">
+                                    الحصيلة الإجمالية (صافي المبيعات - صافي المشتريات)
+                                </span>
+                                <h2 className="text-2xl font-black text-slate-900 font-mono mt-0.5">
+                                    {formatCurrency(Math.abs(difference))}
+                                </h2>
                             </div>
                         </div>
-                        <div className="text-sm font-semibold px-4 py-2 rounded-xl bg-slate-900/80 border border-slate-800">
+                        <div className="text-xs font-bold px-4 py-2 rounded-xl bg-white border border-slate-200 shadow-2xs">
                             {isPositive ? (
-                                <span className="text-emerald-400">فائض مبيعات على المشتريات (+)</span>
+                                <span className="text-emerald-700 flex items-center gap-1.5">
+                                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                                    فائض مبيعات على المشتريات (+)
+                                </span>
                             ) : (
-                                <span className="text-rose-400">عجز مبيعات مقابل المشتريات (-)</span>
+                                <span className="text-rose-700 flex items-center gap-1.5">
+                                    <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                                    عجز مبيعات مقابل المشتريات (-)
+                                </span>
                             )}
                         </div>
                     </div>
@@ -170,85 +193,85 @@ export default function PurchasesAndSales({
                 {/* Grid Comparison: Purchases vs Sales */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     {/* Sales Column */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-sm">
-                        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                            <div className="flex items-center gap-2 text-emerald-400">
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-2xs">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                            <div className="flex items-center gap-2 text-emerald-600">
                                 <ShoppingCart className="w-5 h-5" />
-                                <h3 className="font-bold text-white text-base">جانب المبيعات</h3>
+                                <h3 className="font-bold text-slate-900 text-sm">جانب المبيعات</h3>
                             </div>
-                            <span className="text-xs px-2.5 py-1 bg-emerald-500/10 text-emerald-400 rounded-lg font-medium border border-emerald-500/20">
+                            <span className="text-xs px-2.5 py-0.5 bg-emerald-50 text-emerald-700 rounded-lg font-bold border border-emerald-200">
                                 إيرادات
                             </span>
                         </div>
 
                         <div className="space-y-3">
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
-                                <span className="text-sm text-slate-400">إجمالي المبيعات (شامل الضريبة):</span>
-                                <span className="font-bold text-white">{formatCurrency(metrics.total_sales)}</span>
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs">
+                                <span className="text-slate-500">إجمالي المبيعات (شامل الضريبة):</span>
+                                <span className="font-bold text-slate-900 font-mono">{formatCurrency(metrics.total_sales)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
-                                <span className="text-sm text-slate-400">ضريبة المبيعات المحصلة (VAT):</span>
-                                <span className="font-semibold text-slate-300">{formatCurrency(metrics.total_sales_tax)}</span>
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs">
+                                <span className="text-slate-500">ضريبة المبيعات المحصلة (VAT):</span>
+                                <span className="font-semibold text-slate-700 font-mono">{formatCurrency(metrics.total_sales_tax)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
-                                <span className="text-sm text-rose-400 flex items-center gap-1">
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs">
+                                <span className="text-rose-600 font-medium flex items-center gap-1">
                                     <Undo2 className="w-3.5 h-3.5" /> مرتجع المبيعات:
                                 </span>
-                                <span className="font-semibold text-rose-400">-{formatCurrency(metrics.total_sale_returns)}</span>
+                                <span className="font-semibold text-rose-600 font-mono">-{formatCurrency(metrics.total_sale_returns)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-2 bg-emerald-500/5 px-3 rounded-xl border border-emerald-500/10">
-                                <span className="text-sm font-bold text-emerald-400">صافي المبيعات:</span>
-                                <span className="text-base font-extrabold text-emerald-400">{formatCurrency(metrics.net_sales)}</span>
+                            <div className="flex justify-between items-center py-2.5 bg-emerald-50/60 px-3.5 rounded-xl border border-emerald-100 text-xs">
+                                <span className="font-bold text-emerald-800">صافي المبيعات:</span>
+                                <span className="text-sm font-black text-emerald-800 font-mono">{formatCurrency(metrics.net_sales)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60 pt-2">
-                                <span className="text-sm text-slate-400">المحصل الفعلي (المدفوع):</span>
-                                <span className="font-semibold text-emerald-300">{formatCurrency(metrics.total_sales_paid)}</span>
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs pt-1">
+                                <span className="text-slate-500">المحصل الفعلي (المدفوع):</span>
+                                <span className="font-bold text-emerald-700 font-mono">{formatCurrency(metrics.total_sales_paid)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5">
-                                <span className="text-sm text-amber-400">المستحق المتبقي لدى العملاء:</span>
-                                <span className="font-bold text-amber-400">{formatCurrency(metrics.total_sales_due)}</span>
+                            <div className="flex justify-between items-center py-1.5 text-xs">
+                                <span className="text-amber-700 font-semibold">المستحق المتبقي لدى العملاء:</span>
+                                <span className="font-bold text-amber-700 font-mono">{formatCurrency(metrics.total_sales_due)}</span>
                             </div>
                         </div>
                     </div>
 
                     {/* Purchases Column */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-sm">
-                        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                            <div className="flex items-center gap-2 text-cyan-400">
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-2xs">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                            <div className="flex items-center gap-2 text-blue-600">
                                 <ShoppingBag className="w-5 h-5" />
-                                <h3 className="font-bold text-white text-base">جانب المشتريات</h3>
+                                <h3 className="font-bold text-slate-900 text-sm">جانب المشتريات</h3>
                             </div>
-                            <span className="text-xs px-2.5 py-1 bg-cyan-500/10 text-cyan-400 rounded-lg font-medium border border-cyan-500/20">
+                            <span className="text-xs px-2.5 py-0.5 bg-blue-50 text-blue-700 rounded-lg font-bold border border-blue-200">
                                 مصروفات وتكاليف
                             </span>
                         </div>
 
                         <div className="space-y-3">
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
-                                <span className="text-sm text-slate-400">إجمالي المشتريات (شامل الضريبة):</span>
-                                <span className="font-bold text-white">{formatCurrency(metrics.total_purchases)}</span>
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs">
+                                <span className="text-slate-500">إجمالي المشتريات (شامل الضريبة):</span>
+                                <span className="font-bold text-slate-900 font-mono">{formatCurrency(metrics.total_purchases)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
-                                <span className="text-sm text-slate-400">ضريبة المشتريات المدفوعة (Input VAT):</span>
-                                <span className="font-semibold text-slate-300">{formatCurrency(metrics.total_purchases_tax)}</span>
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs">
+                                <span className="text-slate-500">ضريبة المشتريات المدفوعة (Input VAT):</span>
+                                <span className="font-semibold text-slate-700 font-mono">{formatCurrency(metrics.total_purchases_tax)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
-                                <span className="text-sm text-emerald-400 flex items-center gap-1">
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs">
+                                <span className="text-emerald-600 font-medium flex items-center gap-1">
                                     <Undo2 className="w-3.5 h-3.5" /> مرتجع المشتريات:
                                 </span>
-                                <span className="font-semibold text-emerald-400">-{formatCurrency(metrics.total_purchase_returns)}</span>
+                                <span className="font-semibold text-emerald-600 font-mono">-{formatCurrency(metrics.total_purchase_returns)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-2 bg-cyan-500/5 px-3 rounded-xl border border-cyan-500/10">
-                                <span className="text-sm font-bold text-cyan-400">صافي المشتريات:</span>
-                                <span className="text-base font-extrabold text-cyan-400">{formatCurrency(metrics.net_purchases)}</span>
+                            <div className="flex justify-between items-center py-2.5 bg-blue-50/60 px-3.5 rounded-xl border border-blue-100 text-xs">
+                                <span className="font-bold text-blue-800">صافي المشتريات:</span>
+                                <span className="text-sm font-black text-blue-800 font-mono">{formatCurrency(metrics.net_purchases)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60 pt-2">
-                                <span className="text-sm text-slate-400">المسدد الفعلي للموردين:</span>
-                                <span className="font-semibold text-cyan-300">{formatCurrency(metrics.total_purchases_paid)}</span>
+                            <div className="flex justify-between items-center py-1.5 border-b border-slate-100 text-xs pt-1">
+                                <span className="text-slate-500">المسدد الفعلي للموردين:</span>
+                                <span className="font-bold text-blue-700 font-mono">{formatCurrency(metrics.total_purchases_paid)}</span>
                             </div>
-                            <div className="flex justify-between items-center py-1.5">
-                                <span className="text-sm text-rose-400">المستحق المتبقي للموردين:</span>
-                                <span className="font-bold text-rose-400">{formatCurrency(metrics.total_purchases_due)}</span>
+                            <div className="flex justify-between items-center py-1.5 text-xs">
+                                <span className="text-rose-700 font-semibold">المستحق المتبقي للموردين:</span>
+                                <span className="font-bold text-rose-700 font-mono">{formatCurrency(metrics.total_purchases_due)}</span>
                             </div>
                         </div>
                     </div>

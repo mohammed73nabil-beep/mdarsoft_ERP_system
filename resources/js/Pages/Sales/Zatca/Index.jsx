@@ -7,13 +7,12 @@ import {
     Printer,
     Building2,
     Calendar,
-    RefreshCw,
-    QrCode,
+    Filter,
+    RotateCcw,
     CheckCircle2,
     Clock,
     AlertCircle,
     FileText,
-    ExternalLink,
 } from 'lucide-react';
 
 export default function ZatcaIndex({
@@ -59,28 +58,28 @@ export default function ZatcaIndex({
         switch (status) {
             case 'accepted':
                 return (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         معتمدة ومقبولة (Accepted)
                     </span>
                 );
             case 'submitted':
                 return (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-[#1E6CB6] border border-blue-200">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         تم الإرسال (Submitted)
                     </span>
                 );
             case 'rejected':
                 return (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
                         <AlertCircle className="w-3.5 h-3.5" />
                         مرفوضة (Rejected)
                     </span>
                 );
             default:
                 return (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
                         <Clock className="w-3.5 h-3.5" />
                         بانتظار الإرسال
                     </span>
@@ -93,92 +92,99 @@ export default function ZatcaIndex({
             <Head title="الفواتير الإلكترونية ZATCA" />
 
             <div className="space-y-6">
-                {/* Header */}
+                {/* Header & Breadcrumbs */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:hidden">
-                    <div className="flex items-center gap-3">
-                        <div className="p-2.5 bg-emerald-500/10 rounded-xl border border-emerald-500/20 text-emerald-400">
-                            <ShieldCheck className="w-6 h-6" />
+                    <div>
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+                            <Link href="/" className="hover:text-[#1E6CB6] transition">الرئيسية</Link>
+                            <span>/</span>
+                            <Link href="/sales/all" className="hover:text-[#1E6CB6] transition">المبيعات</Link>
+                            <span>/</span>
+                            <span className="text-slate-800 font-bold">الفاتورة الإلكترونية ZATCA</span>
                         </div>
-                        <div>
-                            <h1 className="text-xl font-bold text-white tracking-wide">الفاتورة الإلكترونية (ZATCA)</h1>
-                            <p className="text-xs text-slate-400">متابعة الفواتير الضريبية وامتثالها لهيئة الزكاة والضريبة والجمارك</p>
-                        </div>
+                        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                                <ShieldCheck className="w-5 h-5" />
+                            </div>
+                            <span>الفاتورة الإلكترونية (ZATCA)</span>
+                        </h1>
+                        <p className="text-xs text-slate-500 mt-0.5">متابعة الفواتير الضريبية وامتثالها لهيئة الزكاة والضريبة والجمارك</p>
                     </div>
 
                     <div className="flex items-center gap-2">
                         <button
                             onClick={() => window.print()}
-                            className="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition shadow-sm"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs transition"
                         >
-                            <Printer className="w-4 h-4" />
-                            طباعة القائمة
+                            <Printer className="w-4 h-4 text-slate-500" />
+                            <span>طباعة القائمة</span>
                         </button>
                     </div>
                 </div>
 
                 {/* Stats Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-                        <span className="text-xs text-slate-400 font-medium">إجمالي الفواتير</span>
-                        <h3 className="text-xl font-bold text-white mt-1">{stats.total || 0}</h3>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4.5 shadow-2xs">
+                        <span className="text-xs text-slate-500 font-semibold block">إجمالي الفواتير</span>
+                        <h3 className="text-xl font-bold text-slate-900 mt-1 font-mono">{stats.total || 0}</h3>
                     </div>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-                        <span className="text-xs text-blue-400 font-medium">مبلّغة لهيئة الزكاة</span>
-                        <h3 className="text-xl font-bold text-blue-400 mt-1">{stats.reported || 0}</h3>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4.5 shadow-2xs">
+                        <span className="text-xs text-[#1E6CB6] font-semibold block">مبلّغة للهيئة</span>
+                        <h3 className="text-xl font-bold text-[#1E6CB6] mt-1 font-mono">{stats.reported || 0}</h3>
                     </div>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-                        <span className="text-xs text-emerald-400 font-medium">معتمدة ومطابقة</span>
-                        <h3 className="text-xl font-bold text-emerald-400 mt-1">{stats.cleared || 0}</h3>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4.5 shadow-2xs">
+                        <span className="text-xs text-emerald-600 font-semibold block">معتمدة ومطابقة</span>
+                        <h3 className="text-xl font-bold text-emerald-700 mt-1 font-mono">{stats.cleared || 0}</h3>
                     </div>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-                        <span className="text-xs text-amber-400 font-medium">بانتظار الإرسال</span>
-                        <h3 className="text-xl font-bold text-amber-400 mt-1">{stats.pending || 0}</h3>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4.5 shadow-2xs">
+                        <span className="text-xs text-amber-600 font-semibold block">بانتظار الإرسال</span>
+                        <h3 className="text-xl font-bold text-amber-700 mt-1 font-mono">{stats.pending || 0}</h3>
                     </div>
                 </div>
 
                 {/* Filters */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 print:hidden">
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs print:hidden">
                     <form onSubmit={handleFilter} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
                         <div>
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">بحث بالفاتورة أو الـ UUID أو العميل</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">بحث بالفاتورة أو الـ UUID أو العميل</label>
                             <div className="relative">
-                                <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                     type="text"
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
                                     placeholder="رقم الفاتورة أو المعرّف..."
-                                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 pr-9 focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition"
+                                    className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
                                 />
                             </div>
                         </div>
 
                         <div>
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">حالة الامتثال ZATCA</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">حالة الامتثال ZATCA</label>
                             <select
                                 value={zatcaStatus}
                                 onChange={(e) => setZatcaStatus(e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition"
+                                className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
                             >
                                 <option value="">كل الحالات</option>
-                                <option value="cleared">معتمدة (Cleared)</option>
-                                <option value="reported">تم الإبلاغ (Reported)</option>
-                                <option value="failed">خطأ / مرفوضة</option>
+                                <option value="accepted">معتمدة ومقبولة (Accepted)</option>
+                                <option value="submitted">تم الإرسال (Submitted)</option>
+                                <option value="rejected">مرفوضة (Rejected)</option>
                                 <option value="pending">بانتظار الإرسال</option>
                             </select>
                         </div>
 
                         <div>
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">الفرع</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">الفرع</label>
                             <div className="relative">
-                                <Building2 className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <Building2 className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <select
                                     value={branchId}
                                     onChange={(e) => setBranchId(e.target.value)}
-                                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 pr-9 focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition"
+                                    className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
                                 >
                                     <option value="">كل الفروع</option>
                                     {branches.map((b) => (
@@ -191,65 +197,66 @@ export default function ZatcaIndex({
                         <div className="flex gap-2">
                             <button
                                 type="submit"
-                                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-semibold transition"
+                                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 bg-[#1E6CB6] hover:bg-[#165896] text-white rounded-xl text-xs font-bold shadow-xs transition"
                             >
-                                <RefreshCw className="w-4 h-4" />
-                                تطبيق
+                                <Filter className="w-3.5 h-3.5" />
+                                <span>تطبيق</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={handleReset}
-                                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-sm font-medium border border-slate-700 transition"
+                                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition flex items-center gap-1"
                             >
-                                مسح
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>مسح</span>
                             </button>
                         </div>
                     </form>
                 </div>
 
                 {/* Table */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+                <div className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs">
                     <div className="overflow-x-auto">
-                        <table className="w-full text-right text-sm">
-                            <thead className="bg-slate-950/60 text-slate-400 text-xs font-medium border-b border-slate-800">
+                        <table className="w-full text-right text-xs">
+                            <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200/90">
                                 <tr>
-                                    <th className="px-4 py-3">رقم الفاتورة</th>
-                                    <th className="px-4 py-3">التاريخ</th>
-                                    <th className="px-4 py-3">العميل</th>
-                                    <th className="px-4 py-3">الرقم الضريبي للعميل</th>
-                                    <th className="px-4 py-3">حالة الامتثال ZATCA</th>
-                                    <th className="px-4 py-3">معرّف UUID</th>
-                                    <th className="px-4 py-3 text-left">الإجمالي</th>
-                                    <th className="px-4 py-3 text-center">إجراءات</th>
+                                    <th className="px-4 py-3.5">رقم الفاتورة</th>
+                                    <th className="px-4 py-3.5">التاريخ</th>
+                                    <th className="px-4 py-3.5">العميل</th>
+                                    <th className="px-4 py-3.5">الرقم الضريبي للعميل</th>
+                                    <th className="px-4 py-3.5">حالة الامتثال ZATCA</th>
+                                    <th className="px-4 py-3.5">معرّف UUID</th>
+                                    <th className="px-4 py-3.5 text-left">الإجمالي</th>
+                                    <th className="px-4 py-3.5 text-center">إجراءات</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-800/60">
+                            <tbody className="divide-y divide-slate-100">
                                 {invoices.data && invoices.data.length > 0 ? (
                                     invoices.data.map((inv) => (
-                                        <tr key={inv.id} className="hover:bg-slate-800/30 transition">
-                                            <td className="px-4 py-3 font-semibold text-blue-400">
-                                                <Link href={`/sales/${inv.id}`} className="hover:underline">
+                                        <tr key={inv.id} className="hover:bg-slate-50/80 transition">
+                                            <td className="px-4 py-3">
+                                                <Link href={`/sales/${inv.id}`} className="font-bold text-[#1E6CB6] hover:underline font-mono">
                                                     {inv.order_number}
                                                 </Link>
                                             </td>
-                                            <td className="px-4 py-3 text-slate-300 text-xs">{inv.date}</td>
-                                            <td className="px-4 py-3 text-white font-medium">{inv.contact?.name || 'عميل نقدي مبسط'}</td>
-                                            <td className="px-4 py-3 font-mono text-xs text-slate-400">
+                                            <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{inv.date}</td>
+                                            <td className="px-4 py-3 text-slate-800 font-semibold">{inv.contact?.name || 'عميل نقدي مبسط'}</td>
+                                            <td className="px-4 py-3 font-mono text-slate-600">
                                                 {inv.contact?.tax_number || 'فاتورة ضريبية مبسطة (B2C)'}
                                             </td>
                                             <td className="px-4 py-3">{getStatusBadge(inv.zatca_status)}</td>
-                                            <td className="px-4 py-3 font-mono text-xs text-slate-400 max-w-[140px] truncate" title={inv.zatca_uuid}>
-                                                {inv.zatca_uuid || 'لم يُنشأ بعد'}
+                                            <td className="px-4 py-3 font-mono text-slate-500 max-w-[140px] truncate" title={inv.zatca_uuid}>
+                                                {inv.zatca_uuid || '-'}
                                             </td>
-                                            <td className="px-4 py-3 text-left font-bold text-white">
+                                            <td className="px-4 py-3 text-left font-bold text-slate-900 font-mono">
                                                 {formatCurrency(inv.total_amount)}
                                             </td>
                                             <td className="px-4 py-3 text-center">
                                                 <Link
                                                     href={`/sales/${inv.id}`}
-                                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+                                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition"
                                                 >
-                                                    <FileText className="w-3.5 h-3.5" />
+                                                    <FileText className="w-3.5 h-3.5 text-[#1E6CB6]" />
                                                     عرض الفاتورة
                                                 </Link>
                                             </td>
@@ -257,7 +264,7 @@ export default function ZatcaIndex({
                                     ))
                                 ) : (
                                     <tr>
-                                        <td colSpan="8" className="text-center py-8 text-slate-500">
+                                        <td colSpan="8" className="text-center py-10 text-slate-500 font-medium">
                                             لا توجد فواتير مطابقة
                                         </td>
                                     </tr>
@@ -268,19 +275,19 @@ export default function ZatcaIndex({
 
                     {/* Pagination */}
                     {invoices.links && invoices.links.length > 3 && (
-                        <div className="px-4 py-3 border-t border-slate-800 flex justify-center gap-1 print:hidden">
+                        <div className="px-4 py-3 border-t border-slate-200/80 bg-slate-50/50 flex justify-center gap-1.5 print:hidden">
                             {invoices.links.map((link, idx) => (
                                 <button
                                     key={idx}
                                     onClick={() => link.url && router.get(link.url, {}, { preserveState: true })}
                                     disabled={!link.url}
                                     dangerouslySetInnerHTML={{ __html: link.label }}
-                                    className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
+                                    className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
                                         link.active
-                                            ? 'bg-emerald-600 text-white'
+                                            ? 'bg-[#1E6CB6] text-white shadow-2xs'
                                             : link.url
-                                            ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                                            : 'text-slate-600 cursor-not-allowed'
+                                            ? 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                                            : 'text-slate-400 cursor-not-allowed'
                                     }`}
                                 />
                             ))}
