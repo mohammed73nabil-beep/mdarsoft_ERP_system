@@ -10,12 +10,12 @@
 
 | المؤشر | القيمة |
 |--------|--------|
-| الوظائف المكتملة بالكامل (Backend + Frontend + Test) | **5** |
-| الوظائف المكتملة جزئياً | **6** |
+| الوظائف المكتملة بالكامل (Backend + Frontend + Test) | **6** |
+| الوظائف المكتملة جزئياً | **4** |
 | الوظائف كـ Placeholder (غير مبنية) | **6** |
 | الوظائف غير موجودة | **2** |
-| **نسبة الإنجاز الوظيفي** | **~52%** |
-| الاختبارات الموجودة | **39 test case** |
+| **نسبة الإنجاز الوظيفي** | **~60%** |
+| الاختبارات الموجودة | **44 test case** |
 
 > **ملاحظة حول نسبة الإنجاز:** محسوبة على أساس الوظائف وليس عدد الشاشات. الشاشات ذات المنطق الجزئي تُحسب 50%.
 
@@ -98,6 +98,15 @@
   - ✅ `test_quotation_edit_screen_renders_for_unaccepted_quotation`
   - ✅ `test_quotation_edit_screen_redirects_for_accepted_quotation`
 
+### 2.9 دورة مسودات البيع بالكامل (Sale Drafts Lifecycle) ✅
+- **ما يفعله:** دورة كاملة للمسودات: إنشاء، تعديل، حذف، عرض تفاصيل، دعم فلاتر التواريخ والفرع، والتحويل/الترحيل إلى فاتورة بيع.
+- **الاختبارات (SaleDraftLifecycleTest — 5 اختبارات):**
+  - ✅ `test_draft_show_page_requires_permission_and_renders_200`
+  - ✅ `test_draft_edit_page_requires_permission_and_renders_200`
+  - ✅ `test_draft_can_be_updated_and_recalculates_totals`
+  - ✅ `test_draft_index_supports_date_filters`
+  - ✅ `test_draft_can_be_deleted`
+
 ---
 
 ## 3. الوظائف المكتملة جزئياً ⚠️
@@ -106,8 +115,6 @@
 |---------|---------|---------|--------|
 | قائمة المبيعات | قائمة + فلاتر + metrics + حذف | إجراءات (طباعة، نسخ، بريد) | D7 |
 | صفحة Show الفاتورة | عرض كامل + إضافة دفعة + المرتجعات | عرض الشحنات | D6 |
-| المسودات — الإنشاء | إنشاء + SaleService::createDraft ✅ | تعديل | D2 |
-| المسودات — القائمة | قائمة + حذف + تحويل (رابط) | فلتر تاريخ، تعديل، Show | D2 |
 | شاشة POS | checkout كامل + 9 اختبارات | Hold, مسودة من POS, عرض سعر من POS, modal الوردية | D4+D5 |
 | SessionShow | قائمة الفواتير + metrics | تفصيل طرق الدفع | D4 |
 
@@ -124,8 +131,6 @@
 | تقرير مبيعات المنتجات | `/sales/reports/products-sales` | placeholder |
 | تقرير مرتجع المنتجات | `/sales/reports/products-returns` | placeholder |
 | Modal تفاصيل الوردية في POS | داخل `Pos/Screen.jsx` | غير مبني |
-| تعديل مسودة | `/sales/drafts/{id}/edit` | لا route |
-| عرض مسودة (Show) | `/sales/drafts/{id}` | لا route |
 | المرتجع المباشر | `return_type='direct'` | `original_sale_id` إلزامي حالياً |
 | تغيير حالة الاسترداد | `PATCH /sales/returns/{id}/refund-method` | لا route |
 | حذف المرتجع | `DELETE /sales/returns/{id}` | لا route |

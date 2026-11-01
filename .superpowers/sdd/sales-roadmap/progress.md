@@ -5,7 +5,7 @@ BASE commit: 4363e8bce9c842c53f67f5f57488577cf0756846
 | Task | Status | Commits | Tests | Notes |
 |------|--------|---------|-------|-------|
 | Task 1: Quotation Lifecycle | complete | 23b5e4f | 12/12 passed | — |
-| Task 2: Draft Edit + Show | pending | — | — | — |
+| Task 2: Draft Edit + Show | complete | 8d6150e | 5/5 passed | — |
 | Task 3: Return Enhancements | pending | — | — | depends on arch decision |
 | Task 4: POS Shift Summary | pending | — | — | — |
 
