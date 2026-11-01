@@ -812,4 +812,59 @@ class SaleService
             return $draft->fresh('lines');
         });
     }
+
+    public function updateDraft(SaleDraft $draft, array $data): SaleDraft
+    {
+        return DB::transaction(function () use ($draft, $data) {
+            if (empty($data['lines']) || count($data['lines']) === 0) {
+                throw new InvalidArgumentException('مسودة البيع يجب أن تحتوي على سطر واحد على الأقل.');
+            }
+
+            $processedLines = collect($data['lines'])->map(function ($line) {
+                $qty = (float) $line['quantity'];
+                $price = (float) $line['unit_price'];
+                $total = isset($line['total_amount']) ? (float) $line['total_amount'] : ($qty * $price);
+
+                return [
+                    ...$line,
+                    'quantity'     => $qty,
+                    'unit_price'   => $price,
+                    'total_amount' => $total,
+                ];
+            });
+
+            $subtotal = $processedLines->sum('total_amount');
+            $discAmt = (float) ($data['discount_amount'] ?? 0);
+            $taxAmt = (float) ($data['tax_amount'] ?? 0);
+            $totalAmount = $subtotal - $discAmt + $taxAmt;
+
+            $draft->update([
+                'date'            => $data['date'] ?? $draft->date,
+                'contact_id'      => array_key_exists('contact_id', $data) ? $data['contact_id'] : $draft->contact_id,
+                'branch_id'       => $data['branch_id'] ?? $draft->branch_id,
+                'warehouse_id'    => $data['warehouse_id'] ?? $draft->warehouse_id,
+                'subtotal'        => round($subtotal, 4),
+                'discount_amount' => round($discAmt, 4),
+                'tax_amount'      => round($taxAmt, 4),
+                'total_amount'    => round($totalAmount, 4),
+                'notes'           => array_key_exists('notes', $data) ? $data['notes'] : $draft->notes,
+            ]);
+
+            $draft->lines()->delete();
+
+            foreach ($processedLines as $line) {
+                SaleDraftLine::create([
+                    'sale_draft_id' => $draft->id,
+                    'product_id'    => $line['product_id'],
+                    'variation_id'  => $line['variation_id'] ?? null,
+                    'quantity'      => $line['quantity'],
+                    'unit_id'       => $line['unit_id'] ?? Product::find($line['product_id'])?->unit_id,
+                    'unit_price'    => round((float) $line['unit_price'], 4),
+                    'total_amount'  => round((float) $line['total_amount'], 4),
+                ]);
+            }
+
+            return $draft->fresh('lines');
+        });
+    }
 }

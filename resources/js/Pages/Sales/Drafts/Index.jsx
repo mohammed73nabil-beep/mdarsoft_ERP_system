@@ -5,20 +5,39 @@ import {
     FileCode,
     Plus,
     Search,
+    Filter,
     Trash2,
     ShoppingCart,
     ArrowRight,
+    Eye,
+    Edit,
 } from 'lucide-react';
 
 export default function DraftIndex({
     drafts,
     filters = {},
+    branches = [],
+    customers = [],
 }) {
     const [search, setSearch] = useState(filters.search || '');
+    const [branchId, setBranchId] = useState(filters.branch_id || '');
+    const [contactId, setContactId] = useState(filters.contact_id || '');
+    const [startDate, setStartDate] = useState(filters.start_date || '');
+    const [endDate, setEndDate] = useState(filters.end_date || '');
 
     const handleFilter = (e) => {
         if (e) e.preventDefault();
-        router.get('/sales/drafts', { search }, { preserveState: true });
+        router.get(
+            '/sales/drafts',
+            {
+                search,
+                branch_id: branchId,
+                contact_id: contactId,
+                start_date: startDate,
+                end_date: endDate,
+            },
+            { preserveState: true }
+        );
     };
 
     const handleDelete = (id, num) => {
@@ -65,6 +84,69 @@ export default function DraftIndex({
                     </Link>
                 </div>
 
+                {/* Filters */}
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                    <form onSubmit={handleFilter} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
+                        <div className="md:col-span-2">
+                            <label className="text-xs text-slate-400 mb-1 block">بحث</label>
+                            <div className="relative">
+                                <Search className="w-4 h-4 text-slate-500 absolute right-3 top-2.5" />
+                                <input
+                                    type="text"
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    placeholder="رقم المسودة، اسم العميل..."
+                                    className="w-full bg-slate-800 border border-slate-700 rounded-lg pr-9 pl-3 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                                />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="text-xs text-slate-400 mb-1 block">الفرع</label>
+                            <select
+                                value={branchId}
+                                onChange={(e) => setBranchId(e.target.value)}
+                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                            >
+                                <option value="">كل الفروع</option>
+                                {branches.map((b) => (
+                                    <option key={b.id} value={b.id}>{b.name}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="text-xs text-slate-400 mb-1 block">من تاريخ</label>
+                            <input
+                                type="date"
+                                value={startDate}
+                                onChange={(e) => setStartDate(e.target.value)}
+                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="text-xs text-slate-400 mb-1 block">إلى تاريخ</label>
+                            <input
+                                type="date"
+                                value={endDate}
+                                onChange={(e) => setEndDate(e.target.value)}
+                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                            />
+                        </div>
+
+                        <div className="flex items-end gap-2">
+                            <button
+                                type="submit"
+                                className="w-full bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium py-1.5 rounded-lg transition-colors flex items-center justify-center gap-1"
+                            >
+                                <Filter className="w-3.5 h-3.5" />
+                                تصفية
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
                 {/* Table */}
                 <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
                     <div className="overflow-x-auto">
@@ -91,7 +173,13 @@ export default function DraftIndex({
                                     drafts.data.map((d) => (
                                         <tr key={d.id} className="hover:bg-slate-800/30 transition-colors">
                                             <td className="px-4 py-3.5 font-semibold text-purple-400 font-mono">
-                                                {d.draft_number}
+                                                <Link
+                                                    href={`/sales/drafts/${d.id}`}
+                                                    className="hover:underline flex items-center gap-1.5"
+                                                >
+                                                    <FileCode className="w-4 h-4 text-purple-400" />
+                                                    {d.draft_number}
+                                                </Link>
                                             </td>
                                             <td className="px-4 py-3.5 text-slate-300">{d.date}</td>
                                             <td className="px-4 py-3.5 text-slate-200">{d.contact?.name || 'عميل نقدي'}</td>
@@ -104,11 +192,27 @@ export default function DraftIndex({
                                             <td className="px-4 py-3.5 text-center">
                                                 <div className="flex items-center justify-center gap-1.5">
                                                     <Link
+                                                        href={`/sales/drafts/${d.id}`}
+                                                        className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
+                                                        title="عرض التفاصيل"
+                                                    >
+                                                        <Eye className="w-4 h-4" />
+                                                    </Link>
+
+                                                    <Link
                                                         href={`/sales/create?draft_id=${d.id}`}
                                                         className="p-1.5 text-slate-400 hover:text-emerald-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
                                                         title="ترحيل وتحويل لفاتورة بيع"
                                                     >
                                                         <ShoppingCart className="w-4 h-4" />
+                                                    </Link>
+
+                                                    <Link
+                                                        href={`/sales/drafts/${d.id}/edit`}
+                                                        className="p-1.5 text-slate-400 hover:text-amber-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
+                                                        title="تعديل المسودة"
+                                                    >
+                                                        <Edit className="w-4 h-4" />
                                                     </Link>
 
                                                     <button

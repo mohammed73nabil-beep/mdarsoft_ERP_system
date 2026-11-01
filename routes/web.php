@@ -54,6 +54,9 @@ Route::post('/sales/quotations/{quotation}/status', [\App\Http\Controllers\Quota
 Route::get('/sales/drafts', [\App\Http\Controllers\SaleDraftController::class, 'index'])->name('sales.drafts.index');
 Route::get('/sales/drafts/create', [\App\Http\Controllers\SaleDraftController::class, 'create'])->name('sales.drafts.create');
 Route::post('/sales/drafts', [\App\Http\Controllers\SaleDraftController::class, 'store'])->name('sales.drafts.store');
+Route::get('/sales/drafts/{draft}', [\App\Http\Controllers\SaleDraftController::class, 'show'])->name('sales.drafts.show');
+Route::get('/sales/drafts/{draft}/edit', [\App\Http\Controllers\SaleDraftController::class, 'edit'])->name('sales.drafts.edit');
+Route::put('/sales/drafts/{draft}', [\App\Http\Controllers\SaleDraftController::class, 'update'])->name('sales.drafts.update');
 Route::delete('/sales/drafts/{draft}', [\App\Http\Controllers\SaleDraftController::class, 'destroy'])->name('sales.drafts.destroy');
 
 // الخصومات (Discounts)
