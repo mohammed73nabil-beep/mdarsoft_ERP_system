@@ -28,6 +28,7 @@ import {
     X,
     RotateCcw,
     Sliders,
+    FileText,
     Tag,
     Maximize2,
     Percent,
@@ -35,6 +36,7 @@ import {
 
 export default function PosScreen({
     openSession = null,
+    shiftSummary = null,
     branches = [],
     warehouses = [],
     treasuries = [],
@@ -107,6 +109,7 @@ export default function PosScreen({
 
     // Close Session Modal
     const [isCloseSessionModalOpen, setIsCloseSessionModalOpen] = useState(false);
+    const [isShiftSummaryModalOpen, setIsShiftSummaryModalOpen] = useState(false);
     const [actualClosingBalance, setActualClosingBalance] = useState('');
     const [closingNotes, setClosingNotes] = useState('');
     const [isClosingSession, setIsClosingSession] = useState(false);
@@ -859,6 +862,20 @@ export default function PosScreen({
                     >
                         <RotateCcw size={14} />
                         جديدة (F1)
+                    </button>
+
+                    <button
+                        onClick={() => setIsShiftSummaryModalOpen(true)}
+                        title="ملخص الوردية الحالية"
+                        style={{
+                            display: 'flex', alignItems: 'center', gap: '6px',
+                            background: '#1e293b', border: '1px solid #38bdf8/40',
+                            color: '#38bdf8', padding: '6px 12px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '13px', fontWeight: 600,
+                        }}
+                    >
+                        <FileText size={14} />
+                        ملخص الوردية
                     </button>
 
                     <Link
@@ -1926,6 +1943,129 @@ export default function PosScreen({
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+            {/* ------------------------------------------------------------- */}
+            {/* Shift Summary Modal (ملخص الوردية للكاشير)                     */}
+            {/* ------------------------------------------------------------- */}
+            {isShiftSummaryModalOpen && (
+                <div style={{
+                    position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.7)',
+                    backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center',
+                    justifyContent: 'center', zIndex: 1000, padding: '20px',
+                }}>
+                    <div style={{
+                        background: '#fff', borderRadius: '20px', width: '100%',
+                        maxWidth: '520px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',
+                    }}>
+                        <div style={{
+                            padding: '18px 24px', background: '#0f172a', color: '#fff',
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <FileText size={20} color="#38bdf8" />
+                                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700 }}>
+                                    ملخص الوردية — جلسة {openSession.session_number}
+                                </h3>
+                            </div>
+                            <button
+                                onClick={() => setIsShiftSummaryModalOpen(false)}
+                                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+
+                        <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                            <div style={{
+                                display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px',
+                            }}>
+                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>رصيد الافتتاح</span>
+                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
+                                        {Number(shiftSummary?.opening_balance || openSession.opening_balance || 0).toFixed(2)} ر.س
+                                    </span>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>عدد الفواتير المنفذة</span>
+                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
+                                        {shiftSummary?.invoices_count ?? 0} فاتورة
+                                    </span>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>إجمالي المبيعات</span>
+                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#059669' }}>
+                                        {Number(shiftSummary?.total_sales || 0).toFixed(2)} ر.س
+                                    </span>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>إجمالي المقبوضات</span>
+                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#2563eb' }}>
+                                        {Number(shiftSummary?.total_paid || 0).toFixed(2)} ر.س
+                                    </span>
+                                </div>
+                            </div>
+
+                            {/* Payment Breakdown */}
+                            <div>
+                                <h4 style={{ margin: '0 0 10px', fontSize: '14px', fontWeight: 700, color: '#334155' }}>
+                                    تفصيل المقبوضات حسب وسيلة الدفع:
+                                </h4>
+                                {(!shiftSummary?.payment_breakdown || shiftSummary.payment_breakdown.length === 0) ? (
+                                    <p style={{ margin: 0, fontSize: '13px', color: '#94a3b8', fontStyle: 'italic' }}>
+                                        لا توجد مدفوعات مسجلة في هذه الوردية بعد
+                                    </p>
+                                ) : (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                        {shiftSummary.payment_breakdown.map((pm, idx) => (
+                                            <div key={pm.id || idx} style={{
+                                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                                padding: '10px 14px', background: '#f1f5f9', borderRadius: '10px',
+                                            }}>
+                                                <span style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>{pm.name}</span>
+                                                <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+                                                    {Number(pm.total || 0).toFixed(2)} ر.س
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Current Estimated Drawer Cash */}
+                            <div style={{
+                                padding: '14px 18px', background: '#eff6ff', borderRadius: '12px',
+                                border: '1px solid #bfdbfe', display: 'flex', justifyContent: 'space-between',
+                                alignItems: 'center',
+                            }}>
+                                <div>
+                                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#1e40af', display: 'block' }}>
+                                        الرصيد الدفتري المتوقع في الدرج:
+                                    </span>
+                                    <span style={{ fontSize: '11px', color: '#60a5fa' }}>
+                                        (الرصيد الافتتاحي + المقبوضات النقدية)
+                                    </span>
+                                </div>
+                                <span style={{ fontSize: '18px', fontWeight: 800, color: '#1d4ed8' }}>
+                                    {Number(openSession.expected_closing || openSession.opening_balance).toFixed(2)} ر.س
+                                </span>
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsShiftSummaryModalOpen(false)}
+                                    style={{
+                                        padding: '10px 20px', borderRadius: '10px', border: '1px solid #cbd5e1',
+                                        background: '#fff', color: '#475569', fontWeight: 600, fontSize: '14px',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    إغلاق
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             )}

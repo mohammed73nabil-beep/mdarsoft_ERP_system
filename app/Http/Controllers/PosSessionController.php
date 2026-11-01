@@ -142,10 +142,35 @@ class PosSessionController extends Controller
                 }
                 return $product;
             });
+
+            $sessionSales = SaleOrder::where('pos_session_id', $openSession->id)->get(['id', 'total_amount', 'paid_amount']);
+            $salesIds = $sessionSales->pluck('id');
+
+            $breakdown = \App\Models\SalePayment::whereIn('sale_order_id', $salesIds)
+                ->join('payment_methods', 'sale_payments.payment_method_id', '=', 'payment_methods.id')
+                ->groupBy('payment_methods.id', 'payment_methods.name')
+                ->selectRaw('payment_methods.id, payment_methods.name, CAST(SUM(sale_payments.amount) AS DECIMAL(12,2)) as total')
+                ->get()
+                ->map(fn ($item) => [
+                    'id'    => $item->id,
+                    'name'  => $item->name,
+                    'total' => (float) $item->total,
+                ]);
+
+            $shiftSummary = [
+                'session_number'    => $openSession->session_number,
+                'opened_at'         => $openSession->opened_at,
+                'opening_balance'   => (float) $openSession->opening_balance,
+                'invoices_count'    => (int) $sessionSales->count(),
+                'total_sales'       => (float) $sessionSales->sum('total_amount'),
+                'total_paid'        => (float) $sessionSales->sum('paid_amount'),
+                'payment_breakdown' => $breakdown,
+            ];
         }
 
         return Inertia::render('Pos/Screen', [
             'openSession'        => $openSession,
+            'shiftSummary'       => $shiftSummary ?? null,
             'branches'           => $branchesQuery->get(),
             'warehouses'         => Warehouse::select('id', 'name', 'branch_id')->get(),
             'treasuries'         => Treasury::select('id', 'name', 'branch_id')->get(),
@@ -274,10 +299,22 @@ class PosSessionController extends Controller
             'invoices_count' => (int) $sales->count(),
         ];
 
+        $paymentBreakdown = \App\Models\SalePayment::whereIn('sale_order_id', $sales->pluck('id'))
+            ->join('payment_methods', 'sale_payments.payment_method_id', '=', 'payment_methods.id')
+            ->groupBy('payment_methods.id', 'payment_methods.name')
+            ->selectRaw('payment_methods.id, payment_methods.name, CAST(SUM(sale_payments.amount) AS DECIMAL(12,2)) as total')
+            ->get()
+            ->map(fn ($item) => [
+                'id'    => $item->id,
+                'name'  => $item->name,
+                'total' => (float) $item->total,
+            ]);
+
         return Inertia::render('Pos/SessionShow', [
-            'session'        => $posSession,
-            'sales'          => $sales,
-            'sessionMetrics' => $sessionMetrics,
+            'session'          => $posSession,
+            'sales'            => $sales,
+            'sessionMetrics'   => $sessionMetrics,
+            'paymentBreakdown' => $paymentBreakdown,
         ]);
     }
 
