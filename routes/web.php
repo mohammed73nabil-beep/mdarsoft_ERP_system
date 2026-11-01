@@ -44,6 +44,11 @@ Route::get('/sales/quotations', [\App\Http\Controllers\QuotationController::clas
 Route::get('/sales/quotations/create', [\App\Http\Controllers\QuotationController::class, 'create'])->name('sales.quotations.create');
 Route::post('/sales/quotations', [\App\Http\Controllers\QuotationController::class, 'store'])->name('sales.quotations.store');
 Route::get('/sales/quotations/{quotation}', [\App\Http\Controllers\QuotationController::class, 'show'])->name('sales.quotations.show');
+Route::get('/sales/quotations/{quotation}/edit', [\App\Http\Controllers\QuotationController::class, 'edit'])->name('sales.quotations.edit');
+Route::put('/sales/quotations/{quotation}', [\App\Http\Controllers\QuotationController::class, 'update'])->name('sales.quotations.update');
+Route::delete('/sales/quotations/{quotation}', [\App\Http\Controllers\QuotationController::class, 'destroy'])->name('sales.quotations.destroy');
+Route::post('/sales/quotations/{quotation}/convert', [\App\Http\Controllers\QuotationController::class, 'convertToSale'])->name('sales.quotations.convert');
+Route::post('/sales/quotations/{quotation}/status', [\App\Http\Controllers\QuotationController::class, 'updateStatus'])->name('sales.quotations.update-status');
 
 // مسودات البيع (Drafts)
 Route::get('/sales/drafts', [\App\Http\Controllers\SaleDraftController::class, 'index'])->name('sales.drafts.index');

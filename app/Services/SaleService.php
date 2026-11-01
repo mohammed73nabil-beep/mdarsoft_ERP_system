@@ -608,6 +608,141 @@ class SaleService
         });
     }
 
+    public function updateQuotation(Quotation $quotation, array $data): Quotation
+    {
+        return DB::transaction(function () use ($quotation, $data) {
+            if ($quotation->status === 'accepted') {
+                throw new InvalidArgumentException('لا يمكن تعديل عرض سعر تم قبوله.');
+            }
+
+            if (empty($data['lines']) || count($data['lines']) === 0) {
+                throw new InvalidArgumentException('عرض السعر يجب أن يحتوي على سطر واحد على الأقل.');
+            }
+
+            $processedLines = collect($data['lines'])->map(function ($line) {
+                $qty = (float) $line['quantity'];
+                $price = (float) $line['unit_price'];
+                $disc = (float) ($line['discount_amount'] ?? 0);
+                $tax = (float) ($line['tax_amount'] ?? 0);
+                $subtotal = ($price * $qty) - $disc;
+                $lineTotal = isset($line['total_amount']) ? (float) $line['total_amount'] : ($subtotal + $tax);
+
+                return [
+                    ...$line,
+                    'quantity'        => $qty,
+                    'unit_price'      => $price,
+                    'discount_amount' => $disc,
+                    'tax_amount'      => $tax,
+                    'subtotal'        => $subtotal,
+                    'total_amount'    => $lineTotal,
+                ];
+            });
+
+            $subtotal = $processedLines->sum('subtotal');
+            $taxAmt = $processedLines->sum('tax_amount');
+            $discAmt = (float) ($data['discount_amount'] ?? $processedLines->sum('discount_amount'));
+            $totalAmount = $subtotal + $taxAmt;
+
+            $quotation->update([
+                'date'            => $data['date'] ?? $quotation->date,
+                'expiry_date'     => array_key_exists('expiry_date', $data) ? $data['expiry_date'] : $quotation->expiry_date,
+                'contact_id'      => array_key_exists('contact_id', $data) ? $data['contact_id'] : $quotation->contact_id,
+                'branch_id'       => $data['branch_id'] ?? $quotation->branch_id,
+                'warehouse_id'    => array_key_exists('warehouse_id', $data) ? $data['warehouse_id'] : $quotation->warehouse_id,
+                'subtotal'        => round($subtotal, 4),
+                'discount_amount' => round($discAmt, 4),
+                'tax_amount'      => round($taxAmt, 4),
+                'total_amount'    => round($totalAmount, 4),
+                'status'          => $data['status'] ?? $quotation->status,
+                'notes'           => array_key_exists('notes', $data) ? $data['notes'] : $quotation->notes,
+            ]);
+
+            $quotation->lines()->delete();
+
+            foreach ($processedLines as $line) {
+                QuotationLine::create([
+                    'quotation_id'    => $quotation->id,
+                    'product_id'      => $line['product_id'],
+                    'variation_id'    => $line['variation_id'] ?? null,
+                    'quantity'        => $line['quantity'],
+                    'unit_id'         => $line['unit_id'] ?? Product::find($line['product_id'])?->unit_id,
+                    'unit_price'      => round((float) $line['unit_price'], 4),
+                    'discount_amount' => round((float) $line['discount_amount'], 4),
+                    'tax_amount'      => round((float) $line['tax_amount'], 4),
+                    'total_amount'    => round((float) $line['total_amount'], 4),
+                    'notes'           => $line['notes'] ?? null,
+                ]);
+            }
+
+            return $quotation->fresh('lines');
+        });
+    }
+
+    public function deleteQuotation(Quotation $quotation): void
+    {
+        DB::transaction(function () use ($quotation) {
+            if ($quotation->status === 'accepted') {
+                throw new InvalidArgumentException('لا يمكن حذف عرض سعر تم قبوله.');
+            }
+
+            $quotation->lines()->delete();
+            $quotation->delete();
+        });
+    }
+
+    public function convertQuotationToSale(Quotation $quotation): SaleOrder
+    {
+        return DB::transaction(function () use ($quotation) {
+            if ($quotation->status === 'accepted') {
+                throw new InvalidArgumentException('لا يمكن تحويل عرض سعر تم قبوله مسبقاً.');
+            }
+
+            if ($quotation->status === 'rejected') {
+                throw new InvalidArgumentException('لا يمكن تحويل عرض سعر مرفوض.');
+            }
+
+            if ($quotation->status === 'expired' || ($quotation->expiry_date && $quotation->expiry_date->isPast())) {
+                throw new InvalidArgumentException('لا يمكن تحويل عرض سعر منتهي الصلاحية.');
+            }
+
+            $quotation->loadMissing('lines');
+
+            if ($quotation->lines->isEmpty()) {
+                throw new InvalidArgumentException('عرض السعر لا يحتوي على أسطر صالحة للتحويل.');
+            }
+
+            $saleData = [
+                'source_quotation_id' => $quotation->id,
+                'contact_id'          => $quotation->contact_id,
+                'branch_id'           => $quotation->branch_id,
+                'warehouse_id'        => $quotation->warehouse_id,
+                'date'                => now()->toDateString(),
+                'discount_amount'     => $quotation->discount_amount,
+                'notes'               => $quotation->notes,
+                'fiscal_year_id'      => $quotation->fiscal_year_id,
+                'lines'               => $quotation->lines->map(function ($line) {
+                    return [
+                        'product_id'      => $line->product_id,
+                        'variation_id'    => $line->variation_id,
+                        'quantity'        => $line->quantity,
+                        'unit_id'         => $line->unit_id,
+                        'unit_price'      => $line->unit_price,
+                        'discount_amount' => $line->discount_amount,
+                        'tax_amount'      => $line->tax_amount,
+                        'total_amount'    => $line->total_amount,
+                        'notes'           => $line->notes,
+                    ];
+                })->toArray(),
+            ];
+
+            $saleOrder = $this->create($saleData);
+
+            $quotation->update(['status' => 'accepted']);
+
+            return $saleOrder;
+        });
+    }
+
     // ──────────────────────────────────────────────────────────────
     // 5. مسودات البيع (Sale Drafts)
     // ──────────────────────────────────────────────────────────────

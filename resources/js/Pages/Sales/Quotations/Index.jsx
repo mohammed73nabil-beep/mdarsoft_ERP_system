@@ -9,6 +9,9 @@ import {
     Calendar,
     Building2,
     Eye,
+    Edit,
+    Trash2,
+    ShoppingCart,
     ArrowRight,
     X,
 } from 'lucide-react';
@@ -33,11 +36,38 @@ export default function QuotationIndex({
         );
     };
 
+    const handleConvertToSale = (id) => {
+        if (confirm('هل أنت متأكد من تحويل عرض السعر إلى فاتورة بيع؟')) {
+            router.post(`/sales/quotations/${id}/convert`);
+        }
+    };
+
+    const handleDelete = (id) => {
+        if (confirm('هل أنت متأكد من حذف عرض السعر؟')) {
+            router.delete(`/sales/quotations/${id}`);
+        }
+    };
+
     const formatCurrency = (val) => {
         return Number(val || 0).toLocaleString('ar-SA', {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
         }) + ' ر.س';
+    };
+
+    const renderStatusBadge = (st) => {
+        switch (st) {
+            case 'accepted':
+                return <span className="px-2 py-0.5 rounded text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">مقبول</span>;
+            case 'sent':
+                return <span className="px-2 py-0.5 rounded text-xs bg-blue-500/20 text-blue-400 border border-blue-500/30">مرسل</span>;
+            case 'rejected':
+                return <span className="px-2 py-0.5 rounded text-xs bg-rose-500/20 text-rose-400 border border-rose-500/30">مرفوض</span>;
+            case 'expired':
+                return <span className="px-2 py-0.5 rounded text-xs bg-amber-500/20 text-amber-400 border border-amber-500/30">منتهي</span>;
+            default:
+                return <span className="px-2 py-0.5 rounded text-xs bg-slate-800 text-slate-300 border border-slate-700">مسودة</span>;
+        }
     };
 
     return (
@@ -103,16 +133,18 @@ export default function QuotationIndex({
                         </div>
 
                         <div>
-                            <label className="text-xs text-slate-400 mb-1 block">العميل</label>
+                            <label className="text-xs text-slate-400 mb-1 block">الحالة</label>
                             <select
-                                value={contactId}
-                                onChange={(e) => setContactId(e.target.value)}
+                                value={status}
+                                onChange={(e) => setStatus(e.target.value)}
                                 className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                             >
-                                <option value="">كل العملاء</option>
-                                {customers.map((c) => (
-                                    <option key={c.id} value={c.id}>{c.name}</option>
-                                ))}
+                                <option value="">كل الحالات</option>
+                                <option value="draft">مسودة</option>
+                                <option value="sent">مرسل</option>
+                                <option value="accepted">مقبول</option>
+                                <option value="rejected">مرفوض</option>
+                                <option value="expired">منتهي</option>
                             </select>
                         </div>
 
@@ -171,17 +203,48 @@ export default function QuotationIndex({
                                             <td className="px-4 py-3.5 text-slate-300 font-medium">{q.lines_count}</td>
                                             <td className="px-4 py-3.5 font-bold text-white">{formatCurrency(q.total_amount)}</td>
                                             <td className="px-4 py-3.5 text-xs">
-                                                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                                                    {q.status}
-                                                </span>
+                                                {renderStatusBadge(q.status)}
                                             </td>
                                             <td className="px-4 py-3.5 text-center">
-                                                <Link
-                                                    href={`/sales/quotations/${q.id}`}
-                                                    className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors inline-block"
-                                                >
-                                                    <Eye className="w-4 h-4" />
-                                                </Link>
+                                                <div className="flex items-center justify-center gap-1.5">
+                                                    <Link
+                                                        href={`/sales/quotations/${q.id}`}
+                                                        title="عرض التفاصيل"
+                                                        className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
+                                                    >
+                                                        <Eye className="w-4 h-4" />
+                                                    </Link>
+
+                                                    {q.status !== 'accepted' && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleConvertToSale(q.id)}
+                                                                title="تحويل إلى فاتورة بيع"
+                                                                className="p-1.5 text-emerald-400 hover:text-white hover:bg-emerald-600 bg-emerald-500/10 rounded border border-emerald-500/30 transition-colors"
+                                                            >
+                                                                <ShoppingCart className="w-4 h-4" />
+                                                            </button>
+
+                                                            <Link
+                                                                href={`/sales/quotations/${q.id}/edit`}
+                                                                title="تعديل"
+                                                                className="p-1.5 text-slate-400 hover:text-amber-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
+                                                            >
+                                                                <Edit className="w-4 h-4" />
+                                                            </Link>
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDelete(q.id)}
+                                                                title="حذف"
+                                                                className="p-1.5 text-slate-400 hover:text-rose-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
+                                                            >
+                                                                <Trash2 className="w-4 h-4" />
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </div>
                                             </td>
                                         </tr>
                                     ))
