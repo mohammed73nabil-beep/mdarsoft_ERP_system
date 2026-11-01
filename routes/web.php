@@ -78,12 +78,16 @@ Route::get('/sales/shipments', [\App\Http\Controllers\ShipmentController::class,
 Route::post('/sales/shipments', [\App\Http\Controllers\ShipmentController::class, 'store'])->name('sales.shipments.store');
 Route::get('/sales/shipments/{shipment}', [\App\Http\Controllers\ShipmentController::class, 'show'])->name('sales.shipments.show');
 Route::put('/sales/shipments/{shipment}', [\App\Http\Controllers\ShipmentController::class, 'update'])->name('sales.shipments.update');
-Route::get('/sales/import', fn () => $renderModule('استيراد المبيعات', '/sales/import', 'المبيعات', 'sales_import'));
-Route::get('/sales/purchases-and-sales', fn () => $renderModule('مشتريات ومبيعات', '/sales/purchases-and-sales', 'المبيعات', 'sales_purchases_and_sales'));
-Route::get('/sales/reports/sales-report', fn () => $renderModule('تقرير المبيعات', '/sales/reports/sales-report', 'المبيعات', 'sales_report'));
-Route::get('/sales/electronic-invoice', fn () => $renderModule('فاتورة مبيعات إلكترونية', '/sales/electronic-invoice', 'المبيعات', 'sales_electronic_invoice'));
-Route::get('/sales/reports/products-sales', fn () => $renderModule('تقرير مبيعات المنتجات', '/sales/reports/products-sales', 'المبيعات', 'sales_products_sales_report'));
-Route::get('/sales/reports/products-returns', fn () => $renderModule('تقرير مرتجع المنتجات', '/sales/reports/products-returns', 'المبيعات', 'sales_products_returns_report'));
+// استيراد المبيعات وتقارير المبيعات
+Route::get('/sales/import', [\App\Http\Controllers\SaleImportController::class, 'index'])->name('sales.import');
+Route::get('/sales/import/template', [\App\Http\Controllers\SaleImportController::class, 'downloadTemplate'])->name('sales.import.template');
+Route::post('/sales/import', [\App\Http\Controllers\SaleImportController::class, 'process'])->name('sales.import.process');
+
+Route::get('/sales/purchases-and-sales', [\App\Http\Controllers\SalesReportController::class, 'purchasesAndSales'])->name('sales.purchases_and_sales');
+Route::get('/sales/reports/sales-report', [\App\Http\Controllers\SalesReportController::class, 'salesPaymentReport'])->name('sales.reports.sales_report');
+Route::get('/sales/electronic-invoice', [\App\Http\Controllers\SalesReportController::class, 'zatcaIndex'])->name('sales.electronic_invoice');
+Route::get('/sales/reports/products-sales', [\App\Http\Controllers\SalesReportController::class, 'productsSales'])->name('sales.reports.products_sales');
+Route::get('/sales/reports/products-returns', [\App\Http\Controllers\SalesReportController::class, 'productsReturns'])->name('sales.reports.products_returns');
 
 // فواتير المبيعات
 Route::get('/sales/all', [\App\Http\Controllers\SaleController::class, 'index'])->name('sales.index');
