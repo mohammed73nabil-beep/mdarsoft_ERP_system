@@ -274,6 +274,7 @@ class PhaseASeeder extends Seeder
             'brands.view', 'brands.create', 'brands.edit', 'brands.delete',
             'units.view', 'units.create', 'units.edit', 'units.delete',
             'warranties.view', 'warranties.create', 'warranties.edit', 'warranties.delete',
+            'accounting.view', 'journal.create', 'journal.post', 'journal.reverse',
         ];
 
         // Also add permissions from menu.config.js if exists

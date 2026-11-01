@@ -182,3 +182,4 @@ export default function DraftShow({ draft }) {
         </AppLayout>
     );
 }
+

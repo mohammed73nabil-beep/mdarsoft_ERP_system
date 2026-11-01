@@ -1,4 +1,4 @@
-# تصميم قاعدة البيانات v3 — نظام ERP المحاسبي لمحل الجوالات والإلكترونيات
+﻿# تصميم قاعدة البيانات v3 — نظام ERP المحاسبي لمحل الجوالات والإلكترونيات
 
 > **تاريخ الإنشاء:** 2026-10-21 | **آخر تحديث:** 2026-10-21 (v3)
 > **المبدأ:** تصميم معماري فقط — ممنوع إنشاء migrations أو models قبل الموافقة.
@@ -616,30 +616,33 @@ accounts
 52XX مصاريف تشغيلية
 ```
 
-### 5.2 جدول `journal_entries` (ADR-04)
+### 5.2 جدول journal_entries (ADR-04) — **منفذ في المرحلة د1**
 
-```
+`
 journal_entries
-├── id               BIGINT UNSIGNED PK
-├── entry_number     VARCHAR(30) UNIQUE NOT NULL
-├── journalable_type VARCHAR(50) NULL   -- 'SaleOrder','PurchaseOrder','Voucher'...
-├── journalable_id   BIGINT UNSIGNED NULL
-├── date             DATE NOT NULL
-├── fiscal_year_id   BIGINT UNSIGNED FK→fiscal_years.id
-├── description      TEXT NULL
-├── status           ENUM('draft','posted') DEFAULT 'draft'
-├── posted_at        TIMESTAMP NULL
-├── branch_id        BIGINT UNSIGNED FK→branches.id NULL
-├── created_by       BIGINT UNSIGNED FK→users.id
-├── posted_by        BIGINT UNSIGNED FK→users.id NULL
+├── id                  BIGINT UNSIGNED PK
+├── entry_number        VARCHAR(30) UNIQUE NOT NULL   -- DocumentSequence لكل فرع+سنة+journal_entry
+├── journalable_type    VARCHAR(50) NULL   -- 'SaleOrder','PurchaseOrder','Voucher'...
+├── journalable_id      BIGINT UNSIGNED NULL
+├── date                DATE NOT NULL
+├── fiscal_year_id      BIGINT UNSIGNED FK→fiscal_years.id
+├── branch_id           BIGINT UNSIGNED FK→branches.id NULL
+├── description         TEXT NULL
+├── status              ENUM('draft','posted','reversed') DEFAULT 'draft'
+├── posted_at           TIMESTAMP NULL
+├── posted_by           BIGINT UNSIGNED FK→users.id NULL
+├── reversed_entry_id   BIGINT UNSIGNED FK→journal_entries.id NULL   -- القيد العكسي
+├── created_by          BIGINT UNSIGNED FK→users.id
 ├── created_at, updated_at TIMESTAMPS
 -- INDEX(journalable_type, journalable_id), INDEX(date, status, fiscal_year_id)
 -- قاعدة: لا قيد في fiscal_year مغلقة
-```
+-- قاعدة: القيد المرحَّل لا يُعدَّل ولا يُحذف (Triggers MySQL)
+-- قاعدة: draft→posted مرة واحدة فقط (Trigger)
+`
 
-### 5.3 جدول `journal_lines`
+### 5.3 جدول journal_lines — **منفذ في المرحلة د1**
 
-```
+`
 journal_lines
 ├── id               BIGINT UNSIGNED PK
 ├── journal_entry_id BIGINT UNSIGNED FK→journal_entries.id CASCADE DELETE
@@ -647,12 +650,14 @@ journal_lines
 ├── description      TEXT NULL
 ├── debit            DECIMAL(18,4) DEFAULT 0
 ├── credit           DECIMAL(18,4) DEFAULT 0
+├── contact_id       BIGINT UNSIGNED FK→contacts.id NULL   -- ربط دفتر الأستاذ المساعد
 ├── created_at       TIMESTAMP
 -- INDEX(journal_entry_id, account_id)
 -- CHECK: debit >= 0, credit >= 0
 -- CHECK: NOT(debit > 0 AND credit > 0) في نفس السطر
 -- Validation (PHP): SUM(debit) = SUM(credit) قبل الترحيل
-```
+-- Trigger: منع UPDATE و DELETE على journal_lines المرتبطة بقيد مرحَّل
+`
 
 ---
 

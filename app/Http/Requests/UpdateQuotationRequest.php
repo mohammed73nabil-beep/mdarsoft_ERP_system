@@ -33,3 +33,4 @@ class UpdateQuotationRequest extends FormRequest
         ];
     }
 }
+

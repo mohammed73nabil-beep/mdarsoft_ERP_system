@@ -19,3 +19,4 @@
    - إنشاء `tests/Feature/PhaseC2/PosSessionSummaryTest.php` يحتوي على اختبارين دقيقين للتحقق من تفصيل الدفع في صفحة العرض وفي شاشة POS.
    - نجاح 2/2 اختبارات في `PosSessionSummaryTest`.
    - نجاح 7/7 اختبارات في `PosCheckoutTest` (عدم كسر checkout).
+

@@ -170,3 +170,4 @@ class SaleDraftLifecycleTest extends TestCase
         $this->assertDatabaseMissing('sale_draft_lines', ['sale_draft_id' => $draft->id]);
     }
 }
+

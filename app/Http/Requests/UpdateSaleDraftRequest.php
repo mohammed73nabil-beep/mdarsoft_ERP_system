@@ -30,3 +30,4 @@ class UpdateSaleDraftRequest extends FormRequest
         ];
     }
 }
+
