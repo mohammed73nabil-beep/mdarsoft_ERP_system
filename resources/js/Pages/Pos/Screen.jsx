@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Head, Link, useForm, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import RegisterDetailsModal from '@/Components/Sales/RegisterDetailsModal';
+import PosHeldDraftsModal from '@/Components/Sales/PosHeldDraftsModal';
+import PosRecentSalesModal from '@/Components/Sales/PosRecentSalesModal';
+import ModalShell from '@/Components/Sales/ModalShell';
+import { formatCurrency } from '@/Components/Sales/formatCurrency';
+import { formatDate } from '@/Components/Sales/formatDate';
 import {
     Monitor,
     Plus,
@@ -31,8 +37,18 @@ import {
     FileText,
     Tag,
     Maximize2,
+    Minimize2,
     Percent,
+    Eye,
+    Calculator,
+    Truck,
+    HelpCircle,
+    PauseCircle,
+    FileQuestion,
+    UserPlus,
+    History,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 
 export default function PosScreen({
     openSession = null,
@@ -47,8 +63,14 @@ export default function PosScreen({
     categories = [],
     discounts = [],
     taxes = [],
+    representatives = [],
+    shippingCompanies = [],
+    sellingPriceGroups = [],
+    canCreateContact = false,
     userCanDiscount = false,
     userCanOverrideMin = false,
+    heldDraftsCount = 0,
+    business = null,
 }) {
     // -------------------------------------------------------------------------
     // Session Open Form State
@@ -81,12 +103,27 @@ export default function PosScreen({
         postOpen('/sales/pos/open');
     };
 
+    const getCsrfToken = () => {
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta && meta.getAttribute('content')) {
+            return meta.getAttribute('content');
+        }
+        const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
+        return match ? decodeURIComponent(match[1]) : '';
+    };
+
     // -------------------------------------------------------------------------
     // POS Terminal State (When Session is Open)
     // -------------------------------------------------------------------------
     const [selectedCategory, setSelectedCategory] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
+    const [customerList, setCustomerList] = useState(customers);
     const [selectedCustomer, setSelectedCustomer] = useState(null); // null = walk-in cash customer
+    const [representativeId, setRepresentativeId] = useState('');
+    const [shippingCompanyId, setShippingCompanyId] = useState('');
+    const [sellingPriceGroupId, setSellingPriceGroupId] = useState('');
+    const [shippingAmount, setShippingAmount] = useState(0);
+
     const [cart, setCart] = useState([]);
     const [headerDiscountType, setHeaderDiscountType] = useState('none'); // 'none' | 'fixed' | 'percentage'
     const [headerDiscountValue, setHeaderDiscountValue] = useState(0);
@@ -105,15 +142,37 @@ export default function PosScreen({
 
     // Completed Order / Receipt Print Modal
     const [completedOrder, setCompletedOrder] = useState(null);
+    const [completedZatcaQr, setCompletedZatcaQr] = useState(null);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
 
-    // Close Session Modal
+    // Close Session Modal & Shift Summary Modal
     const [isCloseSessionModalOpen, setIsCloseSessionModalOpen] = useState(false);
     const [isShiftSummaryModalOpen, setIsShiftSummaryModalOpen] = useState(false);
     const [actualClosingBalance, setActualClosingBalance] = useState('');
     const [closingNotes, setClosingNotes] = useState('');
     const [isClosingSession, setIsClosingSession] = useState(false);
     const [closeError, setCloseError] = useState(null);
+
+    // Held Drafts & Recent Sales Modals
+    const [isHeldDraftsModalOpen, setIsHeldDraftsModalOpen] = useState(false);
+    const [heldDraftsList, setHeldDraftsList] = useState([]);
+    const [heldCount, setHeldCount] = useState(heldDraftsCount || 0);
+
+    const [isRecentSalesModalOpen, setIsRecentSalesModalOpen] = useState(false);
+    const [recentSalesList, setRecentSalesList] = useState([]);
+
+    // Quick Customer & Customer Preview Modals
+    const [showQuickCustomerModal, setShowQuickCustomerModal] = useState(false);
+    const [quickCustomerForm, setQuickCustomerForm] = useState({ name: '', phone: '', tax_number: '', credit_limit: '' });
+    const [quickCustomerSaving, setQuickCustomerSaving] = useState(false);
+    const [quickCustomerError, setQuickCustomerError] = useState(null);
+    const [showCustomerPreview, setShowCustomerPreview] = useState(false);
+
+    // Calculator Modal
+    const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
+    const [calcDisplay, setCalcDisplay] = useState('0');
+    const [calcPrev, setCalcPrev] = useState(null);
+    const [calcOp, setCalcOp] = useState(null);
 
     const barcodeInputRef = useRef(null);
 
@@ -136,28 +195,61 @@ export default function PosScreen({
                     openPaymentModal();
                 }
             }
-            // F1: Reset Cart / New Sale
+            // F1: إلغاء / مسح السلة (نفس زر إلغاء في الشريط السفلي)
             if (e.key === 'F1') {
                 e.preventDefault();
                 resetCart();
             }
+            // F9: فاتورة جديدة (نفس الوظيفة، اختصار بديل لزر "جديدة" في الشريط العلوي)
             // F3: Focus Search/Barcode
             if (e.key === 'F3') {
                 e.preventDefault();
                 if (barcodeInputRef.current) barcodeInputRef.current.focus();
             }
-            // Esc: Close active modal
+            // F6: Save Draft
+            if (e.key === 'F6') {
+                e.preventDefault();
+                handleSaveDraft();
+            }
+            // F7: Save Quotation
+            if (e.key === 'F7') {
+                e.preventDefault();
+                handleSaveQuotation();
+            }
+            // F8: Hold Cart
+            if (e.key === 'F8') {
+                e.preventDefault();
+                handleHoldCart();
+            }
+            // Esc: Close active modals
             if (e.key === 'Escape') {
                 setIsSerialModalOpen(false);
                 setIsPaymentModalOpen(false);
                 setIsReceiptModalOpen(false);
                 setIsCloseSessionModalOpen(false);
+                setIsShiftSummaryModalOpen(false);
+                setIsHeldDraftsModalOpen(false);
+                setIsRecentSalesModalOpen(false);
+                setShowQuickCustomerModal(false);
+                setShowCustomerPreview(false);
+                setIsCalculatorOpen(false);
             }
         };
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [openSession, cart]);
+
+    // Fullscreen Toggle
+    const toggleFullscreen = () => {
+        if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+            if (document.exitFullscreen) {
+                document.exitFullscreen();
+            }
+        }
+    };
 
     // -------------------------------------------------------------------------
     // Products Filtering & Catalog
@@ -186,13 +278,11 @@ export default function PosScreen({
         const isSerial = product.tracking_type === 'serial';
         const availableStock = Number(product.stock_balance) || 0;
 
-        // Check if already in cart
         const existingIndex = cart.findIndex(item => item.product.id === product.id);
 
         if (existingIndex > -1) {
             const currentItem = cart[existingIndex];
             if (isSerial) {
-                // Check if we reached available serial count
                 const availableSerialsCount = product.available_serials?.length || 0;
                 if (currentItem.quantity >= availableSerialsCount) {
                     alert(`لا تتوفر أجهزة إضافية في المستودع لهذا المنتج (${availableSerialsCount} فقط).`);
@@ -223,14 +313,14 @@ export default function PosScreen({
                 setCart(updatedCart);
             }
         } else {
-            // New item in cart
             if (availableStock <= 0 && isSerial) {
                 alert('هذا المنتج غير متوفر حالياً في مستودع نقطة البيع.');
                 return;
             }
 
             const initialSerials = specificSerial ? [specificSerial.id] : [];
-            const taxRate = product.tax ? Number(product.tax.rate) : 15; // default 15% VAT
+            const taxRate = product.tax ? Number(product.tax.rate) : 0;
+            const taxType = product.tax_type ?? 'exclusive'; // exclusive|inclusive
 
             setCart([...cart, {
                 product,
@@ -240,6 +330,7 @@ export default function PosScreen({
                 discountType: 'none',
                 discountValue: 0,
                 taxRate,
+                taxType,
                 selectedSerials: initialSerials,
             }]);
         }
@@ -262,7 +353,6 @@ export default function PosScreen({
                 alert(`الأجهزة المتوفرة في المستودع ${availableSerialsCount} فقط.`);
                 return;
             }
-            // Trim serials if reduced
             const updatedSerials = item.selectedSerials.slice(0, newQty);
             const updatedCart = [...cart];
             updatedCart[index] = { ...item, quantity: newQty, selectedSerials: updatedSerials };
@@ -309,6 +399,10 @@ export default function PosScreen({
         setHeaderDiscountType('none');
         setHeaderDiscountValue(0);
         setSelectedCustomer(null);
+        setRepresentativeId('');
+        setShippingCompanyId('');
+        setSellingPriceGroupId('');
+        setShippingAmount(0);
         setCheckoutError(null);
         if (barcodeInputRef.current) barcodeInputRef.current.focus();
     };
@@ -382,10 +476,11 @@ export default function PosScreen({
     // -------------------------------------------------------------------------
     // Financial Computations
     // -------------------------------------------------------------------------
-    const { subtotal, totalLineDiscounts, headerDiscountAmount, taxTotal, grandTotal } = useMemo(() => {
+    const { subtotal, totalLineDiscounts, headerDiscountAmount, taxTotal, grandTotal, totalItemsCount } = useMemo(() => {
         let sub = 0;
         let lineDisc = 0;
         let tax = 0;
+        let itemsCount = 0;
 
         cart.forEach(item => {
             const rawLineTotal = item.unitPrice * item.quantity;
@@ -398,14 +493,27 @@ export default function PosScreen({
             lineDiscountAmt = Math.min(lineDiscountAmt, rawLineTotal);
 
             const netLineTotal = rawLineTotal - lineDiscountAmt;
-            const lineTax = (netLineTotal * item.taxRate) / 100;
+            // احتساب الضريبة بحسب نوعها (exclusive أو inclusive)
+            let lineTax = 0;
+            if (item.taxRate > 0) {
+                if (item.taxType === 'inclusive') {
+                    lineTax = netLineTotal * item.taxRate / (100 + item.taxRate);
+                } else {
+                    lineTax = netLineTotal * item.taxRate / 100;
+                }
+            }
 
-            sub += rawLineTotal;
+            // المجموع قبل الضريبة للسطر
+            const lineSubtotalBeforeTax = item.taxType === 'inclusive'
+                ? (netLineTotal - lineTax + lineDiscountAmt)
+                : rawLineTotal;
+
+            sub += lineSubtotalBeforeTax;
             lineDisc += lineDiscountAmt;
             tax += lineTax;
+            itemsCount += Number(item.quantity) || 0;
         });
 
-        // Header discount
         let headerDiscAmt = 0;
         const netAfterLineDisc = sub - lineDisc;
         if (headerDiscountType === 'percentage') {
@@ -415,7 +523,8 @@ export default function PosScreen({
         }
         headerDiscAmt = Math.min(headerDiscAmt, netAfterLineDisc);
 
-        const finalTotal = Math.max(0, netAfterLineDisc - headerDiscAmt + tax);
+        const shippingAmtNum = Number(shippingAmount) || 0;
+        const finalTotal = Math.max(0, netAfterLineDisc - headerDiscAmt + tax) + shippingAmtNum;
 
         return {
             subtotal: sub,
@@ -423,27 +532,44 @@ export default function PosScreen({
             headerDiscountAmount: headerDiscAmt,
             taxTotal: tax,
             grandTotal: finalTotal,
+            totalItemsCount: itemsCount,
         };
-    }, [cart, headerDiscountType, headerDiscountValue]);
+    }, [cart, headerDiscountType, headerDiscountValue, shippingAmount]);
 
     // -------------------------------------------------------------------------
     // Payment Modal & Multi-payment Settlement
     // -------------------------------------------------------------------------
-    const openPaymentModal = () => {
-        // Validation: verify serial counts match quantities
+    const validateSerialsBeforeCheckout = () => {
         for (let i = 0; i < cart.length; i++) {
             const item = cart[i];
             if (item.product.tracking_type === 'serial') {
                 if (item.selectedSerials.length !== item.quantity) {
                     alert(`المنتج "${item.product.name}" يتطلب اختيار ${item.quantity} رقم تسلسلي/IMEI (المحدد حالياً: ${item.selectedSerials.length}).`);
                     openSerialModal(i);
-                    return;
+                    return false;
                 }
             }
         }
+        return true;
+    };
 
-        // Initialize default payment split: Cash with grandTotal
-        const defaultMethod = paymentMethods.find(m => m.type === 'cash') || paymentMethods[0];
+    const openPaymentModal = (preferredType = 'cash') => {
+        if (cart.length === 0) {
+            alert('السلة فارغة.');
+            return;
+        }
+        if (!validateSerialsBeforeCheckout()) return;
+
+        let defaultMethod = null;
+        if (preferredType === 'card') {
+            defaultMethod = paymentMethods.find(m => m.type === 'card' || m.type === 'network' || m.type === 'bank');
+        } else if (preferredType === 'credit') {
+            defaultMethod = paymentMethods.find(m => m.type === 'credit');
+        } else {
+            defaultMethod = paymentMethods.find(m => m.type === 'cash');
+        }
+        if (!defaultMethod) defaultMethod = paymentMethods[0];
+
         setPaymentSplits([{
             payment_method_id: defaultMethod?.id || '',
             amount: grandTotal.toFixed(2),
@@ -486,18 +612,109 @@ export default function PosScreen({
     });
     const changeDue = Math.max(0, (Number(tenderedCash) || 0) - (Number(cashSplit?.amount) || 0));
 
-    // Fast Cash Buttons
     const handleQuickCash = (amount) => {
         setTenderedCash(String(amount));
     };
 
     // -------------------------------------------------------------------------
-    // POS Checkout Execution
+    // Direct Checkout Execution (Core checkout function)
     // -------------------------------------------------------------------------
-    const handleCheckout = async () => {
+    const executeCheckoutWithSplits = async (splits, isCredit = false) => {
         setCheckoutError(null);
 
-        // Check if on-credit payment requires a customer
+        if (cart.length === 0) {
+            alert('السلة فارغة.');
+            return;
+        }
+
+        if (!validateSerialsBeforeCheckout()) return;
+
+        if (isCredit && !selectedCustomer) {
+            alert('البيع الآجل يتطلب تحديد عميل مسجل في النظام.');
+            return;
+        }
+
+        setIsSubmittingCheckout(true);
+
+        const payload = {
+            pos_session_id: openSession.id,
+            idempotency_key: `pos_${openSession.id}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+            contact_id: selectedCustomer?.id || null,
+            representative_id: representativeId || null,
+            shipping_company_id: shippingCompanyId || null,
+            selling_price_group_id: sellingPriceGroupId || null,
+            shipping_amount: Number(shippingAmount) || 0,
+            is_credit: isCredit,
+            discount_type: headerDiscountType === 'none' ? null : headerDiscountType,
+            discount_value: headerDiscountType === 'none' ? 0 : headerDiscountValue,
+            notes: posNotes,
+            lines: cart.map(item => {
+                const rawLine = item.unitPrice * item.quantity;
+                const disc = item.discountType === 'percentage'
+                    ? rawLine * item.discountValue / 100
+                    : (item.discountType === 'fixed' ? item.discountValue : 0);
+                const net = rawLine - Math.min(disc, rawLine);
+                // نرسل tax_amount للإشارة (الخادم سيعيد حسابه من إعداد المنتج)
+                const taxAmt = item.taxRate > 0
+                    ? (item.taxType === 'inclusive'
+                        ? net * item.taxRate / (100 + item.taxRate)
+                        : net * item.taxRate / 100)
+                    : 0;
+                return {
+                    product_id: item.product.id,
+                    quantity: item.quantity,
+                    unit_price: item.unitPrice,
+                    discount_type: item.discountType === 'none' ? null : item.discountType,
+                    discount_value: item.discountType === 'none' ? 0 : item.discountValue,
+                    tax_amount: taxAmt,
+                    serials: item.selectedSerials,
+                };
+            }),
+            payments: splits.map(s => ({
+                payment_method_id: s.payment_method_id,
+                amount: Number(s.amount),
+                reference: s.reference || null,
+            })),
+        };
+
+        try {
+            const response = await fetch('/sales/pos/checkout', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                },
+                body: JSON.stringify(payload),
+            });
+
+            const result = await response.json();
+
+            if (!response.ok || !result.success) {
+                const errMsg = result.message || 'حدث خطأ أثناء إتمام عملية البيع.';
+                setCheckoutError(errMsg);
+                alert(errMsg);
+                setIsSubmittingCheckout(false);
+                return;
+            }
+
+            setCompletedOrder(result.order);
+            setCompletedZatcaQr(result.zatca_qr || null);
+            setIsPaymentModalOpen(false);
+            setIsReceiptModalOpen(true);
+            resetCart();
+            setIsSubmittingCheckout(false);
+
+            router.reload({ only: ['products', 'openSession'] });
+        } catch (err) {
+            const errMsg = 'تعذر الاتصال بالخادم. يرجى التحقق من الشبكة وإعادة المحاولة.';
+            setCheckoutError(errMsg);
+            alert(errMsg);
+            setIsSubmittingCheckout(false);
+        }
+    };
+
+    const handleCheckout = () => {
         const creditSplit = paymentSplits.find(s => {
             const m = paymentMethods.find(pm => String(pm.id) === String(s.payment_method_id));
             return m?.type === 'credit';
@@ -513,61 +730,346 @@ export default function PosScreen({
             return;
         }
 
-        setIsSubmittingCheckout(true);
+        executeCheckoutWithSplits(paymentSplits, !!creditSplit);
+    };
 
-        const payload = {
-            pos_session_id: openSession.id,
-            idempotency_key: `pos_${openSession.id}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-            contact_id: selectedCustomer?.id || null,
-            discount_type: headerDiscountType === 'none' ? null : headerDiscountType,
-            discount_value: headerDiscountType === 'none' ? 0 : headerDiscountValue,
-            notes: posNotes,
-            lines: cart.map(item => ({
-                product_id: item.product.id,
-                quantity: item.quantity,
-                unit_price: item.unitPrice,
-                discount_type: item.discountType === 'none' ? null : item.discountType,
-                discount_value: item.discountType === 'none' ? 0 : item.discountValue,
-                serials: item.selectedSerials,
-            })),
-            payments: paymentSplits.map(s => ({
-                payment_method_id: s.payment_method_id,
-                amount: Number(s.amount),
-            })),
-        };
-
+    // -------------------------------------------------------------------------
+    // Quick Bottom Dock Actions (The 9 Buttons)
+    // -------------------------------------------------------------------------
+    // 1. مسودة (Draft)
+    const handleSaveDraft = async () => {
+        if (cart.length === 0) {
+            alert('السلة فارغة.');
+            return;
+        }
         try {
-            const response = await fetch('/sales/pos/checkout', {
+            const payload = {
+                contact_id: selectedCustomer?.id || null,
+                discount_amount: headerDiscountAmount,
+                tax_amount: taxTotal,
+                notes: posNotes || 'مسودة من نقطة البيع',
+                cart_items: cart.map(item => ({
+                    product_id: item.product.id,
+                    quantity: item.quantity,
+                    unit_price: item.unitPrice,
+                    discount_amount: item.discountType === 'percentage'
+                        ? (item.unitPrice * item.quantity * item.discountValue) / 100
+                        : item.discountValue,
+                    tax_amount: (item.unitPrice * item.quantity * item.taxRate) / 100,
+                    total_amount: item.unitPrice * item.quantity,
+                })),
+            };
+            const res = await fetch('/sales/pos/draft', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify(payload),
             });
+            const data = await res.json();
+            if (data.success) {
+                alert(data.message || 'تم حفظ المسودة بنجاح.');
+                resetCart();
+            } else {
+                alert(data.message || 'فشل حفظ المسودة.');
+            }
+        } catch (e) {
+            alert('حدث خطأ أثناء حفظ المسودة.');
+        }
+    };
 
-            const result = await response.json();
+    // 2. عرض سعر (Quotation)
+    const handleSaveQuotation = async () => {
+        if (cart.length === 0) {
+            alert('السلة فارغة.');
+            return;
+        }
+        try {
+            const payload = {
+                contact_id: selectedCustomer?.id || null,
+                discount_amount: headerDiscountAmount,
+                notes: posNotes || 'عرض سعر من نقطة البيع',
+                cart_items: cart.map(item => ({
+                    product_id: item.product.id,
+                    quantity: item.quantity,
+                    unit_price: item.unitPrice,
+                    discount_amount: item.discountType === 'percentage'
+                        ? (item.unitPrice * item.quantity * item.discountValue) / 100
+                        : item.discountValue,
+                    tax_amount: (item.unitPrice * item.quantity * item.taxRate) / 100,
+                    total_amount: item.unitPrice * item.quantity,
+                })),
+            };
+            const res = await fetch('/sales/pos/quotation', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (data.success) {
+                alert(data.message || 'تم إصدار عرض السعر بنجاح.');
+                resetCart();
+            } else {
+                alert(data.message || 'فشل إصدار عرض السعر.');
+            }
+        } catch (e) {
+            alert('حدث خطأ أثناء إصدار عرض السعر.');
+        }
+    };
 
-            if (!response.ok || !result.success) {
-                setCheckoutError(result.message || 'حدث خطأ أثناء إتمام عملية البيع.');
-                setIsSubmittingCheckout(false);
+    // 3. تعليق (Hold)
+    const handleHoldCart = async () => {
+        if (cart.length === 0) {
+            alert('السلة فارغة.');
+            return;
+        }
+        try {
+            const payload = {
+                contact_id: selectedCustomer?.id || null,
+                discount_amount: headerDiscountAmount,
+                tax_amount: taxTotal,
+                notes: posNotes || 'فاتورة معلقة من نقطة البيع',
+                cart_items: cart.map(item => ({
+                    product_id: item.product.id,
+                    quantity: item.quantity,
+                    unit_price: item.unitPrice,
+                    discount_amount: item.discountType === 'percentage'
+                        ? (item.unitPrice * item.quantity * item.discountValue) / 100
+                        : item.discountValue,
+                    tax_amount: (item.unitPrice * item.quantity * item.taxRate) / 100,
+                    total_amount: item.unitPrice * item.quantity,
+                    selected_serials: item.selectedSerials,
+                })),
+            };
+            const res = await fetch('/sales/pos/hold', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (data.success) {
+                alert(data.message || 'تم تعليق الفاتورة بنجاح.');
+                setHeldCount(prev => prev + 1);
+                resetCart();
+            } else {
+                alert(data.message || 'فشل تعليق الفاتورة.');
+            }
+        } catch (e) {
+            alert('حدث خطأ أثناء تعليق الفاتورة.');
+        }
+    };
+
+    // 4. بطاقة (Card / Mada)
+    const handleCardCheckout = () => {
+        openPaymentModal('card');
+    };
+
+    // 5. بيع أجل (Credit Sale)
+    const handleCreditCheckout = () => {
+        if (cart.length === 0) {
+            alert('السلة فارغة.');
+            return;
+        }
+        if (!selectedCustomer) {
+            alert('البيع الآجل يتطلب تحديد عميل مسجل في النظام.');
+            return;
+        }
+        openPaymentModal('credit');
+    };
+
+    // 6. كاش (Cash)
+    const handleCashCheckout = () => {
+        openPaymentModal('cash');
+    };
+
+    // 7. العمليات الأخيرة (Recent transactions)
+    const handleOpenRecentSales = async () => {
+        try {
+            const res = await fetch('/sales/pos/recent-sales', {
+                headers: { 'Accept': 'application/json' },
+            });
+            const data = await res.json();
+            if (data.success) {
+                setRecentSalesList(data.sales || []);
+                setIsRecentSalesModalOpen(true);
+            }
+        } catch (e) {
+            alert('تعذر تحميل العمليات الأخيرة.');
+        }
+    };
+
+    // 8. المسودات المعلقة (Held Drafts)
+    const handleOpenHeldDrafts = async () => {
+        try {
+            const res = await fetch('/sales/pos/held-drafts', {
+                headers: { 'Accept': 'application/json' },
+            });
+            const data = await res.json();
+            if (data.success) {
+                setHeldDraftsList(data.drafts || []);
+                setHeldCount(data.drafts?.length || 0);
+                setIsHeldDraftsModalOpen(true);
+            }
+        } catch (e) {
+            alert('تعذر تحميل الفواتير المعلقة.');
+        }
+    };
+
+    const handleRestoreHeldDraft = async (draft) => {
+        try {
+            const res = await fetch(`/sales/pos/restore-held/${draft.id}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                },
+            });
+            const data = await res.json();
+            if (!data.success) {
+                alert(data.message || 'فشل استرجاع الفاتورة المعلقة.');
                 return;
             }
 
-            // Success! Show Receipt and clear cart
-            setCompletedOrder(result.order);
-            setIsPaymentModalOpen(false);
-            setIsReceiptModalOpen(true);
-            resetCart();
-            setIsSubmittingCheckout(false);
+            // Map cart items
+            const restoredItems = (data.cart_items || []).map(ci => {
+                const prod = products.find(p => p.id === ci.product_id) || {
+                    id: ci.product_id,
+                    name: ci.name,
+                    sku: ci.sku,
+                    barcode: ci.barcode,
+                    tracking_type: ci.tracking_type,
+                    selling_price: ci.unit_price,
+                    min_selling_price: 0,
+                    stock_balance: 999,
+                };
+                const serialIds = (ci.selected_serials || []).map(s => s.id);
+                return {
+                    product: prod,
+                    quantity: Number(ci.quantity) || 1,
+                    unitPrice: Number(ci.unit_price) || 0,
+                    minPrice: Number(prod.min_selling_price) || 0,
+                    discountType: ci.discount_amount > 0 ? 'fixed' : 'none',
+                    discountValue: Number(ci.discount_amount) || 0,
+                    taxRate: prod.tax ? Number(prod.tax?.rate ?? 0) : 0,
+                    taxType: prod.tax_type ?? 'exclusive',
+                    selectedSerials: serialIds,
+                };
+            });
 
-            // Reload page state silently to refresh stock & session data
-            router.reload({ only: ['products', 'openSession'] });
-        } catch (err) {
-            setCheckoutError('تعذر الاتصال بالخادم. يرجى التحقق من الشبكة وإعادة المحاولة.');
-            setIsSubmittingCheckout(false);
+            setCart(restoredItems);
+            if (data.contact_id) {
+                const c = customerList.find(cust => cust.id === data.contact_id);
+                if (c) setSelectedCustomer(c);
+            }
+            if (data.notes) setPosNotes(data.notes);
+
+            setHeldCount(prev => Math.max(0, prev - 1));
+            setIsHeldDraftsModalOpen(false);
+            alert('تم استعادة الفاتورة المعلقة إلى السلة بنجاح.');
+        } catch (e) {
+            alert('حدث خطأ أثناء استعادة الفاتورة المعلقة.');
         }
+    };
+
+    const handleDeleteHeldDraft = async (draft) => {
+        if (!confirm('هل أنت متأكد من حذف هذه الفاتورة المعلقة نهائياً؟')) return;
+        try {
+            const res = await fetch(`/sales/pos/held-drafts/${draft.id}`, {
+                method: 'DELETE',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                },
+            });
+            const data = await res.json();
+            if (data.success) {
+                setHeldDraftsList(prev => prev.filter(d => d.id !== draft.id));
+                setHeldCount(prev => Math.max(0, prev - 1));
+            } else {
+                alert(data.message || 'فشل حذف الفاتورة المعلقة.');
+            }
+        } catch (e) {
+            alert('حدث خطأ أثناء حذف الفاتورة المعلقة.');
+        }
+    };
+
+    // Quick Customer Creation
+    const handleQuickCustomerSubmit = async (e) => {
+        e.preventDefault();
+        setQuickCustomerError(null);
+        setQuickCustomerSaving(true);
+
+        try {
+            const payload = {
+                type: 'customer',
+                name: quickCustomerForm.name?.trim(),
+                phone: quickCustomerForm.phone?.trim() || null,
+                tax_number: quickCustomerForm.tax_number?.trim() || null,
+                credit_limit: quickCustomerForm.credit_limit ? Number(quickCustomerForm.credit_limit) : null,
+            };
+
+            const res = await fetch('/contacts/customers', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (res.ok && data.contact) {
+                setCustomerList(prev => [data.contact, ...prev]);
+                setSelectedCustomer(data.contact);
+                setShowQuickCustomerModal(false);
+                setQuickCustomerForm({ name: '', phone: '', tax_number: '', credit_limit: '' });
+            } else {
+                const errMsg = data.errors ? Object.values(data.errors).flat().join(' ') : (data.message || 'فشل حفظ العميل.');
+                setQuickCustomerError(errMsg);
+            }
+        } catch (err) {
+            setQuickCustomerError('تعذر الاتصال بالخادم لحفظ العميل.');
+        } finally {
+            setQuickCustomerSaving(false);
+        }
+    };
+
+    // Calculator Actions
+    const handleCalcDigit = (d) => {
+        setCalcDisplay(prev => prev === '0' ? String(d) : prev + String(d));
+    };
+    const handleCalcOp = (op) => {
+        setCalcPrev(Number(calcDisplay));
+        setCalcOp(op);
+        setCalcDisplay('0');
+    };
+    const handleCalcEqual = () => {
+        if (calcPrev === null || !calcOp) return;
+        const cur = Number(calcDisplay);
+        let res = 0;
+        if (calcOp === '+') res = calcPrev + cur;
+        if (calcOp === '-') res = calcPrev - cur;
+        if (calcOp === '*') res = calcPrev * cur;
+        if (calcOp === '/') res = cur !== 0 ? calcPrev / cur : 0;
+        setCalcDisplay(String(res));
+        setCalcPrev(null);
+        setCalcOp(null);
+    };
+    const handleCalcClear = () => {
+        setCalcDisplay('0');
+        setCalcPrev(null);
+        setCalcOp(null);
     };
 
     // -------------------------------------------------------------------------
@@ -593,9 +1095,81 @@ export default function PosScreen({
         });
     };
 
-    // Print Receipt Helper
     const handlePrintReceipt = () => {
-        window.print();
+        const receiptEl = document.getElementById('pos-thermal-receipt');
+        if (!receiptEl) {
+            window.print();
+            return;
+        }
+
+        const printFrame = document.createElement('iframe');
+        printFrame.style.position = 'fixed';
+        printFrame.style.top = '-9999px';
+        printFrame.style.left = '-9999px';
+        printFrame.style.width = '80mm';
+        printFrame.style.height = '0';
+        printFrame.style.border = 'none';
+        document.body.appendChild(printFrame);
+
+        const frameDoc = printFrame.contentWindow || printFrame.contentDocument;
+        const doc = frameDoc.document || frameDoc;
+
+        doc.open();
+        doc.write(`
+            <!DOCTYPE html>
+            <html dir="rtl" lang="ar">
+            <head>
+                <meta charset="utf-8">
+                <title>طباعة إيصال نقطة البيع</title>
+                <style>
+                    @page {
+                        size: 80mm auto;
+                        margin: 2mm;
+                    }
+                    * {
+                        box-sizing: border-box;
+                    }
+                    body {
+                        font-family: monospace, Tahoma, sans-serif;
+                        font-size: 11px;
+                        color: #000;
+                        background: #fff;
+                        margin: 0;
+                        padding: 6px;
+                        direction: rtl;
+                        -webkit-print-color-adjust: exact;
+                        print-color-adjust: exact;
+                    }
+                    table {
+                        width: 100%;
+                        border-collapse: collapse;
+                    }
+                    th, td {
+                        padding: 3px 0;
+                    }
+                    .text-center { text-align: center; }
+                    .text-start { text-align: right; }
+                    .text-end { text-align: left; }
+                </style>
+            </head>
+            <body>
+                ${receiptEl.innerHTML}
+                <script>
+                    window.onload = function() {
+                        window.focus();
+                        window.print();
+                    };
+                </script>
+            </body>
+            </html>
+        `);
+        doc.close();
+
+        setTimeout(() => {
+            if (document.body.contains(printFrame)) {
+                document.body.removeChild(printFrame);
+            }
+        }, 2000);
     };
 
     // =========================================================================
@@ -635,156 +1209,122 @@ export default function PosScreen({
                             style={{
                                 display: 'flex', alignItems: 'center', gap: '8px',
                                 padding: '10px 18px', borderRadius: '10px',
-                                background: '#f8fafc', border: '1px solid #e2e8f0',
-                                color: '#475569', fontSize: '14px', fontWeight: 600,
-                                textDecoration: 'none',
+                                background: '#fff', border: '1px solid #cbd5e1',
+                                color: '#475569', textDecoration: 'none',
+                                fontSize: '14px', fontWeight: 600,
                             }}
                         >
                             <Clock size={16} />
-                            سجل الجلسات
+                            فواتير وجلسات نقطة البيع
                         </Link>
                     </div>
 
                     <div style={{
-                        background: '#fff',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '20px',
-                        padding: '32px',
-                        boxShadow: '0 10px 30px rgba(0,0,0,0.04)',
+                        background: '#fff', borderRadius: '20px', border: '1px solid #e2e8f0',
+                        boxShadow: '0 10px 30px rgba(0,0,0,0.04)', padding: '32px',
                     }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '24px' }}>
-                            <Power size={22} color="#4f46e5" />
-                            <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#1e293b' }}>
-                                بيانات جلسة الكاشير الجديدة
-                            </h2>
-                        </div>
-
                         <form onSubmit={handleOpenSession}>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
-                                {/* Branch */}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '20px', marginBottom: '24px' }}>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>
+                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
                                         الفرع <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     <select
                                         value={openData.branch_id}
-                                        onChange={e => {
-                                            setOpenData(d => ({ ...d, branch_id: e.target.value, warehouse_id: '', treasury_id: '' }));
-                                        }}
+                                        onChange={e => setOpenData('branch_id', e.target.value)}
                                         style={{
-                                            width: '100%', padding: '12px 14px', borderRadius: '10px', fontSize: '14px',
-                                            border: openErrors.branch_id ? '1px solid #ef4444' : '1px solid #cbd5e1',
-                                            background: '#f8fafc',
+                                            width: '100%', padding: '12px 14px', borderRadius: '10px',
+                                            border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 600,
                                         }}
                                     >
-                                        <option value="">اختر الفرع</option>
-                                        {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                                        {branches.map(b => (
+                                            <option key={b.id} value={b.id}>{b.name}</option>
+                                        ))}
                                     </select>
-                                    {openErrors.branch_id && <p style={{ color: '#ef4444', fontSize: '12px', margin: '4px 0 0' }}>{openErrors.branch_id}</p>}
+                                    {openErrors.branch_id && (
+                                        <p style={{ color: '#ef4444', fontSize: '12px', marginTop: '4px' }}>{openErrors.branch_id}</p>
+                                    )}
                                 </div>
 
-                                {/* Warehouse */}
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>
-                                        المستودع (مخزن الجلسة) <span style={{ color: '#ef4444' }}>*</span>
+                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                                        مستودع المبيعات <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     <select
                                         value={openData.warehouse_id}
                                         onChange={e => setOpenData('warehouse_id', e.target.value)}
                                         style={{
-                                            width: '100%', padding: '12px 14px', borderRadius: '10px', fontSize: '14px',
-                                            border: openErrors.warehouse_id ? '1px solid #ef4444' : '1px solid #cbd5e1',
-                                            background: '#f8fafc',
+                                            width: '100%', padding: '12px 14px', borderRadius: '10px',
+                                            border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 600,
                                         }}
                                     >
-                                        <option value="">اختر المستودع</option>
-                                        {filteredWarehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                                        {filteredWarehouses.map(w => (
+                                            <option key={w.id} value={w.id}>{w.name}</option>
+                                        ))}
                                     </select>
-                                    {openErrors.warehouse_id && <p style={{ color: '#ef4444', fontSize: '12px', margin: '4px 0 0' }}>{openErrors.warehouse_id}</p>}
+                                    {openErrors.warehouse_id && (
+                                        <p style={{ color: '#ef4444', fontSize: '12px', marginTop: '4px' }}>{openErrors.warehouse_id}</p>
+                                    )}
                                 </div>
 
-                                {/* Treasury */}
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>
-                                        الخزينة (صندوق النقدية) <span style={{ color: '#ef4444' }}>*</span>
+                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                                        خزينة النقدية (الدرج) <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     <select
                                         value={openData.treasury_id}
                                         onChange={e => setOpenData('treasury_id', e.target.value)}
                                         style={{
-                                            width: '100%', padding: '12px 14px', borderRadius: '10px', fontSize: '14px',
-                                            border: openErrors.treasury_id ? '1px solid #ef4444' : '1px solid #cbd5e1',
-                                            background: '#f8fafc',
+                                            width: '100%', padding: '12px 14px', borderRadius: '10px',
+                                            border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 600,
                                         }}
                                     >
-                                        <option value="">اختر الخزينة</option>
-                                        {filteredTreasuries.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                                        {filteredTreasuries.map(t => (
+                                            <option key={t.id} value={t.id}>{t.name}</option>
+                                        ))}
                                     </select>
-                                    {openErrors.treasury_id && <p style={{ color: '#ef4444', fontSize: '12px', margin: '4px 0 0' }}>{openErrors.treasury_id}</p>}
+                                    {openErrors.treasury_id && (
+                                        <p style={{ color: '#ef4444', fontSize: '12px', marginTop: '4px' }}>{openErrors.treasury_id}</p>
+                                    )}
                                 </div>
 
-                                {/* Fiscal Year */}
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>
+                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
                                         السنة المالية <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     <select
                                         value={openData.fiscal_year_id}
                                         onChange={e => setOpenData('fiscal_year_id', e.target.value)}
                                         style={{
-                                            width: '100%', padding: '12px 14px', borderRadius: '10px', fontSize: '14px',
-                                            border: openErrors.fiscal_year_id ? '1px solid #ef4444' : '1px solid #cbd5e1',
-                                            background: '#f8fafc',
+                                            width: '100%', padding: '12px 14px', borderRadius: '10px',
+                                            border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 600,
                                         }}
                                     >
-                                        <option value="">اختر السنة المالية</option>
-                                        {fiscalYears.map(fy => <option key={fy.id} value={fy.id}>{fy.name}</option>)}
+                                        {fiscalYears.map(fy => (
+                                            <option key={fy.id} value={fy.id}>{fy.name}</option>
+                                        ))}
                                     </select>
-                                    {openErrors.fiscal_year_id && <p style={{ color: '#ef4444', fontSize: '12px', margin: '4px 0 0' }}>{openErrors.fiscal_year_id}</p>}
                                 </div>
+                            </div>
 
-                                {/* Opening Balance */}
-                                <div style={{ gridColumn: '1 / -1' }}>
-                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>
-                                        الرصيد الافتتاحي في الدرج (ر.س) <span style={{ color: '#ef4444' }}>*</span>
-                                    </label>
-                                    <div style={{ position: 'relative' }}>
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={openData.opening_balance}
-                                            onChange={e => setOpenData('opening_balance', e.target.value)}
-                                            style={{
-                                                width: '100%', padding: '12px 14px 12px 40px', borderRadius: '10px', fontSize: '16px', fontWeight: 600,
-                                                border: openErrors.opening_balance ? '1px solid #ef4444' : '1px solid #cbd5e1',
-                                                background: '#f8fafc', boxSizing: 'border-box',
-                                            }}
-                                            placeholder="0.00"
-                                        />
-                                        <span style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', fontSize: '14px', fontWeight: 600 }}>
-                                            ر.س
-                                        </span>
-                                    </div>
-                                    {openErrors.opening_balance && <p style={{ color: '#ef4444', fontSize: '12px', margin: '4px 0 0' }}>{openErrors.opening_balance}</p>}
-                                </div>
-
-                                {/* Notes */}
-                                <div style={{ gridColumn: '1 / -1' }}>
-                                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>
-                                        ملاحظات افتتاح الجلسة
-                                    </label>
-                                    <textarea
-                                        rows="2"
-                                        value={openData.notes}
-                                        onChange={e => setOpenData('notes', e.target.value)}
-                                        style={{
-                                            width: '100%', padding: '12px 14px', borderRadius: '10px', fontSize: '14px',
-                                            border: '1px solid #cbd5e1', background: '#f8fafc', boxSizing: 'border-box',
-                                        }}
-                                        placeholder="أي ملاحظات تخص الجلسة..."
-                                    />
-                                </div>
+                            <div style={{ marginBottom: '24px' }}>
+                                <label style={{ display: 'block', fontSize: '14px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                                    الرصيد الافتتاحي في الدرج (ر.س) <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    required
+                                    value={openData.opening_balance}
+                                    onChange={e => setOpenData('opening_balance', e.target.value)}
+                                    placeholder="0.00"
+                                    style={{
+                                        width: '100%', padding: '12px 14px', borderRadius: '10px',
+                                        border: '1px solid #cbd5e1', fontSize: '16px', fontWeight: 700,
+                                        boxSizing: 'border-box',
+                                    }}
+                                />
                             </div>
 
                             <button
@@ -821,26 +1361,26 @@ export default function PosScreen({
             <Head title={`نقطة البيع — جلسة ${openSession.session_number}`} />
 
             {/* ------------------------------------------------------------- */}
-            {/* Top Bar                                                       */}
+            {/* Top Bar: Reference Screen 5 Quick Actions Bar                  */}
             {/* ------------------------------------------------------------- */}
             <header style={{
                 background: '#0f172a', color: '#fff',
-                padding: '10px 20px', display: 'flex', alignItems: 'center',
+                padding: '8px 16px', display: 'flex', alignItems: 'center',
                 justifyContent: 'space-between', zIndex: 10,
                 boxShadow: '0 2px 10px rgba(0,0,0,0.15)',
             }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                     <div style={{
-                        display: 'flex', alignItems: 'center', gap: '8px',
-                        background: '#1e293b', padding: '6px 14px', borderRadius: '8px',
+                        display: 'flex', alignItems: 'center', gap: '6px',
+                        background: '#1e293b', padding: '6px 12px', borderRadius: '8px',
                     }}>
-                        <Monitor size={18} color="#38bdf8" />
-                        <span style={{ fontWeight: 700, fontSize: '15px' }}>
+                        <Monitor size={17} color="#38bdf8" />
+                        <span style={{ fontWeight: 700, fontSize: '14px' }}>
                             جلسة: {openSession.session_number}
                         </span>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px', color: '#94a3b8' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#94a3b8' }}>
                         <span><strong>الفرع:</strong> {openSession.branch?.name}</span>
                         <span>•</span>
                         <span><strong>المستودع:</strong> {openSession.warehouse?.name}</span>
@@ -849,55 +1389,152 @@ export default function PosScreen({
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <button
-                        onClick={resetCart}
-                        title="فاتورة جديدة / مسح السلة (F1)"
+                {/* Top Action Icons */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    {/* 1. استرجاع (Return) */}
+                    <Link
+                        href="/sales/returns"
+                        title="مرتجع المبيعات"
                         style={{
-                            display: 'flex', alignItems: 'center', gap: '6px',
+                            display: 'flex', alignItems: 'center', gap: '5px',
                             background: '#1e293b', border: '1px solid #334155',
-                            color: '#e2e8f0', padding: '6px 12px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '13px', fontWeight: 600,
+                            color: '#f87171', padding: '6px 10px', borderRadius: '8px',
+                            textDecoration: 'none', fontSize: '12px', fontWeight: 600,
                         }}
                     >
                         <RotateCcw size={14} />
-                        جديدة (F1)
+                        استرجاع
+                    </Link>
+
+                    {/* 2. شاشة كاملة (Fullscreen) */}
+                    <button
+                        onClick={toggleFullscreen}
+                        title="شاشة كاملة"
+                        style={{
+                            display: 'flex', alignItems: 'center', gap: '5px',
+                            background: '#1e293b', border: '1px solid #334155',
+                            color: '#e2e8f0', padding: '6px 10px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
+                        }}
+                    >
+                        <Maximize2 size={14} />
+                        كامل الشاشة
                     </button>
 
+                    {/* 3. حاسبة (Calculator) */}
+                    <button
+                        onClick={() => setIsCalculatorOpen(true)}
+                        title="آلة حاسبة سريعة"
+                        style={{
+                            display: 'flex', alignItems: 'center', gap: '5px',
+                            background: '#1e293b', border: '1px solid #334155',
+                            color: '#fbbf24', padding: '6px 10px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
+                        }}
+                    >
+                        <Calculator size={14} />
+                        حاسبة
+                    </button>
+
+                    {/* 4. مصروفات (Expenses) */}
+                    <button
+                        onClick={() => alert('جدول المصروفات غير مفعل حالياً في قاعدة البيانات (مؤجل بقرار).')}
+                        title="المصروفات"
+                        style={{
+                            display: 'flex', alignItems: 'center', gap: '5px',
+                            background: '#1e293b', border: '1px solid #334155',
+                            color: '#94a3b8', padding: '6px 10px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 600, opacity: 0.8,
+                        }}
+                    >
+                        <DollarSign size={14} />
+                        المصروفات
+                    </button>
+
+                    {/* 5. تفاصيل الوردية (Shift Details Modal) */}
                     <button
                         onClick={() => setIsShiftSummaryModalOpen(true)}
-                        title="ملخص الوردية الحالية"
+                        title="تفاصيل الوردية (الشاشة 1)"
                         style={{
-                            display: 'flex', alignItems: 'center', gap: '6px',
-                            background: '#1e293b', border: '1px solid #38bdf8/40',
-                            color: '#38bdf8', padding: '6px 12px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '13px', fontWeight: 600,
+                            display: 'flex', alignItems: 'center', gap: '5px',
+                            background: '#1e293b', border: '1px solid #38bdf8',
+                            color: '#38bdf8', padding: '6px 10px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
                         }}
                     >
                         <FileText size={14} />
-                        ملخص الوردية
+                        تفاصيل الوردية
                     </button>
 
+                    {/* 6. العمليات الأخيرة (Recent Sales) */}
+                    <button
+                        onClick={handleOpenRecentSales}
+                        title="العمليات الأخيرة"
+                        style={{
+                            display: 'flex', alignItems: 'center', gap: '5px',
+                            background: '#1e293b', border: '1px solid #334155',
+                            color: '#a78bfa', padding: '6px 10px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
+                        }}
+                    >
+                        <History size={14} />
+                        العمليات الأخيرة
+                    </button>
+
+                    {/* 7. الفواتير المعلقة (Held Drafts with count badge) */}
+                    <button
+                        onClick={handleOpenHeldDrafts}
+                        title="الفواتير المعلقة"
+                        style={{
+                            display: 'flex', alignItems: 'center', gap: '5px',
+                            background: heldCount > 0 ? '#451a03' : '#1e293b',
+                            border: '1px solid', borderColor: heldCount > 0 ? '#f59e0b' : '#334155',
+                            color: heldCount > 0 ? '#fbbf24' : '#94a3b8',
+                            padding: '6px 10px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 700,
+                        }}
+                    >
+                        <PauseCircle size={14} />
+                        معلقة ({heldCount})
+                    </button>
+
+                    {/* 8. فاتورة جديدة (F9) */}
+                    <button
+                        onClick={resetCart}
+                        title="فاتورة جديدة / مسح السلة (F9)"
+                        style={{
+                            display: 'flex', alignItems: 'center', gap: '5px',
+                            background: '#1e293b', border: '1px solid #334155',
+                            color: '#e2e8f0', padding: '6px 10px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
+                        }}
+                    >
+                        <RotateCcw size={14} />
+                        جديدة (F9)
+                    </button>
+
+                    {/* 9. فواتير POS */}
                     <Link
                         href="/sales/pos-list"
                         style={{
-                            display: 'flex', alignItems: 'center', gap: '6px',
+                            display: 'flex', alignItems: 'center', gap: '5px',
                             background: '#1e293b', border: '1px solid #334155',
-                            color: '#e2e8f0', padding: '6px 12px', borderRadius: '8px',
-                            textDecoration: 'none', fontSize: '13px', fontWeight: 600,
+                            color: '#e2e8f0', padding: '6px 10px', borderRadius: '8px',
+                            textDecoration: 'none', fontSize: '12px', fontWeight: 600,
                         }}
                     >
                         <Clock size={14} />
                         السجل
                     </Link>
 
+                    {/* 10. إغلاق الجلسة */}
                     <button
                         onClick={() => setIsCloseSessionModalOpen(true)}
                         style={{
-                            display: 'flex', alignItems: 'center', gap: '6px',
+                            display: 'flex', alignItems: 'center', gap: '5px',
                             background: '#ef4444', border: 'none',
-                            color: '#fff', padding: '6px 14px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '13px', fontWeight: 700,
+                            color: '#fff', padding: '6px 12px', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '12px', fontWeight: 700,
                         }}
                     >
                         <PowerOff size={14} />
@@ -916,10 +1553,10 @@ export default function PosScreen({
                 {/* ========================================================= */}
                 <div style={{
                     flex: 1, display: 'flex', flexDirection: 'column',
-                    padding: '16px', overflow: 'hidden', borderLeft: '1px solid #e2e8f0',
+                    padding: '14px', overflow: 'hidden', borderLeft: '1px solid #e2e8f0',
                 }}>
                     {/* Barcode & Search Bar */}
-                    <form onSubmit={handleBarcodeSubmit} style={{ marginBottom: '14px' }}>
+                    <form onSubmit={handleBarcodeSubmit} style={{ marginBottom: '10px' }}>
                         <div style={{ position: 'relative', display: 'flex', gap: '8px' }}>
                             <div style={{ position: 'relative', flex: 1 }}>
                                 <input
@@ -929,61 +1566,59 @@ export default function PosScreen({
                                     onChange={e => setSearchQuery(e.target.value)}
                                     placeholder="امسح الباركود، أو السيريال/IMEI، أو ابحث بالاسم والرمز... (F3)"
                                     style={{
-                                        width: '100%', padding: '12px 14px 12px 42px',
-                                        borderRadius: '12px', border: '2px solid #cbd5e1',
-                                        fontSize: '15px', fontWeight: 500, background: '#fff',
+                                        width: '100%', height: '42px', padding: '0 40px 0 14px',
+                                        borderRadius: '10px', border: '2px solid #cbd5e1',
+                                        fontSize: '13px', fontWeight: 500, background: '#fff',
                                         boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
-                                        boxSizing: 'border-box',
+                                        boxSizing: 'border-box', outline: 'none',
                                     }}
                                 />
-                                <Search size={20} color="#94a3b8" style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)' }} />
+                                <Search size={18} color="#94a3b8" style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
                             </div>
-
-                            {searchQuery && (
-                                <button
-                                    type="button"
-                                    onClick={() => setSearchQuery('')}
-                                    style={{
-                                        padding: '0 14px', borderRadius: '10px', border: '1px solid #cbd5e1',
-                                        background: '#fff', color: '#64748b', cursor: 'pointer',
-                                    }}
-                                >
-                                    <X size={16} />
-                                </button>
-                            )}
+                            <button
+                                type="submit"
+                                style={{
+                                    height: '42px', padding: '0 20px', borderRadius: '10px', background: '#0f172a',
+                                    color: '#fff', border: 'none', fontWeight: 700, fontSize: '13px',
+                                    cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px',
+                                    boxShadow: '0 2px 4px rgba(15,23,42,0.15)',
+                                }}
+                            >
+                                <Plus size={16} />
+                                إضافة
+                            </button>
                         </div>
                     </form>
 
-                    {/* Category Tabs */}
+                    {/* Categories Filter Tabs */}
                     <div style={{
-                        display: 'flex', gap: '8px', overflowX: 'auto',
-                        paddingBottom: '10px', marginBottom: '12px',
+                        display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '8px',
+                        marginBottom: '10px', scrollbarWidth: 'thin',
                     }}>
                         <button
                             type="button"
                             onClick={() => setSelectedCategory('all')}
                             style={{
-                                padding: '8px 16px', borderRadius: '20px', border: 'none',
-                                background: selectedCategory === 'all' ? '#0f172a' : '#e2e8f0',
+                                padding: '6px 14px', borderRadius: '8px', border: 'none',
+                                background: selectedCategory === 'all' ? '#0f172a' : '#fff',
                                 color: selectedCategory === 'all' ? '#fff' : '#475569',
-                                fontWeight: 700, fontSize: '13px', cursor: 'pointer',
-                                whiteSpace: 'nowrap',
+                                fontSize: '13px', fontWeight: 700, cursor: 'pointer',
+                                whiteSpace: 'nowrap', boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
                             }}
                         >
                             الكل ({products.length})
                         </button>
-
                         {categories.map(cat => (
                             <button
                                 key={cat.id}
                                 type="button"
-                                onClick={() => setSelectedCategory(String(cat.id))}
+                                onClick={() => setSelectedCategory(cat.id)}
                                 style={{
-                                    padding: '8px 16px', borderRadius: '20px', border: 'none',
-                                    background: selectedCategory === String(cat.id) ? '#0f172a' : '#e2e8f0',
-                                    color: selectedCategory === String(cat.id) ? '#fff' : '#475569',
-                                    fontWeight: 700, fontSize: '13px', cursor: 'pointer',
-                                    whiteSpace: 'nowrap',
+                                    padding: '6px 14px', borderRadius: '8px', border: 'none',
+                                    background: selectedCategory === cat.id ? '#0f172a' : '#fff',
+                                    color: selectedCategory === cat.id ? '#fff' : '#475569',
+                                    fontSize: '13px', fontWeight: 600, cursor: 'pointer',
+                                    whiteSpace: 'nowrap', boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
                                 }}
                             >
                                 {cat.name}
@@ -991,88 +1626,80 @@ export default function PosScreen({
                         ))}
                     </div>
 
-                    {/* Product Cards Grid */}
+                    {/* Products Grid */}
                     <div style={{
-                        flex: 1, overflowY: 'auto',
-                        display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-                        gap: '12px', alignContent: 'start', paddingBottom: '16px',
+                        flex: 1, overflowY: 'auto', display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
+                        gap: '10px', alignContent: 'start',
                     }}>
                         {filteredProducts.map(p => {
                             const isSerial = p.tracking_type === 'serial';
-                            const stock = Number(p.stock_balance) || 0;
-                            const isOutOfStock = stock <= 0;
-                            const serialCount = p.available_serials?.length || 0;
+                            const availableStock = Number(p.stock_balance) || 0;
+                            const cartItem = cart.find(i => i.product.id === p.id);
+                            const inCartQty = cartItem ? cartItem.quantity : 0;
+                            const isOutOfStock = availableStock <= 0;
 
                             return (
                                 <div
                                     key={p.id}
                                     onClick={() => !isOutOfStock && addToCart(p)}
                                     style={{
-                                        background: '#fff',
-                                        borderRadius: '14px',
-                                        padding: '14px',
-                                        border: '1px solid #e2e8f0',
-                                        boxShadow: '0 2px 4px rgba(0,0,0,0.02)',
+                                        background: '#fff', borderRadius: '12px', padding: '12px',
+                                        border: inCartQty > 0 ? '2px solid #4f46e5' : '1px solid #e2e8f0',
+                                        display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
                                         cursor: isOutOfStock ? 'not-allowed' : 'pointer',
                                         opacity: isOutOfStock ? 0.6 : 1,
-                                        display: 'flex', flexDirection: 'column',
-                                        justifyContent: 'space-between',
+                                        position: 'relative', minHeight: '120px',
+                                        boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
                                         transition: 'all 0.15s ease',
                                     }}
                                 >
-                                    <div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '6px' }}>
-                                            <span style={{
-                                                fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '6px',
-                                                background: isSerial ? '#eff6ff' : '#f8fafc',
-                                                color: isSerial ? '#2563eb' : '#64748b',
-                                                display: 'flex', alignItems: 'center', gap: '4px',
-                                            }}>
-                                                {isSerial && <Smartphone size={12} />}
-                                                {isSerial ? 'جهاز بسيريال' : (p.unit?.name || 'قطعة')}
-                                            </span>
+                                    {inCartQty > 0 && (
+                                        <div style={{
+                                            position: 'absolute', top: '8px', left: '8px',
+                                            background: '#4f46e5', color: '#fff', borderRadius: '20px',
+                                            padding: '2px 8px', fontSize: '11px', fontWeight: 800,
+                                        }}>
+                                            {inCartQty} في السلة
+                                        </div>
+                                    )}
 
-                                            <span style={{
-                                                fontSize: '12px', fontWeight: 700,
-                                                color: isOutOfStock ? '#ef4444' : '#16a34a',
-                                            }}>
-                                                {isSerial ? `${serialCount} متاح` : `رصيد: ${stock}`}
+                                    <div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '4px' }}>
+                                            {isSerial && (
+                                                <span style={{
+                                                    fontSize: '10px', background: '#e0e7ff', color: '#4338ca',
+                                                    padding: '1px 5px', borderRadius: '4px', fontWeight: 700,
+                                                }}>
+                                                    سيريال
+                                                </span>
+                                            )}
+                                            <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                                                {p.sku || p.barcode || ''}
                                             </span>
                                         </div>
 
                                         <h3 style={{
-                                            margin: '0 0 4px', fontSize: '14px', fontWeight: 700,
-                                            color: '#1e293b', lineHeight: 1.4,
+                                            margin: 0, fontSize: '13px', fontWeight: 700, color: '#1e293b',
+                                            lineHeight: 1.3,
                                         }}>
                                             {p.name}
                                         </h3>
-
-                                        <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-                                            {p.sku && <span>SKU: {p.sku} </span>}
-                                            {p.barcode && <span>• {p.barcode}</span>}
-                                        </div>
                                     </div>
 
-                                    <div style={{
-                                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                                        marginTop: '12px', paddingTop: '8px', borderTop: '1px dashed #f1f5f9',
-                                    }}>
-                                        <span style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                                            {Number(p.selling_price).toFixed(2)} <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>ر.س</span>
-                                        </span>
-
-                                        <button
-                                            type="button"
-                                            disabled={isOutOfStock}
-                                            style={{
-                                                width: '32px', height: '32px', borderRadius: '8px',
-                                                border: 'none', background: isOutOfStock ? '#cbd5e1' : '#4f46e5',
-                                                color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                cursor: isOutOfStock ? 'not-allowed' : 'pointer',
-                                            }}
-                                        >
-                                            <Plus size={16} />
-                                        </button>
+                                    <div style={{ marginTop: '8px' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                                            <span style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                                                {Number(p.selling_price).toFixed(2)}
+                                                <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b', marginRight: '3px' }}>ر.س</span>
+                                            </span>
+                                            <span style={{
+                                                fontSize: '11px', fontWeight: 600,
+                                                color: isOutOfStock ? '#ef4444' : availableStock <= 3 ? '#f59e0b' : '#10b981',
+                                            }}>
+                                                {isOutOfStock ? 'نفد' : `${availableStock} متاح`}
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
                             );
@@ -1080,11 +1707,11 @@ export default function PosScreen({
 
                         {filteredProducts.length === 0 && (
                             <div style={{
-                                gridColumn: '1 / -1', textAlign: 'center', padding: '48px 16px',
-                                color: '#94a3b8',
+                                gridColumn: '1 / -1', padding: '48px 16px', textAlign: 'center',
+                                color: '#94a3b8', background: '#fff', borderRadius: '16px',
                             }}>
                                 <AlertCircle size={32} style={{ margin: '0 auto 8px', display: 'block' }} />
-                                <p style={{ fontSize: '15px', fontWeight: 600 }}>لا توجد منتجات مطابقة للبحث أو التصنيف</p>
+                                <p style={{ fontSize: '14px', fontWeight: 600 }}>لا توجد منتجات مطابقة للبحث أو التصنيف</p>
                             </div>
                         )}
                     </div>
@@ -1094,51 +1721,140 @@ export default function PosScreen({
                 {/* Left Side: Live POS Cart & Settlement Panel               */}
                 {/* ========================================================= */}
                 <div style={{
-                    width: '460px', background: '#fff', display: 'flex', flexDirection: 'column',
-                    boxShadow: '-4px 0 20px rgba(0,0,0,0.03)',
+                    width: '490px', background: '#fff', display: 'flex', flexDirection: 'column',
+                    boxShadow: '-4px 0 20px rgba(0,0,0,0.04)',
                 }}>
-                    {/* Customer Bar */}
+                    {/* Header Fields: Customer, Representative, Shipping, Price Group */}
                     <div style={{
-                        padding: '12px 16px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc',
-                        display: 'flex', alignItems: 'center', gap: '10px',
+                        padding: '10px 14px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc',
+                        display: 'flex', flexDirection: 'column', gap: '8px',
                     }}>
-                        <UserIcon size={18} color="#64748b" />
-                        <div style={{ flex: 1 }}>
-                            <select
-                                value={selectedCustomer?.id || ''}
-                                onChange={e => {
-                                    const c = customers.find(item => String(item.id) === e.target.value);
-                                    setSelectedCustomer(c || null);
-                                }}
-                                style={{
-                                    width: '100%', padding: '6px 10px', borderRadius: '8px',
-                                    border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 600,
-                                    background: '#fff',
-                                }}
-                            >
-                                <option value="">عميل نقدي عام (Walk-in)</option>
-                                {customers.map(c => (
-                                    <option key={c.id} value={c.id}>
-                                        {c.name} {c.phone ? `(${c.phone})` : ''} {c.credit_limit ? `(سقف: ${Number(c.credit_limit).toFixed(2)})` : ''}
-                                    </option>
-                                ))}
-                            </select>
+                        {/* 1. Customer Row with Quick Add & Preview Buttons */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ position: 'relative', flex: 1 }}>
+                                <select
+                                    value={selectedCustomer?.id || ''}
+                                    onChange={e => {
+                                        const c = customerList.find(item => String(item.id) === e.target.value);
+                                        setSelectedCustomer(c || null);
+                                    }}
+                                    style={{
+                                        width: '100%', height: '38px', padding: '0 10px', borderRadius: '8px',
+                                        border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 600,
+                                        background: '#fff', color: '#0f172a', outline: 'none',
+                                    }}
+                                >
+                                    <option value="">عميل نقدي عام (Walk-in Customer)</option>
+                                    {customerList.map(c => (
+                                        <option key={c.id} value={c.id}>
+                                            {c.name} {c.phone ? `(${c.phone})` : ''} {c.credit_limit ? `[سقف: ${Number(c.credit_limit).toFixed(2)}]` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Quick Add Customer (+) */}
+                            {canCreateContact && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowQuickCustomerModal(true)}
+                                    title="إضافة عميل جديد سريع"
+                                    style={{
+                                        width: '38px', height: '38px', borderRadius: '8px', border: '1px solid #3b82f6',
+                                        background: '#2563eb', color: '#fff', cursor: 'pointer',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                                        boxShadow: '0 1px 3px rgba(37,99,235,0.2)',
+                                    }}
+                                >
+                                    <Plus size={18} />
+                                </button>
+                            )}
+
+                            {/* Customer Preview (👁️) */}
+                            {selectedCustomer && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowCustomerPreview(true)}
+                                    title="فحص ومعاينة تفاصيل ورصيد العميل"
+                                    style={{
+                                        width: '38px', height: '38px', borderRadius: '8px', border: '1px solid #93c5fd',
+                                        background: '#eff6ff', color: '#1d4ed8', cursor: 'pointer',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                                    }}
+                                >
+                                    <Eye size={18} />
+                                </button>
+                            )}
+                        </div>
+
+                        {/* 2. Sub-Row: Representative, Shipping Company, Price Group */}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                            <div>
+                                <select
+                                    value={representativeId}
+                                    onChange={e => setRepresentativeId(e.target.value)}
+                                    style={{
+                                        width: '100%', height: '32px', padding: '0 6px', borderRadius: '6px',
+                                        border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 600,
+                                        background: '#fff', color: '#334155', outline: 'none',
+                                    }}
+                                >
+                                    <option value="">المندوب (اختياري)</option>
+                                    {representatives.map(rep => (
+                                        <option key={rep.id} value={rep.id}>{rep.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <select
+                                    value={shippingCompanyId}
+                                    onChange={e => setShippingCompanyId(e.target.value)}
+                                    style={{
+                                        width: '100%', height: '32px', padding: '0 6px', borderRadius: '6px',
+                                        border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 600,
+                                        background: '#fff', color: '#334155', outline: 'none',
+                                    }}
+                                >
+                                    <option value="">شركة الشحن (اختياري)</option>
+                                    {shippingCompanies.map(sc => (
+                                        <option key={sc.id} value={sc.id}>{sc.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <select
+                                    value={sellingPriceGroupId}
+                                    onChange={e => setSellingPriceGroupId(e.target.value)}
+                                    style={{
+                                        width: '100%', height: '32px', padding: '0 6px', borderRadius: '6px',
+                                        border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 600,
+                                        background: '#fff', color: '#334155', outline: 'none',
+                                    }}
+                                >
+                                    <option value="">مجموعة السعر (افتراضي)</option>
+                                    {sellingPriceGroups.map(spg => (
+                                        <option key={spg.id} value={spg.id}>{spg.name}</option>
+                                    ))}
+                                </select>
+                            </div>
                         </div>
                     </div>
 
                     {/* Cart Items List */}
-                    <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
+                    <div style={{ flex: 1, overflowY: 'auto', padding: '10px 14px' }}>
                         {cart.length === 0 ? (
                             <div style={{
                                 height: '100%', display: 'flex', flexDirection: 'column',
                                 alignItems: 'center', justifyContent: 'center', color: '#94a3b8',
                             }}>
-                                <ShoppingCart size={48} strokeWidth={1.5} style={{ marginBottom: '12px' }} />
-                                <p style={{ fontSize: '15px', fontWeight: 600, margin: 0 }}>السلة فارغة</p>
-                                <p style={{ fontSize: '13px', margin: '4px 0 0' }}>امسح بالباركود أو اختر من قائمة المنتجات</p>
+                                <ShoppingCart size={44} strokeWidth={1.5} style={{ marginBottom: '10px' }} />
+                                <p style={{ fontSize: '14px', fontWeight: 600, margin: 0 }}>السلة فارغة</p>
+                                <p style={{ fontSize: '12px', margin: '4px 0 0' }}>امسح بالباركود أو اختر من قائمة المنتجات</p>
                             </div>
                         ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                 {cart.map((item, idx) => {
                                     const isSerial = item.product.tracking_type === 'serial';
                                     const rawTotal = item.unitPrice * item.quantity;
@@ -1154,16 +1870,16 @@ export default function PosScreen({
                                         <div
                                             key={idx}
                                             style={{
-                                                border: '1px solid #e2e8f0', borderRadius: '12px',
-                                                padding: '10px 12px', background: '#f8fafc',
+                                                border: '1px solid #e2e8f0', borderRadius: '10px',
+                                                padding: '8px 10px', background: '#f8fafc',
                                             }}
                                         >
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '6px' }}>
                                                 <div>
-                                                    <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
+                                                    <h4 style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
                                                         {item.product.name}
                                                     </h4>
-                                                    <span style={{ fontSize: '12px', color: '#64748b' }}>
+                                                    <span style={{ fontSize: '11px', color: '#64748b' }}>
                                                         {item.unitPrice.toFixed(2)} ر.س / {item.product.unit?.name || 'وحدة'}
                                                     </span>
                                                 </div>
@@ -1173,33 +1889,33 @@ export default function PosScreen({
                                                     onClick={() => removeFromCart(idx)}
                                                     style={{
                                                         border: 'none', background: 'transparent',
-                                                        color: '#ef4444', cursor: 'pointer', padding: '4px',
+                                                        color: '#ef4444', cursor: 'pointer', padding: '2px',
                                                     }}
                                                 >
-                                                    <Trash2 size={16} />
+                                                    <Trash2 size={15} />
                                                 </button>
                                             </div>
 
-                                            {/* Quantity and Price Row */}
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                            {/* Quantity, Serials and Price Row */}
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
                                                 {/* Qty controls */}
-                                                <div style={{ display: 'flex', alignItems: 'center', background: '#fff', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', background: '#fff', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
                                                     <button
                                                         type="button"
                                                         onClick={() => updateQuantity(idx, -1)}
-                                                        style={{ border: 'none', background: 'transparent', padding: '6px 10px', cursor: 'pointer' }}
+                                                        style={{ border: 'none', background: 'transparent', padding: '4px 8px', cursor: 'pointer' }}
                                                     >
-                                                        <Minus size={14} />
+                                                        <Minus size={13} />
                                                     </button>
-                                                    <span style={{ fontSize: '14px', fontWeight: 700, minWidth: '28px', textAlign: 'center' }}>
+                                                    <span style={{ fontSize: '13px', fontWeight: 700, minWidth: '24px', textAlign: 'center' }}>
                                                         {item.quantity}
                                                     </span>
                                                     <button
                                                         type="button"
                                                         onClick={() => updateQuantity(idx, 1)}
-                                                        style={{ border: 'none', background: 'transparent', padding: '6px 10px', cursor: 'pointer' }}
+                                                        style={{ border: 'none', background: 'transparent', padding: '4px 8px', cursor: 'pointer' }}
                                                     >
-                                                        <Plus size={14} />
+                                                        <Plus size={13} />
                                                     </button>
                                                 </div>
 
@@ -1209,22 +1925,22 @@ export default function PosScreen({
                                                         type="button"
                                                         onClick={() => openSerialModal(idx)}
                                                         style={{
-                                                            fontSize: '12px', fontWeight: 600, padding: '6px 10px',
-                                                            borderRadius: '8px', border: '1px solid',
+                                                            fontSize: '11px', fontWeight: 600, padding: '5px 8px',
+                                                            borderRadius: '6px', border: '1px solid',
                                                             borderColor: item.selectedSerials.length === item.quantity ? '#10b981' : '#f59e0b',
                                                             background: item.selectedSerials.length === item.quantity ? '#ecfdf5' : '#fffbeb',
                                                             color: item.selectedSerials.length === item.quantity ? '#047857' : '#b45309',
                                                             display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer',
                                                         }}
                                                     >
-                                                        <Smartphone size={14} />
+                                                        <Smartphone size={13} />
                                                         {item.selectedSerials.length === item.quantity
-                                                            ? `تم اختيار ${item.selectedSerials.length} أجهزة`
-                                                            : `اختر ${item.selectedSerials.length}/${item.quantity} سيريال`}
+                                                            ? `تم (${item.selectedSerials.length})`
+                                                            : `اختر (${item.selectedSerials.length}/${item.quantity})`}
                                                     </button>
                                                 )}
 
-                                                <div style={{ textAlign: 'left', fontWeight: 800, fontSize: '15px', color: '#0f172a' }}>
+                                                <div style={{ textAlign: 'left', fontWeight: 800, fontSize: '14px', color: '#0f172a' }}>
                                                     {lineNet.toFixed(2)} <span style={{ fontSize: '11px', color: '#64748b' }}>ر.س</span>
                                                 </div>
                                             </div>
@@ -1235,30 +1951,44 @@ export default function PosScreen({
                         )}
                     </div>
 
-                    {/* Cart Summary & Checkout Footer */}
+                    {/* Cart Summary Header Strip */}
                     <div style={{
-                        padding: '16px', borderTop: '2px solid #e2e8f0', background: '#fff',
+                        padding: '10px 14px', borderTop: '1px solid #e2e8f0', background: '#f8fafc',
+                        fontSize: '12px',
                     }}>
-                        {/* Summary breakdown */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px', fontSize: '13px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b' }}>
-                                <span>المجموع الفرعي:</span>
-                                <span>{subtotal.toFixed(2)} ر.س</span>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+                            <div style={{
+                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                background: '#fff', padding: '6px 10px', borderRadius: '6px', border: '1px solid #e2e8f0',
+                            }}>
+                                <span style={{ color: '#64748b', fontSize: '11px' }}>المجموع الفرعي:</span>
+                                <strong style={{ color: '#0f172a', fontFamily: 'monospace' }}>{subtotal.toFixed(2)} ر.س</strong>
                             </div>
 
-                            {/* Header Discount Input if allowed */}
-                            {userCanDiscount && (
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                                    <span style={{ color: '#64748b' }}>خصم الفاتورة:</span>
+                            <div style={{
+                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                background: '#fff', padding: '6px 10px', borderRadius: '6px', border: '1px solid #e2e8f0',
+                            }}>
+                                <span style={{ color: '#64748b', fontSize: '11px' }}>الضريبة:</span>
+                                <strong style={{ color: '#0f172a', fontFamily: 'monospace' }}>{taxTotal.toFixed(2)} ر.س</strong>
+                            </div>
+
+                            {/* Discount selector & input */}
+                            <div style={{
+                                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                                background: '#fff', padding: '5px 8px', borderRadius: '6px', border: '1px solid #e2e8f0',
+                            }}>
+                                <span style={{ color: '#64748b', fontSize: '11px' }}>الخصم:</span>
+                                {userCanDiscount ? (
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                                         <select
                                             value={headerDiscountType}
                                             onChange={e => setHeaderDiscountType(e.target.value)}
-                                            style={{ fontSize: '12px', padding: '2px 6px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                                            style={{ fontSize: '11px', padding: '2px 4px', borderRadius: '4px', border: '1px solid #cbd5e1', background: '#fff' }}
                                         >
                                             <option value="none">بدون</option>
-                                            <option value="fixed">مبلغ (ر.س)</option>
-                                            <option value="percentage">نسبة (%)</option>
+                                            <option value="fixed">مبلغ</option>
+                                            <option value="percentage">%</option>
                                         </select>
                                         {headerDiscountType !== 'none' && (
                                             <input
@@ -1267,50 +1997,232 @@ export default function PosScreen({
                                                 step="0.01"
                                                 value={headerDiscountValue}
                                                 onChange={e => setHeaderDiscountValue(e.target.value)}
-                                                style={{ width: '60px', fontSize: '12px', padding: '2px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', textAlign: 'center' }}
+                                                style={{ width: '50px', fontSize: '11px', padding: '2px 4px', borderRadius: '4px', border: '1px solid #cbd5e1', textAlign: 'center' }}
                                             />
                                         )}
-                                        <span style={{ color: '#ef4444', fontWeight: 600 }}>
-                                            -{headerDiscountAmount.toFixed(2)} ر.س
-                                        </span>
                                     </div>
-                                </div>
-                            )}
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b' }}>
-                                <span>ضريبة القيمة المضافة (15%):</span>
-                                <span>{taxTotal.toFixed(2)} ر.س</span>
+                                ) : (
+                                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>بدون</span>
+                                )}
                             </div>
 
+                            {/* Shipping input */}
                             <div style={{
-                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                marginTop: '6px', paddingTop: '8px', borderTop: '1px dashed #cbd5e1',
-                                fontSize: '18px', fontWeight: 800, color: '#0f172a',
+                                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                                background: '#fff', padding: '5px 8px', borderRadius: '6px', border: '1px solid #e2e8f0',
                             }}>
-                                <span>الإجمالي النهائي:</span>
-                                <span style={{ color: '#4f46e5', fontSize: '22px' }}>
-                                    {grandTotal.toFixed(2)} <span style={{ fontSize: '14px', color: '#64748b' }}>ر.س</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                    <Truck size={13} color="#64748b" />
+                                    <span style={{ color: '#64748b', fontSize: '11px' }}>الشحن (+):</span>
+                                </div>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={shippingAmount}
+                                    onChange={e => setShippingAmount(e.target.value)}
+                                    placeholder="0.00"
+                                    style={{ width: '55px', fontSize: '11px', padding: '2px 4px', borderRadius: '4px', border: '1px solid #cbd5e1', textAlign: 'center' }}
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* ========================================================= */}
+                    {/* Bottom Dock: Summary Box & 9 Dock Action Buttons          */}
+                    {/* ========================================================= */}
+                    <div style={{
+                        background: '#0f172a', color: '#fff', padding: '10px 14px',
+                        borderTop: '2px solid #1e293b',
+                    }}>
+                        {/* Summary Bar & Prominent Total Payable */}
+                        <div style={{
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                            marginBottom: '10px', background: '#1e293b', padding: '8px 12px',
+                            borderRadius: '10px',
+                        }}>
+                            <div style={{ display: 'flex', gap: '14px', fontSize: '12px', color: '#94a3b8' }}>
+                                <span>عناصر: <strong style={{ color: '#fff' }}>{totalItemsCount}</strong></span>
+                                <span>الخصم (-): <strong style={{ color: '#f87171' }}>{(totalLineDiscounts + headerDiscountAmount).toFixed(2)}</strong></span>
+                                <span>المجموع: <strong style={{ color: '#fff' }}>{subtotal.toFixed(2)}</strong></span>
+                            </div>
+
+                            {/* Prominent Total Payable Box */}
+                            <div style={{
+                                background: 'linear-gradient(135deg, #059669, #10b981)',
+                                padding: '6px 14px', borderRadius: '8px', textAlign: 'left',
+                                boxShadow: '0 2px 8px rgba(16, 185, 129, 0.3)',
+                            }}>
+                                <span style={{ fontSize: '10px', color: '#d1fae5', display: 'block', textTransform: 'uppercase', fontWeight: 700 }}>
+                                    المبلغ المستحق (Total Payable)
+                                </span>
+                                <span style={{ fontSize: '18px', fontWeight: 900, color: '#fff' }}>
+                                    {grandTotal.toFixed(2)} <span style={{ fontSize: '12px' }}>ر.س</span>
                                 </span>
                             </div>
                         </div>
 
-                        {/* Pay Button */}
-                        <button
-                            type="button"
-                            disabled={cart.length === 0}
-                            onClick={openPaymentModal}
-                            style={{
-                                width: '100%', padding: '14px 20px', borderRadius: '12px',
-                                background: cart.length === 0 ? '#cbd5e1' : 'linear-gradient(135deg, #10b981, #059669)',
-                                color: '#fff', fontSize: '17px', fontWeight: 800, border: 'none',
-                                cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                                boxShadow: cart.length === 0 ? 'none' : '0 4px 14px rgba(16, 185, 129, 0.35)',
-                            }}
-                        >
-                            <CreditCard size={20} />
-                            دفع وإصدار الفاتورة (F2)
-                        </button>
+                        {/* 9 Colorful Dock Action Buttons */}
+                        <div style={{
+                            display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px',
+                        }}>
+                            {/* 1. مسودة (Draft) */}
+                            <button
+                                type="button"
+                                disabled={cart.length === 0}
+                                onClick={handleSaveDraft}
+                                title="حفظ كمسودة (F6)"
+                                style={{
+                                    height: '36px', borderRadius: '8px', border: 'none',
+                                    background: '#d97706', color: '#fff', fontSize: '11px', fontWeight: 700,
+                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                                    opacity: cart.length === 0 ? 0.6 : 1, textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
+                                }}
+                            >
+                                مسودة (F6)
+                            </button>
+
+                            {/* 2. عرض سعر (Quotation) */}
+                            <button
+                                type="button"
+                                disabled={cart.length === 0}
+                                onClick={handleSaveQuotation}
+                                title="تحويل لعرض سعر (F7)"
+                                style={{
+                                    height: '36px', borderRadius: '8px', border: 'none',
+                                    background: '#7c3aed', color: '#fff', fontSize: '11px', fontWeight: 700,
+                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                                    opacity: cart.length === 0 ? 0.6 : 1, textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
+                                }}
+                            >
+                                عرض سعر (F7)
+                            </button>
+
+                            {/* 3. تعليق (Hold) */}
+                            <button
+                                type="button"
+                                disabled={cart.length === 0}
+                                onClick={handleHoldCart}
+                                title="تعليق الفاتورة لاستئنافها لاحقاً (F8)"
+                                style={{
+                                    height: '36px', borderRadius: '8px', border: 'none',
+                                    background: '#ea580c', color: '#fff', fontSize: '11px', fontWeight: 700,
+                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                                    opacity: cart.length === 0 ? 0.6 : 1, textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
+                                }}
+                            >
+                                تعليق (F8)
+                            </button>
+
+                            {/* 4. بطاقة (Card / Mada) */}
+                            <button
+                                type="button"
+                                disabled={cart.length === 0}
+                                onClick={handleCardCheckout}
+                                title="دفع سريع بالشبكة/البطاقة"
+                                style={{
+                                    height: '36px', borderRadius: '8px', border: 'none',
+                                    background: '#2563eb', color: '#fff', fontSize: '11px', fontWeight: 700,
+                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                                    opacity: cart.length === 0 ? 0.6 : 1, textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
+                                }}
+                            >
+                                بطاقة
+                            </button>
+
+                            {/* 5. بيع أجل (Credit Sale) */}
+                            <button
+                                type="button"
+                                disabled={cart.length === 0}
+                                onClick={handleCreditCheckout}
+                                title="بيع آجل على حساب العميل"
+                                style={{
+                                    height: '36px', borderRadius: '8px', border: 'none',
+                                    background: '#e11d48', color: '#fff', fontSize: '11px', fontWeight: 700,
+                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                                    opacity: cart.length === 0 ? 0.6 : 1, textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
+                                }}
+                            >
+                                بيع آجل
+                            </button>
+
+                            {/* 6. دفع متعدد (Multiple Pay Modal F2) */}
+                            <button
+                                type="button"
+                                disabled={cart.length === 0}
+                                onClick={openPaymentModal}
+                                title="دفع متعدد / تفصيل طرق السداد (F2)"
+                                style={{
+                                    gridColumn: 'span 2', height: '38px', borderRadius: '8px', border: 'none',
+                                    background: 'linear-gradient(135deg, #0d9488, #059669)', color: '#fff',
+                                    fontSize: '12px', fontWeight: 800,
+                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                                    opacity: cart.length === 0 ? 0.6 : 1, textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: '0 1px 3px rgba(13,148,136,0.3)',
+                                }}
+                            >
+                                دفع متعدد (F2)
+                            </button>
+
+                            {/* 7. كاش (Cash) */}
+                            <button
+                                type="button"
+                                disabled={cart.length === 0}
+                                onClick={handleCashCheckout}
+                                title="دفع سريع كاش/نقداً"
+                                style={{
+                                    height: '38px', borderRadius: '8px', border: 'none',
+                                    background: '#16a34a', color: '#fff', fontSize: '12px', fontWeight: 800,
+                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
+                                    opacity: cart.length === 0 ? 0.6 : 1, textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: '0 1px 3px rgba(22,163,74,0.3)',
+                                }}
+                            >
+                                كاش
+                            </button>
+
+                            {/* 8. إلغاء (Cancel / Reset) */}
+                            <button
+                                type="button"
+                                onClick={resetCart}
+                                title="إلغاء وتفريغ السلة (F1)"
+                                style={{
+                                    height: '38px', borderRadius: '8px', border: 'none',
+                                    background: '#475569', color: '#fff', fontSize: '11px', fontWeight: 700,
+                                    cursor: 'pointer', textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                }}
+                            >
+                                إلغاء (F1)
+                            </button>
+
+                            {/* 9. العمليات الأخيرة (Recent transactions) */}
+                            <button
+                                type="button"
+                                onClick={handleOpenRecentSales}
+                                title="استعراض آخر العمليات"
+                                style={{
+                                    height: '38px', borderRadius: '8px', border: 'none',
+                                    background: '#334155', color: '#93c5fd', fontSize: '11px', fontWeight: 700,
+                                    cursor: 'pointer', textAlign: 'center',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                }}
+                            >
+                                الأخيرة
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1441,7 +2353,7 @@ export default function PosScreen({
             )}
 
             {/* ============================================================= */}
-            {/* MODAL 2: Payment Settlement Modal (Multi-Payment)              */}
+            {/* MODAL 2: Payment Settlement Modal (Multi-Payment F2)           */}
             {/* ============================================================= */}
             {isPaymentModalOpen && (
                 <div style={{
@@ -1496,52 +2408,74 @@ export default function PosScreen({
                                     طرق الدفع والتجزئة:
                                 </label>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    {paymentSplits.map((split, i) => (
-                                        <div key={i} style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                                            <select
-                                                value={split.payment_method_id}
-                                                onChange={e => updatePaymentSplit(i, 'payment_method_id', e.target.value)}
-                                                style={{
-                                                    flex: 1, padding: '10px 12px', borderRadius: '10px',
-                                                    border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 600,
-                                                }}
-                                            >
-                                                {paymentMethods.map(m => (
-                                                    <option key={m.id} value={m.id}>
-                                                        {m.name} ({m.type === 'cash' ? 'نقدي' : m.type === 'network' ? 'شبكة/مدى' : m.type === 'credit' ? 'آجل' : m.type})
-                                                    </option>
-                                                ))}
-                                            </select>
+                                    {paymentSplits.map((split, i) => {
+                                        const selectedMethod = paymentMethods.find(m => String(m.id) === String(split.payment_method_id));
+                                        const isCardOrBank = selectedMethod?.type === 'network' || selectedMethod?.type === 'card' || selectedMethod?.type === 'bank';
 
-                                            <div style={{ position: 'relative', width: '150px' }}>
-                                                <input
-                                                    type="number"
-                                                    step="0.01"
-                                                    min="0"
-                                                    value={split.amount}
-                                                    onChange={e => updatePaymentSplit(i, 'amount', e.target.value)}
-                                                    style={{
-                                                        width: '100%', padding: '10px 12px 10px 32px', borderRadius: '10px',
-                                                        border: '1px solid #cbd5e1', fontSize: '15px', fontWeight: 700,
-                                                        textAlign: 'center', boxSizing: 'border-box',
-                                                    }}
-                                                />
-                                                <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontSize: '11px', color: '#94a3b8' }}>
-                                                    ر.س
-                                                </span>
+                                        return (
+                                            <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: '6px', background: '#f8fafc', padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                                                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                                                    <select
+                                                        value={split.payment_method_id}
+                                                        onChange={e => updatePaymentSplit(i, 'payment_method_id', e.target.value)}
+                                                        style={{
+                                                            flex: 1, padding: '10px 12px', borderRadius: '10px',
+                                                            border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 600,
+                                                            background: '#fff',
+                                                        }}
+                                                    >
+                                                        {paymentMethods.map(m => (
+                                                            <option key={m.id} value={m.id}>
+                                                                {m.name} ({m.type === 'cash' ? 'نقدي' : m.type === 'network' ? 'شبكة/مدى' : m.type === 'credit' ? 'آجل' : m.type})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+
+                                                    <div style={{ position: 'relative', width: '150px' }}>
+                                                        <input
+                                                            type="number"
+                                                            step="0.01"
+                                                            min="0"
+                                                            value={split.amount}
+                                                            onChange={e => updatePaymentSplit(i, 'amount', e.target.value)}
+                                                            style={{
+                                                                width: '100%', padding: '10px 12px 10px 32px', borderRadius: '10px',
+                                                                border: '1px solid #cbd5e1', fontSize: '15px', fontWeight: 700,
+                                                                textAlign: 'center', boxSizing: 'border-box', background: '#fff',
+                                                            }}
+                                                        />
+                                                        <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontSize: '11px', color: '#94a3b8' }}>
+                                                            ر.س
+                                                        </span>
+                                                    </div>
+
+                                                    {paymentSplits.length > 1 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => removePaymentSplit(i)}
+                                                            style={{ border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', padding: '6px' }}
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    )}
+                                                </div>
+
+                                                {isCardOrBank && (
+                                                    <input
+                                                        type="text"
+                                                        value={split.reference || ''}
+                                                        onChange={e => updatePaymentSplit(i, 'reference', e.target.value)}
+                                                        placeholder="رقم مرجع/تفويض العملية أو جهاز نقاط البيع POS (اختياري)"
+                                                        style={{
+                                                            width: '100%', padding: '6px 10px', borderRadius: '6px',
+                                                            border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff',
+                                                            boxSizing: 'border-box',
+                                                        }}
+                                                    />
+                                                )}
                                             </div>
-
-                                            {paymentSplits.length > 1 && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => removePaymentSplit(i)}
-                                                    style={{ border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', padding: '6px' }}
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
-                                            )}
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
 
                                 <button
@@ -1688,7 +2622,6 @@ export default function PosScreen({
                         maxHeight: '92vh', display: 'flex', flexDirection: 'column',
                         overflow: 'hidden', boxShadow: '0 25px 50px rgba(0,0,0,0.3)',
                     }}>
-                        {/* Actions top */}
                         <div style={{
                             padding: '12px 16px', borderBottom: '1px solid #e2e8f0',
                             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
@@ -1714,21 +2647,24 @@ export default function PosScreen({
                         }}>
                             <div style={{ textAlign: 'center', marginBottom: '12px' }}>
                                 <h2 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 900 }}>
-                                    مؤسسة ركن الأجهزة والاتصالات
+                                    {business?.name || openSession?.branch?.name || 'نقطة البيع'}
                                 </h2>
-                                <p style={{ margin: '2px 0', fontSize: '11px' }}>فاتورة ضريبية مبسطة</p>
-                                <p style={{ margin: '2px 0', fontSize: '10px' }}>الرقم الضريبي: 300000000000003</p>
+                                <p style={{ margin: '2px 0', fontSize: '11px', fontWeight: 700 }}>
+                                    {business?.tax_number ? 'فاتورة ضريبية مبسطة' : 'إيصال بيع'}
+                                </p>
+                                {business?.tax_number && (
+                                    <p style={{ margin: '2px 0', fontSize: '10px' }}>الرقم الضريبي: {business.tax_number}</p>
+                                )}
                                 <p style={{ margin: '2px 0', fontSize: '10px' }}>الفرع: {openSession.branch?.name}</p>
                             </div>
 
                             <div style={{ borderTop: '1px dashed #000', borderBottom: '1px dashed #000', padding: '6px 0', margin: '8px 0', fontSize: '11px' }}>
                                 <div>رقم الفاتورة: <strong>{completedOrder.order_number}</strong></div>
-                                <div>التاريخ: {new Date(completedOrder.date).toLocaleDateString('ar-SA')} {new Date().toLocaleTimeString('ar-SA')}</div>
+                                <div>التاريخ: {formatDate(completedOrder.date || completedOrder.created_at)}</div>
                                 <div>العميل: {completedOrder.contact?.name || 'عميل نقدي عام'}</div>
                                 <div>الكاشير: جلسة #{openSession.session_number}</div>
                             </div>
 
-                            {/* Lines */}
                             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', margin: '8px 0' }}>
                                 <thead>
                                     <tr style={{ borderBottom: '1px solid #000', textAlign: 'right' }}>
@@ -1745,17 +2681,21 @@ export default function PosScreen({
                                                     {line.product?.name}
                                                 </td>
                                                 <td style={{ padding: '4px 0', textAlign: 'center' }}>
-                                                    {line.quantity}
+                                                    {parseFloat(line.quantity)}
                                                 </td>
                                                 <td style={{ padding: '4px 0', textAlign: 'left', fontWeight: 700 }}>
                                                     {Number(line.total_amount).toFixed(2)}
                                                 </td>
                                             </tr>
-                                            {/* Serials listed if any */}
                                             {line.serials && line.serials.length > 0 && (
                                                 <tr>
                                                     <td colSpan="3" style={{ fontSize: '9px', color: '#444', paddingBottom: '4px' }}>
-                                                        S/N: {line.serials.map(s => s.product_serial?.serial_number || s.serial_id).join(', ')}
+                                                        S/N: {line.serials.map(s =>
+                                                            s.product_serial?.serial_number ||
+                                                            s.product_serial?.imei1 ||
+                                                            s.serial_number ||
+                                                            s.serial_id
+                                                        ).filter(Boolean).join(', ')}
                                                     </td>
                                                 </tr>
                                             )}
@@ -1764,7 +2704,6 @@ export default function PosScreen({
                                 </tbody>
                             </table>
 
-                            {/* Totals */}
                             <div style={{ borderTop: '1px dashed #000', paddingTop: '6px', fontSize: '11px' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', margin: '2px 0' }}>
                                     <span>المجموع قبل الضريبة:</span>
@@ -1784,16 +2723,21 @@ export default function PosScreen({
                                 </div>
                             </div>
 
-                            <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '10px', color: '#555' }}>
+                            {business?.tax_number && completedZatcaQr && (
+                                <div style={{ display: 'flex', justifyContent: 'center', marginTop: '12px', marginBottom: '8px' }}>
+                                    <QRCodeSVG value={completedZatcaQr} size={110} level="M" />
+                                </div>
+                            )}
+
+                            <div style={{ textAlign: 'center', marginTop: '14px', fontSize: '10px', color: '#555' }}>
                                 <p style={{ margin: '2px 0' }}>شكراً لزيارتكم ونسعد بخدمتكم دائماً</p>
                                 <p style={{ margin: '2px 0' }}>البضاعة المباعة ترد وتستبدل حسب الشروط</p>
                             </div>
                         </div>
 
-                        {/* Footer buttons */}
                         <div style={{
                             padding: '12px 16px', borderTop: '1px solid #e2e8f0', background: '#f8fafc',
-                            display: 'flex', gap: '8px',
+                            display: 'flex', gap: '8px', alignItems: 'center',
                         }}>
                             <button
                                 type="button"
@@ -1805,8 +2749,23 @@ export default function PosScreen({
                                 }}
                             >
                                 <Printer size={16} />
-                                طباعة
+                                طباعة الإيصال
                             </button>
+
+                            <a
+                                href={`/sales/${completedOrder.id}/print`}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{
+                                    padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1',
+                                    background: '#fff', color: '#1e293b', fontWeight: 600, fontSize: '13px',
+                                    textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '4px',
+                                }}
+                                title="عرض وطباعة فاتورة A4 كاملة"
+                            >
+                                <FileText size={15} />
+                                فاتورة A4
+                            </a>
 
                             <button
                                 type="button"
@@ -1946,129 +2905,216 @@ export default function PosScreen({
                     </div>
                 </div>
             )}
-            {/* ------------------------------------------------------------- */}
-            {/* Shift Summary Modal (ملخص الوردية للكاشير)                     */}
-            {/* ------------------------------------------------------------- */}
-            {isShiftSummaryModalOpen && (
-                <div style={{
-                    position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.7)',
-                    backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center',
-                    justifyContent: 'center', zIndex: 1000, padding: '20px',
-                }}>
-                    <div style={{
-                        background: '#fff', borderRadius: '20px', width: '100%',
-                        maxWidth: '520px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',
-                    }}>
-                        <div style={{
-                            padding: '18px 24px', background: '#0f172a', color: '#fff',
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                        }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                <FileText size={20} color="#38bdf8" />
-                                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700 }}>
-                                    ملخص الوردية — جلسة {openSession.session_number}
-                                </h3>
-                            </div>
-                            <button
-                                onClick={() => setIsShiftSummaryModalOpen(false)}
-                                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-                            >
-                                <X size={20} />
-                            </button>
+
+            {/* ============================================================= */}
+            {/* MODAL 5: Register Details (Screen 1 تفاصيل الوردية)           */}
+            {/* ============================================================= */}
+            <RegisterDetailsModal
+                isOpen={isShiftSummaryModalOpen}
+                onClose={() => setIsShiftSummaryModalOpen(false)}
+                session={openSession}
+                shiftSummary={shiftSummary}
+            />
+
+            {/* ============================================================= */}
+            {/* MODAL 6: Held Drafts Modal (الفواتير المعلقة)                  */}
+            {/* ============================================================= */}
+            <PosHeldDraftsModal
+                isOpen={isHeldDraftsModalOpen}
+                onClose={() => setIsHeldDraftsModalOpen(false)}
+                heldDrafts={heldDraftsList}
+                onRestore={handleRestoreHeldDraft}
+                onDelete={handleDeleteHeldDraft}
+            />
+
+            {/* ============================================================= */}
+            {/* MODAL 7: Recent Sales Modal (العمليات الأخيرة)                 */}
+            {/* ============================================================= */}
+            <PosRecentSalesModal
+                isOpen={isRecentSalesModalOpen}
+                onClose={() => setIsRecentSalesModalOpen(false)}
+                sales={recentSalesList}
+            />
+
+            {/* ============================================================= */}
+            {/* MODAL 8: Quick Customer Creation Modal                        */}
+            {/* ============================================================= */}
+            <ModalShell
+                open={showQuickCustomerModal}
+                isOpen={showQuickCustomerModal}
+                onClose={() => setShowQuickCustomerModal(false)}
+                title="إضافة عميل سريع"
+                maxWidth="max-w-md"
+            >
+                <form onSubmit={handleQuickCustomerSubmit} className="space-y-4">
+                    {quickCustomerError && (
+                        <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">
+                            {quickCustomerError}
                         </div>
+                    )}
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                            اسم العميل <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                            type="text"
+                            required
+                            value={quickCustomerForm.name}
+                            onChange={e => setQuickCustomerForm({ ...quickCustomerForm, name: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                            placeholder="الاسم الكامل للعميل"
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                            رقم الجوال
+                        </label>
+                        <input
+                            type="text"
+                            value={quickCustomerForm.phone}
+                            onChange={e => setQuickCustomerForm({ ...quickCustomerForm, phone: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                            placeholder="05XXXXXXXX"
+                            dir="ltr"
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                            الرقم الضريبي (اختياري)
+                        </label>
+                        <input
+                            type="text"
+                            value={quickCustomerForm.tax_number}
+                            onChange={e => setQuickCustomerForm({ ...quickCustomerForm, tax_number: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                            placeholder="3XXXXXXXXXXXXXX"
+                            dir="ltr"
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                            سقف الائتمان (ر.س)
+                        </label>
+                        <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={quickCustomerForm.credit_limit}
+                            onChange={e => setQuickCustomerForm({ ...quickCustomerForm, credit_limit: e.target.value })}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                            placeholder="0.00"
+                        />
+                    </div>
 
-                        <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                            <div style={{
-                                display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px',
-                            }}>
-                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>رصيد الافتتاح</span>
-                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
-                                        {Number(shiftSummary?.opening_balance || openSession.opening_balance || 0).toFixed(2)} ر.س
-                                    </span>
-                                </div>
-                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>عدد الفواتير المنفذة</span>
-                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
-                                        {shiftSummary?.invoices_count ?? 0} فاتورة
-                                    </span>
-                                </div>
-                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>إجمالي المبيعات</span>
-                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#059669' }}>
-                                        {Number(shiftSummary?.total_sales || 0).toFixed(2)} ر.س
-                                    </span>
-                                </div>
-                                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>إجمالي المقبوضات</span>
-                                    <span style={{ fontSize: '16px', fontWeight: 700, color: '#2563eb' }}>
-                                        {Number(shiftSummary?.total_paid || 0).toFixed(2)} ر.س
-                                    </span>
-                                </div>
+                    <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                        <button
+                            type="button"
+                            onClick={() => setShowQuickCustomerModal(false)}
+                            className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                            إلغاء
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={quickCustomerSaving}
+                            className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                        >
+                            {quickCustomerSaving ? 'جاري الحفظ...' : 'حفظ واختيار العميل'}
+                        </button>
+                    </div>
+                </form>
+            </ModalShell>
+
+            {/* ============================================================= */}
+            {/* MODAL 9: Customer Preview Modal (معاينة بيانات ورصيد العميل)  */}
+            {/* ============================================================= */}
+            <ModalShell
+                open={showCustomerPreview && !!selectedCustomer}
+                isOpen={showCustomerPreview && !!selectedCustomer}
+                onClose={() => setShowCustomerPreview(false)}
+                title="بطاقة العميل ومعلومات الحساب"
+                maxWidth="max-w-md"
+            >
+                {selectedCustomer && (
+                    <div className="space-y-3 text-sm">
+                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                            <div className="flex justify-between">
+                                <span className="text-slate-500 text-xs">اسم العميل:</span>
+                                <span className="font-bold text-slate-900">{selectedCustomer.name}</span>
                             </div>
-
-                            {/* Payment Breakdown */}
-                            <div>
-                                <h4 style={{ margin: '0 0 10px', fontSize: '14px', fontWeight: 700, color: '#334155' }}>
-                                    تفصيل المقبوضات حسب وسيلة الدفع:
-                                </h4>
-                                {(!shiftSummary?.payment_breakdown || shiftSummary.payment_breakdown.length === 0) ? (
-                                    <p style={{ margin: 0, fontSize: '13px', color: '#94a3b8', fontStyle: 'italic' }}>
-                                        لا توجد مدفوعات مسجلة في هذه الوردية بعد
-                                    </p>
-                                ) : (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                        {shiftSummary.payment_breakdown.map((pm, idx) => (
-                                            <div key={pm.id || idx} style={{
-                                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                                padding: '10px 14px', background: '#f1f5f9', borderRadius: '10px',
-                                            }}>
-                                                <span style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>{pm.name}</span>
-                                                <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                                                    {Number(pm.total || 0).toFixed(2)} ر.س
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
+                            <div className="flex justify-between">
+                                <span className="text-slate-500 text-xs">رقم الجوال:</span>
+                                <span className="font-mono text-slate-800" dir="ltr">{selectedCustomer.phone || 'غير مسجل'}</span>
                             </div>
-
-                            {/* Current Estimated Drawer Cash */}
-                            <div style={{
-                                padding: '14px 18px', background: '#eff6ff', borderRadius: '12px',
-                                border: '1px solid #bfdbfe', display: 'flex', justifyContent: 'space-between',
-                                alignItems: 'center',
-                            }}>
-                                <div>
-                                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#1e40af', display: 'block' }}>
-                                        الرصيد الدفتري المتوقع في الدرج:
-                                    </span>
-                                    <span style={{ fontSize: '11px', color: '#60a5fa' }}>
-                                        (الرصيد الافتتاحي + المقبوضات النقدية)
-                                    </span>
-                                </div>
-                                <span style={{ fontSize: '18px', fontWeight: 800, color: '#1d4ed8' }}>
-                                    {Number(openSession.expected_closing || openSession.opening_balance).toFixed(2)} ر.س
+                            <div className="flex justify-between">
+                                <span className="text-slate-500 text-xs">الرقم الضريبي:</span>
+                                <span className="font-mono text-slate-800" dir="ltr">{selectedCustomer.tax_number || 'غير مسجل'}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-slate-500 text-xs">سقف الائتمان المسموح:</span>
+                                <span className="font-bold text-blue-600">{formatCurrency(selectedCustomer.credit_limit || 0)}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-slate-500 text-xs">الرصيد الحالي:</span>
+                                <span className={`font-bold ${(selectedCustomer.balance || 0) > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                                    {formatCurrency(selectedCustomer.balance || 0)}
                                 </span>
                             </div>
+                        </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
-                                <button
-                                    type="button"
-                                    onClick={() => setIsShiftSummaryModalOpen(false)}
-                                    style={{
-                                        padding: '10px 20px', borderRadius: '10px', border: '1px solid #cbd5e1',
-                                        background: '#fff', color: '#475569', fontWeight: 600, fontSize: '14px',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    إغلاق
-                                </button>
-                            </div>
+                        <div className="flex justify-end pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setShowCustomerPreview(false)}
+                                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold"
+                            >
+                                إغلاق
+                            </button>
                         </div>
                     </div>
+                )}
+            </ModalShell>
+
+            {/* ============================================================= */}
+            {/* MODAL 10: Simple Calculator Modal                             */}
+            {/* ============================================================= */}
+            <ModalShell
+                open={isCalculatorOpen}
+                isOpen={isCalculatorOpen}
+                onClose={() => setIsCalculatorOpen(false)}
+                title="آلة حاسبة سريعة للكاشير"
+                maxWidth="max-w-xs"
+            >
+                <div className="p-2 space-y-3">
+                    <div className="bg-slate-900 text-white p-3 rounded-xl text-left font-mono text-2xl font-bold tracking-wider overflow-x-auto" dir="ltr">
+                        {calcDisplay}
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2 text-sm font-bold">
+                        <button type="button" onClick={handleCalcClear} className="col-span-2 p-2.5 bg-red-100 text-red-700 rounded-lg hover:bg-red-200">C</button>
+                        <button type="button" onClick={() => handleCalcOp('/')} className="p-2.5 bg-slate-200 text-slate-800 rounded-lg hover:bg-slate-300">÷</button>
+                        <button type="button" onClick={() => handleCalcOp('*')} className="p-2.5 bg-slate-200 text-slate-800 rounded-lg hover:bg-slate-300">×</button>
+
+                        <button type="button" onClick={() => handleCalcDigit(7)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">7</button>
+                        <button type="button" onClick={() => handleCalcDigit(8)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">8</button>
+                        <button type="button" onClick={() => handleCalcDigit(9)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">9</button>
+                        <button type="button" onClick={() => handleCalcOp('-')} className="p-2.5 bg-slate-200 text-slate-800 rounded-lg hover:bg-slate-300">-</button>
+
+                        <button type="button" onClick={() => handleCalcDigit(4)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">4</button>
+                        <button type="button" onClick={() => handleCalcDigit(5)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">5</button>
+                        <button type="button" onClick={() => handleCalcDigit(6)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">6</button>
+                        <button type="button" onClick={() => handleCalcOp('+')} className="p-2.5 bg-slate-200 text-slate-800 rounded-lg hover:bg-slate-300">+</button>
+
+                        <button type="button" onClick={() => handleCalcDigit(1)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">1</button>
+                        <button type="button" onClick={() => handleCalcDigit(2)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">2</button>
+                        <button type="button" onClick={() => handleCalcDigit(3)} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">3</button>
+                        <button type="button" onClick={handleCalcEqual} className="row-span-2 p-2.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 flex items-center justify-center text-lg">=</button>
+
+                        <button type="button" onClick={() => handleCalcDigit(0)} className="col-span-2 p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">0</button>
+                        <button type="button" onClick={() => handleCalcDigit('.')} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">.</button>
+                    </div>
                 </div>
-            )}
+            </ModalShell>
         </div>
     );
 }

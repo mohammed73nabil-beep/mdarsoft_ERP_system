@@ -66,6 +66,94 @@
     --color-danger-light: #FEF2F2;
     --color-danger-border: #FCA5A5;
 
+    /* === Semantic Tokens — موديول المبيعات (ADR-45) === */
+    /* action = الأزرق المؤسسي #1E6CB6 → إضافة / حفظ / تصفح */
+    --color-action: #1E6CB6;
+    --color-action-hover: #15528A;
+    --color-action-light: #EFF6FF;
+    --color-action-border: #93C5FD;
+
+    /* header-bg / header-text: رأس النوافذ والصفحات (أزرق داكن مطابق لشريط المرجع #10243E أو #0F3B66) */
+    --color-header-bg: #10243E;
+    --color-header-text: #FFFFFF;
+
+    /* badge tokens */
+    --color-badge-paid-bg: #ECFDF5;
+    --color-badge-paid-text: #059669;
+    --color-badge-paid-border: #6EE7B7;
+
+    --color-badge-partial-bg: #FFFBEB;
+    --color-badge-partial-text: #D97706;
+    --color-badge-partial-border: #FCD34D;
+
+    --color-badge-unpaid-bg: #FEF2F2;
+    --color-badge-unpaid-text: #DC2626;
+    --color-badge-unpaid-border: #FCA5A5;
+
+    --color-badge-draft-bg: #F1F5F9;
+    --color-badge-draft-text: #64748B;
+    --color-badge-draft-border: #CBD5E1;
+
+    --color-badge-sent-bg: #EFF6FF;
+    --color-badge-sent-text: #2563EB;
+    --color-badge-sent-border: #93C5FD;
+
+    --color-badge-confirmed-bg: #EFF6FF;
+    --color-badge-confirmed-text: #1E6CB6;
+    --color-badge-confirmed-border: #93C5FD;
+
+    --color-badge-completed-bg: #ECFDF5;
+    --color-badge-completed-text: #059669;
+    --color-badge-completed-border: #6EE7B7;
+
+    --color-badge-cancelled-bg: #FEF2F2;
+    --color-badge-cancelled-text: #DC2626;
+    --color-badge-cancelled-border: #FCA5A5;
+
+    --color-badge-shipped-bg: #ECFEFF;
+    --color-badge-shipped-text: #0E7490;
+    --color-badge-shipped-border: #67E8F9;
+
+    /* === Semantic Tokens — موديول المخزون (Inventory Design System) === */
+    --color-inv-primary: #2167B2;
+    --color-inv-primary-hover: #1A5290;
+    --color-inv-primary-light: #EFF6FF;
+    --color-inv-primary-border: #93C5FD;
+
+    --color-inv-text-main: #172033;
+    --color-inv-text-secondary: #344054;
+    --color-inv-text-supporting: #475467;
+
+    --color-inv-table-header-bg: #E5ECF4;
+    --color-inv-table-border: #D5DEE8;
+    --color-inv-table-alt-row: #F7F9FC;
+    --color-inv-table-hover: #EAF2FB;
+
+    /* Inventory Status Badges Tokens */
+    --color-badge-inv-draft-bg: #F1F5F9;
+    --color-badge-inv-draft-text: #344054;
+    --color-badge-inv-draft-border: #D5DEE8;
+
+    --color-badge-inv-posted-bg: #ECFDF5;
+    --color-badge-inv-posted-text: #059669;
+    --color-badge-inv-posted-border: #6EE7B7;
+
+    --color-badge-inv-sent-bg: #EFF6FF;
+    --color-badge-inv-sent-text: #2167B2;
+    --color-badge-inv-sent-border: #93C5FD;
+
+    --color-badge-inv-received-bg: #ECFDF5;
+    --color-badge-inv-received-text: #059669;
+    --color-badge-inv-received-border: #6EE7B7;
+
+    --color-badge-inv-damaged-bg: #FEF2F2;
+    --color-badge-inv-damaged-text: #DC2626;
+    --color-badge-inv-damaged-border: #FCA5A5;
+
+    --color-badge-inv-partial-bg: #FFFBEB;
+    --color-badge-inv-partial-text: #D97706;
+    --color-badge-inv-partial-border: #FCD34D;
+
     /* === الظلال === */
     --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.06), 0 2px 4px -2px rgba(0, 0, 0, 0.04);
@@ -84,6 +172,10 @@
 }
 
 /* === أنماط الجسم والعناصر الأساسية والخطوط فائقة الوضوح === */
+:root {
+    color-scheme: light only;
+}
+
 html {
     direction: rtl;
     scroll-behavior: smooth;
@@ -240,6 +332,27 @@ input::placeholder, textarea::placeholder {
     border-left-color: var(--color-primary) !important;
 }
 
+/* === Inventory Utilities === */
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+.inv-table-scroll::-webkit-scrollbar {
+    height: 12px;
+}
+.inv-table-scroll::-webkit-scrollbar-track {
+    background: #F1F5F9;
+    border-radius: 6px;
+}
+.inv-table-scroll::-webkit-scrollbar-thumb {
+    background: #CBD5E1;
+    border-radius: 6px;
+    border: 2px solid #F1F5F9;
+}
+.inv-table-scroll::-webkit-scrollbar-thumb:hover {
+    background: #94A3B8;
+}
+
 /* === Focus Ring Utility === */
 .focus-ring:focus {
     outline: none;
@@ -249,6 +362,28 @@ input::placeholder, textarea::placeholder {
 
 /* === Print Utility === */
 @media print {
-    .no-print { display: none !important; }
-    body { background: white !important; }
+    header,
+    aside,
+    nav,
+    .no-print,
+    .print\:hidden {
+        display: none !important;
+    }
+
+    body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    #app,
+    main {
+        overflow: visible !important;
+        height: auto !important;
+        display: block !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
 }

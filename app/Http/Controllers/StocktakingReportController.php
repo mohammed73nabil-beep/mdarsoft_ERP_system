@@ -107,7 +107,8 @@ class StocktakingReportController extends Controller
             ->keyBy(fn ($item) => "{$item->product_id}_{$item->warehouse_id}_{$item->var_key}");
 
         // Paginate items
-        $balances = $query->paginate(25)->withQueryString();
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $balances = $query->paginate($perPage)->withQueryString();
 
         // Transform collection to set serial count as accurate in_stock quantity
         $totalValuationCost = 0;
@@ -146,7 +147,7 @@ class StocktakingReportController extends Controller
 
         return [
             'balances'   => $balances,
-            'filters'    => $request->only(['warehouse_id', 'category_id', 'search']),
+            'filters'    => $request->only(['warehouse_id', 'category_id', 'search', 'per_page']),
             'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name')->get(),
             'categories' => ProductCategory::select('id', 'name')->get(),
             'summary'    => [

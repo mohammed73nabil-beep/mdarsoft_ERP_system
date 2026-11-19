@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Head, router, Link } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import DataTableToolbar from '@/Components/DataTableToolbar';
+import { formatCurrency } from '@/Components/Sales/formatCurrency';
+import { formatDate } from '@/Components/Sales/formatDate';
 import {
     DollarSign,
     Search,
@@ -12,6 +15,8 @@ import {
     Filter,
     RotateCcw,
     Receipt,
+    Eye,
+    Plus,
 } from 'lucide-react';
 
 export default function SalesPaymentReport({
@@ -29,6 +34,41 @@ export default function SalesPaymentReport({
     const [dateFrom, setDateFrom] = useState(filters.date_from || '');
     const [dateTo, setDateTo] = useState(filters.date_to || '');
 
+    // Common list tools: Columns visibility & Per Page
+    const [perPage, setPerPage] = useState(Number(filters.per_page || payments.per_page || 15));
+    const [columns, setColumns] = useState([
+        { key: 'reference', label: 'الرقم المرجعي', visible: true, accessor: p => p.reference || `#PAY-${p.id}` },
+        { key: 'date', label: 'المدفوعة على', visible: true, accessor: p => p.date },
+        { key: 'amount', label: 'المبلغ', visible: true, accessor: p => Number(p.amount || 0).toFixed(2) },
+        { key: 'customer', label: 'العميل', visible: true, accessor: p => p.sale_order?.contact?.name || 'عميل نقدي' },
+        { key: 'customer_group', label: 'مجموعة العملاء', visible: true, accessor: p => p.sale_order?.contact?.group?.name || '—' },
+        { key: 'payment_method', label: 'طريقة الدفع', visible: true, accessor: p => p.payment_method?.name || 'نقدي' },
+        { key: 'sale_order', label: 'موديول المبيعات', visible: true, accessor: p => p.sale_order?.order_number || '-' },
+        { key: 'action', label: 'خيار', visible: true },
+    ]);
+
+    const isColVisible = (key) => {
+        const col = columns.find(c => c.key === key);
+        return col ? col.visible !== false : true;
+    };
+
+    const handleToggleColumn = (key) => {
+        setColumns(prev => prev.map(c => c.key === key ? { ...c, visible: !c.visible } : c));
+    };
+
+    const handlePerPageChange = (newPerPage) => {
+        setPerPage(newPerPage);
+        router.get('/sales/reports/sales-report', {
+            search,
+            contact_id: contactId,
+            branch_id: branchId,
+            payment_method_id: paymentMethodId,
+            date_from: dateFrom,
+            date_to: dateTo,
+            per_page: newPerPage,
+        }, { preserveState: true });
+    };
+
     const handleFilter = (e) => {
         if (e) e.preventDefault();
         router.get('/sales/reports/sales-report', {
@@ -38,6 +78,7 @@ export default function SalesPaymentReport({
             payment_method_id: paymentMethodId,
             date_from: dateFrom,
             date_to: dateTo,
+            per_page: perPage,
         }, { preserveState: true });
     };
 
@@ -49,13 +90,6 @@ export default function SalesPaymentReport({
         setDateFrom('');
         setDateTo('');
         router.get('/sales/reports/sales-report', {}, { preserveState: true });
-    };
-
-    const formatCurrency = (val) => {
-        return Number(val || 0).toLocaleString('ar-SA', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }) + ' ر.س';
     };
 
     return (
@@ -194,6 +228,8 @@ export default function SalesPaymentReport({
                                 <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                     type="date"
+                                    dir="ltr"
+                                    lang="en-CA"
                                     value={dateFrom}
                                     onChange={(e) => setDateFrom(e.target.value)}
                                     className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
@@ -207,6 +243,8 @@ export default function SalesPaymentReport({
                                 <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                     type="date"
+                                    dir="ltr"
+                                    lang="en-CA"
                                     value={dateTo}
                                     onChange={(e) => setDateTo(e.target.value)}
                                     className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
@@ -234,54 +272,105 @@ export default function SalesPaymentReport({
                     </form>
                 </div>
 
-                {/* Table */}
+                {/* Table Card */}
                 <div className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs">
+                    {/* Common List Tools */}
+                    <DataTableToolbar
+                        title="تقرير مدفوعات المبيعات"
+                        filename="sales_payments_report"
+                        columns={columns}
+                        onToggleColumn={handleToggleColumn}
+                        rows={payments.data || []}
+                        perPage={perPage}
+                        onPerPageChange={handlePerPageChange}
+                    />
+
                     <div className="overflow-x-auto">
                         <table className="w-full text-right text-xs">
                             <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200/90">
                                 <tr>
-                                    <th className="px-4 py-3.5">رقم المرجع</th>
-                                    <th className="px-4 py-3.5">التاريخ</th>
-                                    <th className="px-4 py-3.5">فاتورة البيع</th>
-                                    <th className="px-4 py-3.5">العميل</th>
-                                    <th className="px-4 py-3.5">طريقة الدفع</th>
-                                    <th className="px-4 py-3.5">الفرع</th>
-                                    <th className="px-4 py-3.5 text-left">المبلغ المحصل</th>
+                                    {isColVisible('reference') && <th className="px-4 py-3.5">رقم المرجع</th>}
+                                    {isColVisible('date') && <th className="px-4 py-3.5">التاريخ</th>}
+                                    {isColVisible('sale_order') && <th className="px-4 py-3.5">فاتورة البيع</th>}
+                                    {isColVisible('customer') && <th className="px-4 py-3.5">العميل</th>}
+                                    {isColVisible('payment_method') && <th className="px-4 py-3.5">طريقة الدفع</th>}
+                                    {isColVisible('branch') && <th className="px-4 py-3.5">الفرع</th>}
+                                    {isColVisible('amount') && <th className="px-4 py-3.5 text-left">المبلغ المحصل</th>}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                                 {payments.data && payments.data.length > 0 ? (
                                     payments.data.map((p) => (
                                         <tr key={p.id} className="hover:bg-slate-50/80 transition">
-                                            <td className="px-4 py-3 font-mono text-slate-600 font-bold">{p.reference || `#PAY-${p.id}`}</td>
-                                            <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{p.date}</td>
-                                            <td className="px-4 py-3">
-                                                {p.sale_order ? (
-                                                    <Link
-                                                        href={`/sales/${p.sale_order.id}`}
-                                                        className="font-bold text-[#1E6CB6] hover:underline font-mono"
-                                                    >
-                                                        {p.sale_order.order_number}
-                                                    </Link>
-                                                ) : (
-                                                    <span className="text-slate-400 font-mono">-</span>
-                                                )}
-                                            </td>
-                                            <td className="px-4 py-3 text-slate-700 font-medium">{p.sale_order?.contact?.name || 'عميل نقدي'}</td>
-                                            <td className="px-4 py-3">
-                                                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-[#1E6CB6] border border-blue-200">
-                                                    {p.payment_method?.name || 'نقدي'}
-                                                </span>
-                                            </td>
-                                            <td className="px-4 py-3 text-slate-600 font-medium">{p.sale_order?.branch?.name || '-'}</td>
-                                            <td className="px-4 py-3 text-left font-bold text-emerald-700 font-mono">
-                                                {formatCurrency(p.amount)}
-                                            </td>
+                                            {isColVisible('reference') && (
+                                                <td className="px-4 py-3 font-mono text-slate-800 font-bold flex items-center gap-1.5">
+                                                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                                                        <Plus className="w-3 h-3" />
+                                                    </span>
+                                                    <span>{p.reference || `#PAY-${p.id}`}</span>
+                                                </td>
+                                            )}
+                                            {isColVisible('date') && (
+                                                <td className="px-4 py-3 text-slate-600 font-mono text-[11px]" dir="ltr">
+                                                    {formatDate(p.date)}
+                                                </td>
+                                            )}
+                                            {isColVisible('amount') && (
+                                                <td className="px-4 py-3 text-right font-bold text-emerald-700 font-mono">
+                                                    {formatCurrency(p.amount)}
+                                                </td>
+                                            )}
+                                            {isColVisible('customer') && (
+                                                <td className="px-4 py-3 text-slate-800 font-medium">
+                                                    {p.sale_order?.contact?.name || 'عميل نقدي'}
+                                                </td>
+                                            )}
+                                            {isColVisible('customer_group') && (
+                                                <td className="px-4 py-3 text-slate-600">
+                                                    {p.sale_order?.contact?.group?.name || '—'}
+                                                </td>
+                                            )}
+                                            {isColVisible('payment_method') && (
+                                                <td className="px-4 py-3">
+                                                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-[#1E6CB6] border border-blue-200">
+                                                        {p.payment_method?.name || 'نقدي'}
+                                                    </span>
+                                                </td>
+                                            )}
+                                            {isColVisible('sale_order') && (
+                                                <td className="px-4 py-3">
+                                                    {p.sale_order ? (
+                                                        <Link
+                                                            href={`/sales/${p.sale_order.id}`}
+                                                            className="font-bold text-[#1E6CB6] hover:underline font-mono"
+                                                        >
+                                                            {p.sale_order.order_number}
+                                                        </Link>
+                                                    ) : (
+                                                        <span className="text-slate-400 font-mono">-</span>
+                                                    )}
+                                                </td>
+                                            )}
+                                            {isColVisible('action') && (
+                                                <td className="px-4 py-3 text-center">
+                                                    {p.sale_order ? (
+                                                        <Link
+                                                            href={`/sales/${p.sale_order.id}`}
+                                                            className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold bg-blue-50 text-[#1E6CB6] hover:bg-blue-100 border border-blue-200 transition"
+                                                        >
+                                                            <Eye className="w-3.5 h-3.5" />
+                                                            <span>فحص</span>
+                                                        </Link>
+                                                    ) : (
+                                                        <span className="text-slate-400">—</span>
+                                                    )}
+                                                </td>
+                                            )}
                                         </tr>
                                     ))
                                 ) : (
                                     <tr>
-                                        <td colSpan="7" className="text-center py-10 text-slate-500 font-medium">
+                                        <td colSpan={columns.filter(c => c.visible !== false).length} className="text-center py-10 text-slate-500 font-medium">
                                             لا توجد مدفوعات مطابقة لمعايير البحث
                                         </td>
                                     </tr>

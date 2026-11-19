@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import { formatCurrency } from '@/Components/Sales/formatCurrency';
+import { formatDate } from '@/Components/Sales/formatDate';
 import {
     FileText,
     Printer,
@@ -18,13 +20,6 @@ import {
 
 export default function QuotationShow({ quotation }) {
     const [statusProcessing, setStatusProcessing] = useState(false);
-
-    const formatCurrency = (val) => {
-        return Number(val || 0).toLocaleString('ar-SA', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }) + ' ر.س';
-    };
 
     const handleConvertToSale = () => {
         if (confirm('هل أنت متأكد من تحويل هذا العرض إلى فاتورة بيع رسمية؟')) {
@@ -159,8 +154,8 @@ export default function QuotationShow({ quotation }) {
                                 {quotation.quotation_number}
                             </h1>
                             <p className="text-slate-400 print:text-gray-600 text-xs mt-1">
-                                تاريخ العرض: <span className="font-semibold text-white print:text-black">{quotation.date}</span>
-                                {quotation.expiry_date && ` | صالح حتى: ${quotation.expiry_date}`}
+                                تاريخ العرض: <span className="font-semibold text-white print:text-black font-mono" dir="ltr">{formatDate(quotation.date)}</span>
+                                {quotation.expiry_date && ` | صالح حتى: ${formatDate(quotation.expiry_date)}`}
                             </p>
                         </div>
 

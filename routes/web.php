@@ -38,6 +38,11 @@ Route::get('/sales/returns', [\App\Http\Controllers\SaleReturnController::class,
 Route::get('/sales/returns/create', [\App\Http\Controllers\SaleReturnController::class, 'create'])->name('sales.returns.create');
 Route::post('/sales/returns', [\App\Http\Controllers\SaleReturnController::class, 'store'])->name('sales.returns.store');
 Route::get('/sales/returns/{saleReturn}', [\App\Http\Controllers\SaleReturnController::class, 'show'])->name('sales.returns.show');
+Route::put('/sales/returns/{saleReturn}', [\App\Http\Controllers\SaleReturnController::class, 'update'])->name('sales.returns.update');
+Route::delete('/sales/returns/{saleReturn}', [\App\Http\Controllers\SaleReturnController::class, 'destroy'])->name('sales.returns.destroy');
+Route::post('/sales/returns/{saleReturn}/payments', [\App\Http\Controllers\SaleReturnController::class, 'storePayment'])->name('sales.returns.payments.store');
+Route::get('/sales/returns/{saleReturn}/payments', [\App\Http\Controllers\SaleReturnController::class, 'getPayments'])->name('sales.returns.payments.index');
+Route::delete('/sales/returns/payments/{payment}', [\App\Http\Controllers\SaleReturnController::class, 'destroyPayment'])->name('sales.returns.payments.destroy');
 
 // عروض الأسعار (Quotations)
 Route::get('/sales/quotations', [\App\Http\Controllers\QuotationController::class, 'index'])->name('sales.quotations.index');
@@ -62,14 +67,23 @@ Route::delete('/sales/drafts/{draft}', [\App\Http\Controllers\SaleDraftControlle
 // الخصومات (Discounts)
 Route::get('/sales/discounts', [\App\Http\Controllers\DiscountController::class, 'index'])->name('sales.discounts.index');
 Route::post('/sales/discounts', [\App\Http\Controllers\DiscountController::class, 'store'])->name('sales.discounts.store');
+Route::post('/sales/discounts/deactivate-selected', [\App\Http\Controllers\DiscountController::class, 'deactivateSelected'])->name('sales.discounts.deactivate_selected');
 Route::put('/sales/discounts/{discount}', [\App\Http\Controllers\DiscountController::class, 'update'])->name('sales.discounts.update');
 Route::delete('/sales/discounts/{discount}', [\App\Http\Controllers\DiscountController::class, 'destroy'])->name('sales.discounts.destroy');
 
-// نقاط البيع (POS Sessions)
-Route::get('/sales/pos-list', [\App\Http\Controllers\PosSessionController::class, 'index'])->name('sales.pos.sessions');
+// نقاط البيع (POS Invoices & Sessions)
+Route::get('/sales/pos-list', [\App\Http\Controllers\PosSessionController::class, 'posInvoices'])->name('sales.pos.invoices');
+Route::get('/sales/pos-sessions', [\App\Http\Controllers\PosSessionController::class, 'sessionsList'])->name('sales.pos.sessions');
 Route::get('/sales/pos', [\App\Http\Controllers\PosSessionController::class, 'posScreen'])->name('sales.pos.screen');
 Route::post('/sales/pos/open', [\App\Http\Controllers\PosSessionController::class, 'open'])->name('sales.pos.open');
 Route::post('/sales/pos/checkout', [\App\Http\Controllers\PosSessionController::class, 'checkout'])->name('sales.pos.checkout');
+Route::post('/sales/pos/hold', [\App\Http\Controllers\PosSessionController::class, 'hold'])->name('sales.pos.hold');
+Route::get('/sales/pos/held-drafts', [\App\Http\Controllers\PosSessionController::class, 'getHeldDrafts'])->name('sales.pos.held_drafts');
+Route::post('/sales/pos/restore-held/{draft}', [\App\Http\Controllers\PosSessionController::class, 'restoreHeldDraft'])->name('sales.pos.restore_held');
+Route::delete('/sales/pos/held-drafts/{draft}', [\App\Http\Controllers\PosSessionController::class, 'deleteHeldDraft'])->name('sales.pos.delete_held');
+Route::post('/sales/pos/draft', [\App\Http\Controllers\PosSessionController::class, 'saveDraft'])->name('sales.pos.draft');
+Route::post('/sales/pos/quotation', [\App\Http\Controllers\PosSessionController::class, 'saveQuotation'])->name('sales.pos.quotation');
+Route::get('/sales/pos/recent-sales', [\App\Http\Controllers\PosSessionController::class, 'getRecentSales'])->name('sales.pos.recent_sales');
 Route::post('/sales/pos/{posSession}/close', [\App\Http\Controllers\PosSessionController::class, 'close'])->name('sales.pos.close');
 Route::get('/sales/pos/{posSession}', [\App\Http\Controllers\PosSessionController::class, 'show'])->name('sales.pos.show');
 
@@ -82,6 +96,8 @@ Route::put('/sales/shipments/{shipment}', [\App\Http\Controllers\ShipmentControl
 Route::get('/sales/import', [\App\Http\Controllers\SaleImportController::class, 'index'])->name('sales.import');
 Route::get('/sales/import/template', [\App\Http\Controllers\SaleImportController::class, 'downloadTemplate'])->name('sales.import.template');
 Route::post('/sales/import', [\App\Http\Controllers\SaleImportController::class, 'process'])->name('sales.import.process');
+Route::post('/sales/import/dry-run', [\App\Http\Controllers\SaleImportController::class, 'dryRun'])->name('sales.import.dry_run');
+Route::delete('/sales/import/batches/{batch}', [\App\Http\Controllers\SaleImportController::class, 'destroyBatch'])->name('sales.import.batches.destroy');
 
 Route::get('/sales/purchases-and-sales', [\App\Http\Controllers\SalesReportController::class, 'purchasesAndSales'])->name('sales.purchases_and_sales');
 Route::get('/sales/reports/sales-report', [\App\Http\Controllers\SalesReportController::class, 'salesPaymentReport'])->name('sales.reports.sales_report');
@@ -97,6 +113,14 @@ Route::get('/sales/{sale}', [\App\Http\Controllers\SaleController::class, 'show'
 Route::delete('/sales/{sale}', [\App\Http\Controllers\SaleController::class, 'destroy'])->whereNumber('sale')->name('sales.destroy');
 Route::post('/sales/{sale}/payments', [\App\Http\Controllers\SaleController::class, 'recordPayment'])->whereNumber('sale')->name('sales.payments.store');
 Route::delete('/sales/payments/{payment}', [\App\Http\Controllers\SaleController::class, 'deletePayment'])->whereNumber('payment')->name('sales.payments.destroy');
+
+// إجراءات قائمة خيار المرجعية (الدفعة 1ب)
+Route::get('/sales/{sale}/print', [\App\Http\Controllers\SaleController::class, 'print'])->whereNumber('sale')->name('sales.print');
+Route::get('/sales/{sale}/print-no-prices', [\App\Http\Controllers\SaleController::class, 'printNoPrices'])->whereNumber('sale')->name('sales.print-no-prices');
+Route::get('/sales/{sale}/delivery-note', [\App\Http\Controllers\SaleController::class, 'deliveryNote'])->whereNumber('sale')->name('sales.delivery-note');
+Route::get('/sales/{sale}/signed-url', [\App\Http\Controllers\SaleController::class, 'signedUrl'])->whereNumber('sale')->name('sales.signed-url');
+Route::get('/sales/{sale}/download-document', [\App\Http\Controllers\SaleController::class, 'downloadDocument'])->whereNumber('sale')->name('sales.download-document');
+Route::get('/sales/public/{sale}', [\App\Http\Controllers\SaleController::class, 'publicShow'])->whereNumber('sale')->middleware('signed')->name('sales.public-show');
 
 // ==========================================
 // 3. موديول المشتريات

@@ -569,4 +569,54 @@ class PurchaseScreensTest extends TestCase
         $resDeleteFail->assertSessionHas('error');
         $this->assertDatabaseHas('purchase_orders', ['id' => $receivedOrder->id]);
     }
+
+    public function test_purchase_index_respects_branch_isolation(): void
+    {
+        $branchB = Branch::factory()->create();
+        $warehouseB = Warehouse::factory()->create(['branch_id' => $branchB->id]);
+
+        $orderA = PurchaseOrder::create([
+            'order_number'    => 'PO-ISO-A',
+            'date'            => now()->toDateString(),
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 300,
+            'total_amount'    => 300,
+            'status'          => 'received',
+        ]);
+        $orderB = PurchaseOrder::create([
+            'order_number'    => 'PO-ISO-B',
+            'date'            => now()->toDateString(),
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $branchB->id,
+            'warehouse_id'    => $warehouseB->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 300,
+            'total_amount'    => 300,
+            'status'          => 'received',
+        ]);
+
+        $userA = User::factory()->create(['branch_id' => $this->branch->id]);
+        $userA->givePermissionTo('purchases.list.view');
+
+        // القائمة تقتصر على فرع أ
+        $this->actingAs($userA)->get(route('purchases.index'))
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('orders.total', 1)
+            );
+
+        // مستخدم بلا فرع يرى 0
+        $userNoBranch = User::factory()->create(['branch_id' => null]);
+        $userNoBranch->givePermissionTo('purchases.list.view');
+        $this->actingAs($userNoBranch)->get(route('purchases.index'))
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('orders.total', 0)
+            );
+    }
 }

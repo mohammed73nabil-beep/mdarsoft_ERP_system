@@ -195,30 +195,14 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                         <div className="hidden sm:block">
                             <h1 className="text-sm font-bold text-slate-800 tracking-wide">نظام ERP المحاسبي المتكامل</h1>
                             <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                                <span className="inline-flex items-center gap-1 font-semibold text-[#1E6CB6]">
-                                    Ultra Soft ERP Cloud v6
-                                </span>
-                                <span>•</span>
-                                <span className="text-slate-600 font-medium">شركة المستقبل للتجارة</span>
+                                <span className="text-slate-600 font-semibold">شركة المستقبل للتجارة</span>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                {/* أزرار الإجراءات السريعة في الهيدر */}
+                {/* المستخدم */}
                 <div className="flex items-center gap-2 sm:gap-3">
-                    <button className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition shadow-2xs">
-                        <FileSpreadsheet size={15} />
-                        <span>تصدير Excel</span>
-                    </button>
-                    <button className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition shadow-2xs">
-                        <FileDown size={15} />
-                        <span>تصدير PDF</span>
-                    </button>
-                    
-                    <div className="h-6 w-px bg-slate-200 mx-1 hidden sm:block"></div>
-
-                    {/* المستخدم */}
                     <div className="flex items-center gap-3">
                         <div className="flex items-center gap-2.5 pr-2">
                             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1E6CB6] to-[#0D4478] flex items-center justify-center font-bold text-xs text-white shadow-2xs ring-2 ring-blue-100">
@@ -250,7 +234,7 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                                     value={searchTerm}
                                     onChange={(e) => setSearchTerm(e.target.value)}
                                     placeholder="بحث سريع في القوائم..."
-                                    className="w-full bg-[#0C1B2E] border border-[#1E3A5F] rounded-lg pr-9 pl-3 py-1.5 text-xs text-slate-200 placeholder-[#6B86AC] focus:outline-none focus:border-[#1E6CB6] transition"
+                                    className="w-full bg-[#255390] border border-[#1E3A5F] rounded-lg pr-9 pl-3 py-1.5 text-xs text-slate-200 placeholder-[#6B86AC] focus:outline-none focus:border-[#1E6CB6] transition"
                                 />
                             </div>
                         </div>
@@ -262,7 +246,7 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                     </nav>
 
                     {/* فوتر القائمة الجانبية */}
-                    <div className="p-3 border-t border-[#1A3558] text-center bg-[#0C1B2E]/60">
+                    <div className="p-3 border-t border-[#4d90e8] text-center bg-[#0C1B2E]/60">
                         {sidebarOpen ? (
                             <div className="text-xs text-[#8BA3C7] space-y-0.5">
                                 <div className="flex items-center justify-center gap-1.5">

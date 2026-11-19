@@ -1,6 +1,8 @@
 import React from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import { formatCurrency } from '@/Components/Sales/formatCurrency';
+import { formatDate } from '@/Components/Sales/formatDate';
 import {
     FileCode,
     Printer,
@@ -14,13 +16,6 @@ import {
 } from 'lucide-react';
 
 export default function DraftShow({ draft }) {
-    const formatCurrency = (val) => {
-        return Number(val || 0).toLocaleString('ar-SA', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }) + ' ر.س';
-    };
-
     const handleDelete = () => {
         if (confirm(`هل أنت متأكد من حذف مسودة البيع رقم ${draft.draft_number}؟`)) {
             router.delete(`/sales/drafts/${draft.id}`);
@@ -89,7 +84,7 @@ export default function DraftShow({ draft }) {
                                 {draft.draft_number}
                             </h1>
                             <p className="text-slate-400 print:text-gray-600 text-xs mt-1">
-                                تاريخ الإنشاء: <span className="font-semibold text-white print:text-black">{draft.date}</span>
+                                تاريخ الإنشاء: <span className="font-semibold text-white print:text-black font-mono" dir="ltr">{formatDate(draft.date)}</span>
                             </p>
                         </div>
 

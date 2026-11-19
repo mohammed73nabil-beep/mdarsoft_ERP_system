@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import DataTableToolbar from '@/Components/DataTableToolbar';
+import { formatDate } from '@/Components/Sales/formatDate';
 import {
     Truck,
     Search,
@@ -9,17 +11,25 @@ import {
     CheckCircle2,
     Clock,
     XCircle,
-    AlertCircle,
     Filter,
-    Plus,
-    Building2,
+    ArrowRight,
+    RotateCcw,
 } from 'lucide-react';
 
 const STATUS_MAP = {
-    pending:   { label: 'معلقة',    color: '#d97706', bg: '#fef3c7' },
-    shipped:   { label: 'مشحونة',   color: '#2563eb', bg: '#dbeafe' },
-    delivered: { label: 'مسلّمة',   color: '#16a34a', bg: '#dcfce7' },
-    returned:  { label: 'مرتجعة',   color: '#dc2626', bg: '#fee2e2' },
+    pending:   { label: 'طلب',      bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200' },
+    packed:    { label: 'معبأة',    bg: 'bg-indigo-50', text: 'text-indigo-700', border: 'border-indigo-200' },
+    shipped:   { label: 'شحنها',    bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200' },
+    delivered: { label: 'تم التوصيل', bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
+    cancelled: { label: 'ألغيت',    bg: 'bg-slate-50', text: 'text-slate-700', border: 'border-slate-200' },
+    returned:  { label: 'مرتجعة',   bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' },
+};
+
+const PAYMENT_STATUS_MAP = {
+    paid:    { label: 'مدفوع', bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
+    partial: { label: 'جزئي',  bg: 'bg-amber-50',   text: 'text-amber-700',   border: 'border-amber-200' },
+    due:     { label: 'مستحق الدفع', bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' },
+    unpaid:  { label: 'مستحق الدفع', bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' },
 };
 
 export default function ShipmentsIndex({
@@ -34,236 +44,331 @@ export default function ShipmentsIndex({
     const [dateFrom, setDateFrom] = useState(filters.date_from || '');
     const [dateTo, setDateTo] = useState(filters.date_to || '');
 
+    // Common list tools: Columns visibility & Per Page (Screen 13 reference columns)
+    const [perPage, setPerPage] = useState(Number(filters.per_page || shipments.per_page || 15));
+    const [columns, setColumns] = useState([
+        { key: 'actions', label: 'خيار', visible: true },
+        { key: 'shipped_at', label: 'تاريخ', visible: true, accessor: s => s.shipped_at || '-' },
+        { key: 'sale_order', label: 'الفاتورة رقم', visible: true, accessor: s => s.sale_order?.order_number || '-' },
+        { key: 'customer', label: 'اسم العميل', visible: true, accessor: s => s.sale_order?.contact?.name || 'عميل نقدي' },
+        { key: 'contact_number', label: 'رقم الاتصال', visible: true, accessor: s => s.sale_order?.contact?.phone || '-' },
+        { key: 'branch', label: 'الفرع', visible: true, accessor: s => s.sale_order?.branch?.name || '-' },
+        { key: 'delivery_person', label: 'شخص التوصيل', visible: true, accessor: s => s.shipping_company?.name || '-' },
+        { key: 'status', label: 'حالة الشحن', visible: true, accessor: s => STATUS_MAP[s.status]?.label || s.status },
+        { key: 'payment_status', label: 'حالة الدفع', visible: true, accessor: s => PAYMENT_STATUS_MAP[s.sale_order?.payment_status]?.label || 'مستحق الدفع' },
+    ]);
+
+    const isColVisible = (key) => {
+        const col = columns.find(c => c.key === key);
+        return col ? col.visible !== false : true;
+    };
+
+    const handleToggleColumn = (key) => {
+        setColumns(prev => prev.map(c => c.key === key ? { ...c, visible: !c.visible } : c));
+    };
+
+    const handlePerPageChange = (newPerPage) => {
+        setPerPage(newPerPage);
+        router.get('/sales/shipments', {
+            status, shipping_company_id: companyId, search, date_from: dateFrom, date_to: dateTo, per_page: newPerPage,
+        }, { preserveState: true, replace: true });
+    };
+
     const handleFilter = (e) => {
         if (e) e.preventDefault();
         router.get('/sales/shipments', {
-            status, shipping_company_id: companyId, search, date_from: dateFrom, date_to: dateTo,
+            status, shipping_company_id: companyId, search, date_from: dateFrom, date_to: dateTo, per_page: perPage,
         }, { preserveState: true, replace: true });
+    };
+
+    const clearFilters = () => {
+        setStatus('');
+        setCompanyId('');
+        setSearch('');
+        setDateFrom('');
+        setDateTo('');
+        router.get('/sales/shipments');
     };
 
     const fmt = (val) => Number(val || 0).toFixed(2);
 
     return (
-        <AppLayout>
+        <AppLayout title="قائمة الشحنات">
             <Head title="الشحنات" />
 
-            <div style={{ padding: '24px' }}>
+            <div className="space-y-6">
                 {/* Header */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-                    <div style={{
-                        width: '44px', height: '44px', borderRadius: '10px',
-                        background: 'linear-gradient(135deg, #0ea5e9, #0284c7)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}>
-                        <Truck size={22} color="#fff" />
-                    </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                        <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: '#1e293b' }}>الشحنات</h1>
-                        <p style={{ margin: 0, fontSize: '14px', color: '#64748b' }}>
-                            إجمالي: {shipments?.total || 0} شحنة
+                        <div className="flex items-center gap-2 mb-1 text-xs text-slate-500 font-semibold">
+                            <Link href="/sales/all" className="hover:text-[#1E6CB6] transition flex items-center gap-1">
+                                <ArrowRight className="w-3.5 h-3.5" />
+                                المبيعات
+                            </Link>
+                            <span>/</span>
+                            <span className="text-slate-800 font-bold">الشحنات</span>
+                        </div>
+                        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                            <div className="w-9 h-9 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center text-cyan-600">
+                                <Truck className="w-5 h-5" />
+                            </div>
+                            <span>إدارة الشحنات والتوصيل</span>
+                        </h1>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                            متابعة شحنات فواتير البيع وحالة التسليم مع شركات الشحن
                         </p>
                     </div>
+
                     <Link
                         href="/sales/all"
-                        style={{
-                            marginRight: 'auto', padding: '8px 16px', borderRadius: '8px',
-                            background: '#f1f5f9', color: '#475569',
-                            textDecoration: 'none', fontSize: '14px',
-                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl shadow-2xs transition"
                     >
-                        فواتير المبيعات
+                        <span>فواتير المبيعات</span>
                     </Link>
                 </div>
 
                 {/* Metrics */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: '14px', marginBottom: '20px' }}>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                     {[
-                        { label: 'الإجمالي', value: metrics.total || 0, color: '#374151', icon: <Package size={18} /> },
-                        { label: 'معلقة', value: metrics.pending || 0, color: '#d97706', icon: <Clock size={18} /> },
-                        { label: 'مشحونة', value: metrics.shipped || 0, color: '#2563eb', icon: <Truck size={18} /> },
-                        { label: 'مسلّمة', value: metrics.delivered || 0, color: '#16a34a', icon: <CheckCircle2 size={18} /> },
-                        { label: 'مرتجعة', value: metrics.returned || 0, color: '#dc2626', icon: <XCircle size={18} /> },
+                        { label: 'إجمالي الشحنات', value: metrics.total || 0, color: 'text-slate-900', icon: <Package className="w-5 h-5 text-slate-500" /> },
+                        { label: 'معلقة', value: metrics.pending || 0, color: 'text-amber-600', icon: <Clock className="w-5 h-5 text-amber-500" /> },
+                        { label: 'مشحونة', value: metrics.shipped || 0, color: 'text-blue-600', icon: <Truck className="w-5 h-5 text-blue-500" /> },
+                        { label: 'مسلّمة', value: metrics.delivered || 0, color: 'text-emerald-600', icon: <CheckCircle2 className="w-5 h-5 text-emerald-500" /> },
+                        { label: 'مرتجعة', value: metrics.returned || 0, color: 'text-rose-600', icon: <XCircle className="w-5 h-5 text-rose-500" /> },
                     ].map((m, i) => (
-                        <div key={i} style={{
-                            background: '#fff', border: '1px solid #e2e8f0',
-                            borderRadius: '12px', padding: '16px', textAlign: 'center',
-                        }}>
-                            <div style={{ color: m.color, marginBottom: '6px', display: 'flex', justifyContent: 'center' }}>{m.icon}</div>
-                            <div style={{ fontSize: '24px', fontWeight: 700, color: m.color }}>{m.value}</div>
-                            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>{m.label}</div>
+                        <div key={i} className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0">
+                                {m.icon}
+                            </div>
+                            <div>
+                                <span className="text-[11px] font-semibold text-slate-500 block">{m.label}</span>
+                                <span className={`text-xl font-bold font-mono block mt-0.5 ${m.color}`}>{m.value}</span>
+                            </div>
                         </div>
                     ))}
                 </div>
 
                 {/* Filters */}
-                <form onSubmit={handleFilter} style={{
-                    background: '#fff', border: '1px solid #e2e8f0',
-                    borderRadius: '12px', padding: '16px', marginBottom: '20px',
-                    display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end',
-                }}>
-                    <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>بحث</label>
-                        <div style={{ position: 'relative' }}>
-                            <Search size={15} style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-                            <input
-                                type="text"
-                                value={search}
-                                onChange={e => setSearch(e.target.value)}
-                                placeholder="رقم التتبع أو رقم الفاتورة"
-                                style={{
-                                    padding: '8px 34px 8px 12px', borderRadius: '7px', border: '1px solid #d1d5db',
-                                    fontSize: '14px', width: '200px',
-                                }}
-                            />
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs">
+                    <form onSubmit={handleFilter} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
+                        <div className="md:col-span-2">
+                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">بحث</label>
+                            <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5" />
+                                <input
+                                    type="text"
+                                    value={search}
+                                    onChange={e => setSearch(e.target.value)}
+                                    placeholder="رقم التتبع أو رقم الفاتورة..."
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
+                                />
+                            </div>
                         </div>
-                    </div>
 
-                    <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>الحالة</label>
-                        <select
-                            value={status}
-                            onChange={e => setStatus(e.target.value)}
-                            style={{ padding: '8px 12px', borderRadius: '7px', border: '1px solid #d1d5db', fontSize: '14px' }}
-                        >
-                            <option value="">الكل</option>
-                            <option value="pending">معلقة</option>
-                            <option value="shipped">مشحونة</option>
-                            <option value="delivered">مسلّمة</option>
-                            <option value="returned">مرتجعة</option>
-                        </select>
-                    </div>
-
-                    {shippingCompanies.length > 0 && (
                         <div>
-                            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>شركة الشحن</label>
+                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">الحالة</label>
                             <select
-                                value={companyId}
-                                onChange={e => setCompanyId(e.target.value)}
-                                style={{ padding: '8px 12px', borderRadius: '7px', border: '1px solid #d1d5db', fontSize: '14px' }}
+                                value={status}
+                                onChange={e => setStatus(e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                             >
-                                <option value="">الكل</option>
-                                {shippingCompanies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                <option value="">كل الحالات</option>
+                                <option value="pending">طلب</option>
+                                <option value="packed">معبأة</option>
+                                <option value="shipped">شحنها</option>
+                                <option value="delivered">تم التوصيل</option>
+                                <option value="cancelled">ألغيت</option>
+                                <option value="returned">مرتجعة</option>
                             </select>
                         </div>
-                    )}
 
-                    <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>من تاريخ</label>
-                        <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
-                            style={{ padding: '8px 12px', borderRadius: '7px', border: '1px solid #d1d5db', fontSize: '14px' }} />
-                    </div>
+                        {shippingCompanies.length > 0 && (
+                            <div>
+                                <label className="text-[11px] font-bold text-slate-700 mb-1 block">شركة الشحن</label>
+                                <select
+                                    value={companyId}
+                                    onChange={e => setCompanyId(e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
+                                >
+                                    <option value="">الكل</option>
+                                    {shippingCompanies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                </select>
+                            </div>
+                        )}
 
-                    <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>إلى تاريخ</label>
-                        <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
-                            style={{ padding: '8px 12px', borderRadius: '7px', border: '1px solid #d1d5db', fontSize: '14px' }} />
-                    </div>
+                        <div>
+                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">من تاريخ</label>
+                            <input
+                                type="date"
+                                value={dateFrom}
+                                onChange={e => setDateFrom(e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
+                            />
+                        </div>
 
-                    <button type="submit" style={{
-                        padding: '9px 18px', borderRadius: '8px',
-                        background: '#0ea5e9', color: '#fff',
-                        fontSize: '14px', fontWeight: 600, border: 'none', cursor: 'pointer',
-                    }}>
-                        تصفية
-                    </button>
-                </form>
+                        <div>
+                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">إلى تاريخ</label>
+                            <input
+                                type="date"
+                                value={dateTo}
+                                onChange={e => setDateTo(e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
+                            />
+                        </div>
 
-                {/* Table */}
-                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
-                        <thead>
-                            <tr style={{ background: '#f8fafc' }}>
-                                {['رقم الشحنة', 'فاتورة البيع', 'العميل', 'الفرع', 'شركة الشحن', 'رقم التتبع', 'تكلفة الشحن', 'تاريخ الشحن', 'الحالة', ''].map(h => (
-                                    <th key={h} style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 600, color: '#374151', borderBottom: '1px solid #e2e8f0', whiteSpace: 'nowrap' }}>
-                                        {h}
-                                    </th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {shipments?.data?.length === 0 && (
+                        <div className="flex items-end gap-1.5">
+                            <button
+                                type="submit"
+                                className="flex-1 bg-[#1E6CB6] hover:bg-[#15528A] text-white text-xs font-bold py-1.5 rounded-xl shadow-2xs transition flex items-center justify-center gap-1"
+                            >
+                                <Filter className="w-3.5 h-3.5" />
+                                <span>تصفية</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={clearFilters}
+                                className="bg-slate-100 hover:bg-slate-200 text-slate-700 p-2 rounded-xl border border-slate-200 transition"
+                                title="إعادة ضبط الفلاتر"
+                            >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                {/* Table Card */}
+                <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
+                    {/* Common List Tools */}
+                    <DataTableToolbar
+                        title="قائمة الشحنات"
+                        filename="shipments"
+                        columns={columns}
+                        onToggleColumn={handleToggleColumn}
+                        rows={shipments?.data || []}
+                        perPage={perPage}
+                        onPerPageChange={handlePerPageChange}
+                    />
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                            <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
                                 <tr>
-                                    <td colSpan="10" style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '15px' }}>
-                                        لا توجد شحنات مطابقة
-                                    </td>
+                                    {isColVisible('actions') && <th className="px-4 py-3 text-right">خيار</th>}
+                                    {isColVisible('shipped_at') && <th className="px-4 py-3">تاريخ</th>}
+                                    {isColVisible('sale_order') && <th className="px-4 py-3">الفاتورة رقم</th>}
+                                    {isColVisible('customer') && <th className="px-4 py-3">اسم العميل</th>}
+                                    {isColVisible('contact_number') && <th className="px-4 py-3">رقم الاتصال</th>}
+                                    {isColVisible('branch') && <th className="px-4 py-3">الفرع</th>}
+                                    {isColVisible('delivery_person') && <th className="px-4 py-3">شخص التوصيل</th>}
+                                    {isColVisible('status') && <th className="px-4 py-3 text-center">حالة الشحن</th>}
+                                    {isColVisible('payment_status') && <th className="px-4 py-3 text-center">حالة الدفع</th>}
                                 </tr>
-                            )}
-                            {shipments?.data?.map(shipment => {
-                                const s = STATUS_MAP[shipment.status] || STATUS_MAP.pending;
-                                return (
-                                    <tr key={shipment.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                        <td style={{ padding: '12px 14px', fontWeight: 600, color: '#0ea5e9' }}>
-                                            #{shipment.id}
-                                        </td>
-                                        <td style={{ padding: '12px 14px' }}>
-                                            <Link
-                                                href={`/sales/${shipment.sale_order?.id}`}
-                                                style={{ color: '#6366f1', textDecoration: 'none', fontWeight: 600 }}
-                                            >
-                                                {shipment.sale_order?.order_number || '—'}
-                                            </Link>
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>
-                                            {shipment.sale_order?.contact?.name || 'عميل نقدي'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#64748b', fontSize: '13px' }}>
-                                            {shipment.sale_order?.branch?.name || '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>
-                                            {shipment.shipping_company?.name || '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#64748b', fontFamily: 'monospace', fontSize: '13px' }}>
-                                            {shipment.tracking_number || '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>
-                                            {fmt(shipment.shipping_cost)} ر.س
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#64748b', fontSize: '13px' }}>
-                                            {shipment.shipped_at ? new Date(shipment.shipped_at).toLocaleDateString('ar-SA') : '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px' }}>
-                                            <span style={{
-                                                padding: '3px 10px', borderRadius: '20px', fontSize: '12px',
-                                                fontWeight: 600, background: s.bg, color: s.color,
-                                            }}>
-                                                {s.label}
-                                            </span>
-                                        </td>
-                                        <td style={{ padding: '12px 14px' }}>
-                                            <Link
-                                                href={`/sales/shipments/${shipment.id}`}
-                                                style={{ color: '#0ea5e9', textDecoration: 'none', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                            >
-                                                <Eye size={14} />
-                                                تفاصيل
-                                            </Link>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 bg-white">
+                                {shipments?.data?.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={columns.filter(c => c.visible !== false).length} className="px-4 py-12 text-center text-slate-500 font-medium">
+                                            <Package className="w-10 h-10 mx-auto text-slate-400 mb-2 opacity-50" />
+                                            لا توجد شحنات مطابقة لمعايير البحث
                                         </td>
                                     </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
+                                ) : (
+                                    shipments?.data?.map((shipment) => {
+                                        const s = STATUS_MAP[shipment.status] || STATUS_MAP.pending;
+                                        const ps = PAYMENT_STATUS_MAP[shipment.sale_order?.payment_status] || PAYMENT_STATUS_MAP.due;
+                                        return (
+                                            <tr key={shipment.id} className="hover:bg-slate-50/60 transition">
+                                                {isColVisible('actions') && (
+                                                    <td className="px-4 py-3 text-right">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <Link
+                                                                href={`/sales/shipments/${shipment.id}`}
+                                                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[#1E6CB6] hover:bg-sky-50 bg-white rounded-lg border border-slate-200 shadow-2xs transition"
+                                                                title="عرض تفاصيل الشحنة"
+                                                            >
+                                                                <Eye className="w-3.5 h-3.5" />
+                                                                <span>عرض</span>
+                                                            </Link>
+                                                        </div>
+                                                    </td>
+                                                )}
+                                                {isColVisible('shipped_at') && (
+                                                    <td className="px-4 py-3 text-slate-600 font-mono text-[11px]" dir="ltr">
+                                                        {formatDate(shipment.shipped_at || shipment.created_at)}
+                                                    </td>
+                                                )}
+                                                {isColVisible('sale_order') && (
+                                                    <td className="px-4 py-3">
+                                                        <Link
+                                                             href={`/sales/${shipment.sale_order?.id}`}
+                                                             className="text-[#1E6CB6] hover:underline font-bold font-mono"
+                                                         >
+                                                             {shipment.sale_order?.order_number || '—'}
+                                                         </Link>
+                                                    </td>
+                                                )}
+                                                {isColVisible('customer') && (
+                                                    <td className="px-4 py-3 font-bold text-slate-900">
+                                                        {shipment.sale_order?.contact?.name || 'عميل نقدي'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('contact_number') && (
+                                                    <td className="px-4 py-3 text-slate-600 font-mono" dir="ltr">
+                                                        {shipment.sale_order?.contact?.phone || '—'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('branch') && (
+                                                    <td className="px-4 py-3 text-slate-600">
+                                                        {shipment.sale_order?.branch?.name || '—'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('delivery_person') && (
+                                                    <td className="px-4 py-3 text-slate-800 font-medium">
+                                                        {shipment.shipping_company?.name || '—'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('status') && (
+                                                    <td className="px-4 py-3 text-center">
+                                                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border ${s.bg} ${s.text} ${s.border}`}>
+                                                            {s.label}
+                                                        </span>
+                                                    </td>
+                                                )}
+                                                {isColVisible('payment_status') && (
+                                                    <td className="px-4 py-3 text-center">
+                                                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border ${ps.bg} ${ps.text} ${ps.border}`}>
+                                                            {ps.label}
+                                                        </span>
+                                                    </td>
+                                                )}
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
 
                     {/* Pagination */}
                     {shipments?.last_page > 1 && (
-                        <div style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid #f1f5f9', background: '#fafafa' }}>
-                            <span style={{ fontSize: '13px', color: '#64748b' }}>
-                                عرض {shipments.from}–{shipments.to} من {shipments.total} شحنة
+                        <div className="p-3.5 bg-slate-50/80 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3.5">
+                            <span className="text-xs text-slate-600 font-mono font-semibold">
+                                عرض {shipments.from} إلى {shipments.to} من أصل {shipments.total} شحنة
                             </span>
-                            <div style={{ display: 'flex', gap: '6px' }}>
+                            <div className="flex gap-1">
                                 {shipments.links?.map((link, i) => (
                                     <button
                                         key={i}
                                         onClick={() => link.url && router.get(link.url)}
                                         disabled={!link.url}
-                                        style={{
-                                            padding: '5px 10px', borderRadius: '6px', fontSize: '13px',
-                                            border: '1px solid #e2e8f0',
-                                            background: link.active ? '#0ea5e9' : link.url ? '#fff' : '#f8fafc',
-                                            color: link.active ? '#fff' : link.url ? '#374151' : '#94a3b8',
-                                            cursor: link.url ? 'pointer' : 'default',
-                                        }}
                                         dangerouslySetInnerHTML={{ __html: link.label }}
+                                        className={`px-3 py-1 text-xs rounded-lg border transition ${
+                                            link.active
+                                                ? 'bg-[#1E6CB6] text-white border-[#1E6CB6] font-bold shadow-xs'
+                                                : link.url
+                                                ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                                : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                        }`}
                                     />
                                 ))}
                             </div>

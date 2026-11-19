@@ -30,6 +30,47 @@ class SaleService
         private readonly DocumentSequenceService $sequenceService,
     ) {}
 
+    /**
+     * احتساب الضريبة والمجاميع للسطر من إعدادات الصنف في الخادم مع التقريب لنصف للأعلى لخانتين
+     */
+    public function computeLineTaxAndTotals(?Product $product, float $netAfterDiscount, ?float $fallbackTax = null): array
+    {
+        $tax = 0.0;
+        $taxType = 'exclusive';
+        $taxId = $product?->tax_id;
+
+        if ($product && $product->tax_id) {
+            $product->loadMissing('tax');
+            $taxRate = (float) ($product->tax?->rate ?? 0);
+            $taxType = $product->tax_type ?? 'exclusive';
+
+            if ($taxRate > 0) {
+                if ($taxType === 'inclusive') {
+                    $tax = round($netAfterDiscount * $taxRate / (100 + $taxRate), 2, PHP_ROUND_HALF_UP);
+                } else {
+                    $tax = round($netAfterDiscount * $taxRate / 100, 2, PHP_ROUND_HALF_UP);
+                }
+            }
+        } elseif ($fallbackTax !== null && $fallbackTax > 0) {
+            $tax = round($fallbackTax, 2, PHP_ROUND_HALF_UP);
+        }
+
+        if ($taxType === 'inclusive') {
+            $lineTotal = round($netAfterDiscount, 2, PHP_ROUND_HALF_UP);
+            $subtotal  = round($netAfterDiscount - $tax, 2, PHP_ROUND_HALF_UP);
+        } else {
+            $subtotal  = round($netAfterDiscount, 2, PHP_ROUND_HALF_UP);
+            $lineTotal = round($subtotal + $tax, 2, PHP_ROUND_HALF_UP);
+        }
+
+        return [
+            'tax_id'       => $taxId,
+            'tax_amount'   => $tax,
+            'subtotal'     => $subtotal,
+            'total_amount' => $lineTotal,
+        ];
+    }
+
     // ──────────────────────────────────────────────────────────────
     // 1. إنشاء فاتورة مبيعات (Sale Order)
     // ──────────────────────────────────────────────────────────────
@@ -48,21 +89,57 @@ class SaleService
                 throw new InvalidArgumentException('لا توجد سنة مالية مفتوحة.');
             }
 
-            $orderNumber = $this->sequenceService->getNextNumber(
-                $data['branch_id'],
-                $fiscalYearId,
-                'sale_invoice',
-                'INV'
-            );
+            $orderNumber = !empty($data['order_number'])
+                ? $data['order_number']
+                : $this->sequenceService->getNextNumber(
+                    $data['branch_id'],
+                    $fiscalYearId,
+                    'sale_invoice',
+                    'INV'
+                );
+
+            if (!empty($data['order_number']) && SaleOrder::where('order_number', $orderNumber)->exists()) {
+                $orderNumber .= '-' . strtoupper(substr(uniqid(), -4));
+            }
 
             // Process lines
-            $processedLines = collect($data['lines'])->map(function ($line) {
+            $user = auth()->user();
+            $processedLines = collect($data['lines'])->map(function ($line) use ($user) {
                 $qty = (float) $line['quantity'];
                 $price = (float) $line['unit_price'];
-                $lineDiscount = 0.0;
 
+                if ($qty <= 0) {
+                    throw new InvalidArgumentException('الكمية يجب أن تكون أكبر من الصفر.');
+                }
+                if ($price < 0) {
+                    throw new InvalidArgumentException('سعر الوحدة لا يمكن أن يكون سالباً.');
+                }
+
+                // فحص الحد الأدنى لسعر البيع min_selling_price
+                $product = Product::find($line['product_id']);
+                if ($product && $product->min_selling_price && (float) $product->min_selling_price > 0) {
+                    $minPrice = (float) $product->min_selling_price;
+                    if ($price < $minPrice) {
+                        $hasOverride = $user && (
+                            $user->can('sales.override_min_price')
+                            || $user->can('pos.override_price')
+                            || $user->can('pos.override_min_price')
+                        );
+                        if (! $hasOverride) {
+                            $minFormatted = number_format($minPrice, 2);
+                            throw new InvalidArgumentException(
+                                "سعر بيع المنتج ({$product->name}) أقل من الحد الأدنى المسموح به ({$minFormatted})، ويتطلب صلاحية تجاوز السعر (sales.override_min_price)."
+                            );
+                        }
+                    }
+                }
+
+                $lineDiscount = 0.0;
                 if (!empty($line['discount_type']) && isset($line['discount_value'])) {
                     $discVal = (float) $line['discount_value'];
+                    if ($discVal < 0) {
+                        throw new InvalidArgumentException('قيمة الخصم لا يمكن أن تكون سالبة.');
+                    }
                     if ($line['discount_type'] === 'percentage') {
                         $lineDiscount = ($price * $qty) * ($discVal / 100);
                     } else {
@@ -72,9 +149,21 @@ class SaleService
                     $lineDiscount = (float) $line['discount_amount'];
                 }
 
-                $tax = (float) ($line['tax_amount'] ?? 0);
-                $subtotal = ($price * $qty) - $lineDiscount;
-                $lineTotal = isset($line['total_amount']) ? (float) $line['total_amount'] : ($subtotal + $tax);
+                if ($lineDiscount < 0) {
+                    throw new InvalidArgumentException('قيمة الخصم لا يمكن أن تكون سالبة.');
+                }
+
+                if ($lineDiscount > ($price * $qty)) {
+                    throw new InvalidArgumentException('خصم السطر لا يمكن أن يتجاوز إجمالي قيمة السطر.');
+                }
+
+                // ── احتساب الضريبة من إعداد المنتج (مصدر حقيقة واحد في الخادم) ──
+                $productForTax = $product ?? Product::find($line['product_id']);
+                $netAfterDiscount = ($price * $qty) - $lineDiscount;
+                $calc = $this->computeLineTaxAndTotals($productForTax, $netAfterDiscount, isset($line['tax_amount']) ? (float)$line['tax_amount'] : null);
+                $tax       = $calc['tax_amount'];
+                $subtotal  = $calc['subtotal'];
+                $lineTotal = $calc['total_amount'];
 
                 return [
                     ...$line,
@@ -95,6 +184,19 @@ class SaleService
             if (!empty($data['discount_id'])) {
                 $discountModel = Discount::find($data['discount_id']);
                 if ($discountModel && $discountModel->is_active) {
+                    if ($discountModel->branch_id && $discountModel->branch_id != $data['branch_id']) {
+                        throw new InvalidArgumentException('الخصم المحدد غير متاح لهذا الفرع.');
+                    }
+                    $today = $data['date'] ?? now()->toDateString();
+                    if ($discountModel->start_date && $today < $discountModel->start_date->toDateString()) {
+                        throw new InvalidArgumentException('الخصم المحدد لم يبدأ سريانه بعد.');
+                    }
+                    if ($discountModel->end_date && $today > $discountModel->end_date->toDateString()) {
+                        throw new InvalidArgumentException('الخصم المحدد منتهي الصلاحية.');
+                    }
+                    if ($discountModel->min_amount && $subtotal < (float) $discountModel->min_amount) {
+                        throw new InvalidArgumentException("الخصم يتطلب حداً أدنى للشراء قدره {$discountModel->min_amount}.");
+                    }
                     if ($discountModel->type === 'percentage') {
                         $headerDiscountAmount = $subtotal * ((float) $discountModel->value / 100);
                     } else {
@@ -103,6 +205,9 @@ class SaleService
                 }
             } elseif (!empty($data['discount_type']) && isset($data['discount_value'])) {
                 $discVal = (float) $data['discount_value'];
+                if ($discVal < 0) {
+                    throw new InvalidArgumentException('قيمة الخصم لا يمكن أن تكون سالبة.');
+                }
                 if ($data['discount_type'] === 'percentage') {
                     $headerDiscountAmount = $subtotal * ($discVal / 100);
                 } else {
@@ -112,7 +217,14 @@ class SaleService
                 $headerDiscountAmount = (float) $data['discount_amount'];
             }
 
+            if ($headerDiscountAmount < 0) {
+                throw new InvalidArgumentException('خصم الفاتورة لا يمكن أن يكون سالباً.');
+            }
+
             $shippingAmt = (float) ($data['shipping_amount'] ?? 0);
+            if ($shippingAmt < 0) {
+                throw new InvalidArgumentException('قيمة الشحن لا يمكن أن تكون سالبة.');
+            }
             $totalAmount = max(0, $subtotal - $headerDiscountAmount) + $linesTaxAmount + $shippingAmt;
 
             $order = SaleOrder::create([
@@ -123,16 +235,22 @@ class SaleService
                 'contact_id'          => $data['contact_id'] ?? null,
                 'branch_id'           => $data['branch_id'],
                 'warehouse_id'        => $data['warehouse_id'],
+                'import_batch_id'     => $data['import_batch_id'] ?? null,
                 'user_id'             => Auth::id() ?? $data['user_id'] ?? null,
                 'representative_id'   => $data['representative_id'] ?? null,
                 'shipping_company_id' => $data['shipping_company_id'] ?? null,
                 'discount_id'         => $data['discount_id'] ?? null,
+                'payment_term_number' => $data['payment_term_number'] ?? null,
+                'payment_term_type'   => $data['payment_term_type'] ?? null,
+                'cost_center_id'      => $data['cost_center_id'] ?? null,
+                'selling_price_group_id' => $data['selling_price_group_id'] ?? null,
                 'subtotal'            => round($subtotal, 4),
                 'discount_type'       => $data['discount_type'] ?? null,
                 'discount_value'      => round((float) ($data['discount_value'] ?? 0), 4),
                 'discount_amount'     => round($headerDiscountAmount, 4),
                 'tax_amount'          => round($linesTaxAmount, 4),
                 'shipping_amount'     => round($shippingAmt, 4),
+                'shipping_address'    => $data['shipping_address'] ?? null,
                 'total_amount'        => round($totalAmount, 4),
                 'paid_amount'         => 0,
                 'payment_status'      => 'unpaid',
@@ -140,6 +258,8 @@ class SaleService
                 'source_draft_id'     => $data['source_draft_id'] ?? null,
                 'source_quotation_id' => $data['source_quotation_id'] ?? null,
                 'notes'               => $data['notes'] ?? null,
+                'staff_notes'         => $data['staff_notes'] ?? null,
+                'document_path'       => $data['document_path'] ?? null,
             ]);
 
             foreach ($processedLines as $line) {
@@ -160,7 +280,7 @@ class SaleService
                     'discount_type'       => $line['discount_type'] ?? null,
                     'discount_value'      => round((float) ($line['discount_value'] ?? 0), 4),
                     'discount_amount'     => round((float) $line['discount_amount'], 4),
-                    'tax_id'              => $line['tax_id'] ?? null,
+                    'tax_id'              => $line['tax_id'] ?? $product->tax_id,
                     'tax_amount'          => round((float) $line['tax_amount'], 4),
                     'total_amount'        => round((float) $line['total_amount'], 4),
                     'cost_price'          => 0,
@@ -290,26 +410,29 @@ class SaleService
             $payment = SalePayment::create([
                 'sale_order_id'     => $order->id,
                 'pos_session_id'    => $data['pos_session_id'] ?? $order->pos_session_id,
-                'date'              => $data['date'],
+                'date'              => $data['date'] ?? $order->date ?? now()->toDateString(),
                 'amount'            => $amount,
                 'payment_method_id' => $data['payment_method_id'],
                 'treasury_id'       => $data['treasury_id'] ?? null,
                 'bank_account_id'   => $data['bank_account_id'] ?? null,
                 'reference'         => $data['reference'] ?? null,
-                'notes'             => $data['notes'] ?? null,
+                'notes'             => $data['notes'] ?? $data['note'] ?? null,
                 'created_by'        => Auth::id() ?? $data['created_by'] ?? null,
             ]);
 
             $paid = (float) $order->payments()->sum('amount');
             $total = (float) $order->total_amount;
+            // cap: paid_amount لا يتجاوز total_amount في السجل
+            // (الفرق = فكة للعميل، تُعالج خارج السجل)
+            $recordedPaid = min($paid, $total);
             $status = match (true) {
-                $paid <= 0     => 'unpaid',
-                $paid < $total => 'partial',
-                default        => 'paid',
+                $recordedPaid <= 0     => 'unpaid',
+                $recordedPaid < $total => 'partial',
+                default                => 'paid',
             };
 
             $order->update([
-                'paid_amount'    => round($paid, 4),
+                'paid_amount'    => round($recordedPaid, 4),
                 'payment_status' => $status,
             ]);
 
@@ -552,18 +675,19 @@ class SaleService
                 $qty = (float) $line['quantity'];
                 $price = (float) $line['unit_price'];
                 $disc = (float) ($line['discount_amount'] ?? 0);
-                $tax = (float) ($line['tax_amount'] ?? 0);
-                $subtotal = ($price * $qty) - $disc;
-                $lineTotal = isset($line['total_amount']) ? (float) $line['total_amount'] : ($subtotal + $tax);
+                $product = !empty($line['product_id']) ? Product::find($line['product_id']) : null;
+                $net = ($price * $qty) - $disc;
+                $calc = $this->computeLineTaxAndTotals($product, $net, isset($line['tax_amount']) ? (float)$line['tax_amount'] : null);
 
                 return [
                     ...$line,
                     'quantity'        => $qty,
                     'unit_price'      => $price,
                     'discount_amount' => $disc,
-                    'tax_amount'      => $tax,
-                    'subtotal'        => $subtotal,
-                    'total_amount'    => $lineTotal,
+                    'tax_amount'      => $calc['tax_amount'],
+                    'tax_id'          => $calc['tax_id'] ?? ($line['tax_id'] ?? null),
+                    'subtotal'        => $calc['subtotal'],
+                    'total_amount'    => $calc['total_amount'],
                 ];
             });
 
@@ -623,18 +747,19 @@ class SaleService
                 $qty = (float) $line['quantity'];
                 $price = (float) $line['unit_price'];
                 $disc = (float) ($line['discount_amount'] ?? 0);
-                $tax = (float) ($line['tax_amount'] ?? 0);
-                $subtotal = ($price * $qty) - $disc;
-                $lineTotal = isset($line['total_amount']) ? (float) $line['total_amount'] : ($subtotal + $tax);
+                $product = !empty($line['product_id']) ? Product::find($line['product_id']) : null;
+                $net = ($price * $qty) - $disc;
+                $calc = $this->computeLineTaxAndTotals($product, $net, isset($line['tax_amount']) ? (float)$line['tax_amount'] : null);
 
                 return [
                     ...$line,
                     'quantity'        => $qty,
                     'unit_price'      => $price,
                     'discount_amount' => $disc,
-                    'tax_amount'      => $tax,
-                    'subtotal'        => $subtotal,
-                    'total_amount'    => $lineTotal,
+                    'tax_amount'      => $calc['tax_amount'],
+                    'tax_id'          => $calc['tax_id'] ?? ($line['tax_id'] ?? null),
+                    'subtotal'        => $calc['subtotal'],
+                    'total_amount'    => $calc['total_amount'],
                 ];
             });
 
@@ -767,19 +892,29 @@ class SaleService
             $processedLines = collect($data['lines'])->map(function ($line) {
                 $qty = (float) $line['quantity'];
                 $price = (float) $line['unit_price'];
-                $total = isset($line['total_amount']) ? (float) $line['total_amount'] : ($qty * $price);
+                $disc = (float) ($line['discount_amount'] ?? 0);
+                $product = !empty($line['product_id']) ? Product::find($line['product_id']) : null;
+                $net = ($price * $qty) - $disc;
+                $calc = $this->computeLineTaxAndTotals($product, $net, isset($line['tax_amount']) ? (float)$line['tax_amount'] : null);
 
                 return [
                     ...$line,
-                    'quantity'     => $qty,
-                    'unit_price'   => $price,
-                    'total_amount' => $total,
+                    'quantity'        => $qty,
+                    'unit_price'      => $price,
+                    'discount_amount' => $disc,
+                    'tax_amount'      => $calc['tax_amount'],
+                    'tax_id'          => $calc['tax_id'] ?? ($line['tax_id'] ?? null),
+                    'subtotal'        => $calc['subtotal'],
+                    'total_amount'    => $calc['total_amount'],
                 ];
             });
 
-            $subtotal = $processedLines->sum('total_amount');
+            $subtotal = $processedLines->sum('subtotal');
+            $taxAmt = (float) $processedLines->sum('tax_amount');
+            if ($taxAmt == 0.0 && isset($data['tax_amount']) && (float) $data['tax_amount'] > 0) {
+                $taxAmt = (float) $data['tax_amount'];
+            }
             $discAmt = (float) ($data['discount_amount'] ?? 0);
-            $taxAmt = (float) ($data['tax_amount'] ?? 0);
             $totalAmount = $subtotal - $discAmt + $taxAmt;
 
             $draft = SaleDraft::create([
@@ -790,6 +925,7 @@ class SaleService
                 'branch_id'       => $data['branch_id'],
                 'warehouse_id'    => $data['warehouse_id'],
                 'user_id'         => Auth::id() ?? $data['user_id'] ?? null,
+                'is_held'         => $data['is_held'] ?? false,
                 'subtotal'        => round($subtotal, 4),
                 'discount_amount' => round($discAmt, 4),
                 'tax_amount'      => round($taxAmt, 4),
@@ -799,13 +935,15 @@ class SaleService
 
             foreach ($processedLines as $line) {
                 SaleDraftLine::create([
-                    'sale_draft_id' => $draft->id,
-                    'product_id'    => $line['product_id'],
-                    'variation_id'  => $line['variation_id'] ?? null,
-                    'quantity'      => $line['quantity'],
-                    'unit_id'       => $line['unit_id'] ?? Product::find($line['product_id'])?->unit_id,
-                    'unit_price'    => round((float) $line['unit_price'], 4),
-                    'total_amount'  => round((float) $line['total_amount'], 4),
+                    'sale_draft_id'   => $draft->id,
+                    'product_id'      => $line['product_id'],
+                    'variation_id'    => $line['variation_id'] ?? null,
+                    'quantity'        => $line['quantity'],
+                    'unit_id'         => $line['unit_id'] ?? Product::find($line['product_id'])?->unit_id,
+                    'unit_price'      => round((float) $line['unit_price'], 4),
+                    'discount_amount' => round((float) ($line['discount_amount'] ?? 0), 4),
+                    'tax_amount'      => round((float) ($line['tax_amount'] ?? 0), 4),
+                    'total_amount'    => round((float) $line['total_amount'], 4),
                 ]);
             }
 
@@ -823,19 +961,29 @@ class SaleService
             $processedLines = collect($data['lines'])->map(function ($line) {
                 $qty = (float) $line['quantity'];
                 $price = (float) $line['unit_price'];
-                $total = isset($line['total_amount']) ? (float) $line['total_amount'] : ($qty * $price);
+                $disc = (float) ($line['discount_amount'] ?? 0);
+                $product = !empty($line['product_id']) ? Product::find($line['product_id']) : null;
+                $net = ($price * $qty) - $disc;
+                $calc = $this->computeLineTaxAndTotals($product, $net, isset($line['tax_amount']) ? (float)$line['tax_amount'] : null);
 
                 return [
                     ...$line,
-                    'quantity'     => $qty,
-                    'unit_price'   => $price,
-                    'total_amount' => $total,
+                    'quantity'        => $qty,
+                    'unit_price'      => $price,
+                    'discount_amount' => $disc,
+                    'tax_amount'      => $calc['tax_amount'],
+                    'tax_id'          => $calc['tax_id'] ?? ($line['tax_id'] ?? null),
+                    'subtotal'        => $calc['subtotal'],
+                    'total_amount'    => $calc['total_amount'],
                 ];
             });
 
-            $subtotal = $processedLines->sum('total_amount');
+            $subtotal = $processedLines->sum('subtotal');
+            $taxAmt = (float) $processedLines->sum('tax_amount');
+            if ($taxAmt == 0.0 && isset($data['tax_amount']) && (float) $data['tax_amount'] > 0) {
+                $taxAmt = (float) $data['tax_amount'];
+            }
             $discAmt = (float) ($data['discount_amount'] ?? 0);
-            $taxAmt = (float) ($data['tax_amount'] ?? 0);
             $totalAmount = $subtotal - $discAmt + $taxAmt;
 
             $draft->update([
@@ -843,6 +991,7 @@ class SaleService
                 'contact_id'      => array_key_exists('contact_id', $data) ? $data['contact_id'] : $draft->contact_id,
                 'branch_id'       => $data['branch_id'] ?? $draft->branch_id,
                 'warehouse_id'    => $data['warehouse_id'] ?? $draft->warehouse_id,
+                'is_held'         => array_key_exists('is_held', $data) ? $data['is_held'] : $draft->is_held,
                 'subtotal'        => round($subtotal, 4),
                 'discount_amount' => round($discAmt, 4),
                 'tax_amount'      => round($taxAmt, 4),
@@ -854,13 +1003,15 @@ class SaleService
 
             foreach ($processedLines as $line) {
                 SaleDraftLine::create([
-                    'sale_draft_id' => $draft->id,
-                    'product_id'    => $line['product_id'],
-                    'variation_id'  => $line['variation_id'] ?? null,
-                    'quantity'      => $line['quantity'],
-                    'unit_id'       => $line['unit_id'] ?? Product::find($line['product_id'])?->unit_id,
-                    'unit_price'    => round((float) $line['unit_price'], 4),
-                    'total_amount'  => round((float) $line['total_amount'], 4),
+                    'sale_draft_id'   => $draft->id,
+                    'product_id'      => $line['product_id'],
+                    'variation_id'    => $line['variation_id'] ?? null,
+                    'quantity'        => $line['quantity'],
+                    'unit_id'         => $line['unit_id'] ?? Product::find($line['product_id'])?->unit_id,
+                    'unit_price'      => round((float) $line['unit_price'], 4),
+                    'discount_amount' => round((float) ($line['discount_amount'] ?? 0), 4),
+                    'tax_amount'      => round((float) ($line['tax_amount'] ?? 0), 4),
+                    'total_amount'    => round((float) $line['total_amount'], 4),
                 ]);
             }
 

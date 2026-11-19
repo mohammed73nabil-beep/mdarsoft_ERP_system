@@ -17,12 +17,16 @@ class SaleDraftLine extends Model
         'quantity',
         'unit_id',
         'unit_price',
+        'discount_amount',
+        'tax_amount',
         'total_amount',
     ];
 
     protected $casts = [
         'quantity' => 'decimal:4',
         'unit_price' => 'decimal:4',
+        'discount_amount' => 'decimal:4',
+        'tax_amount' => 'decimal:4',
         'total_amount' => 'decimal:4',
     ];
 

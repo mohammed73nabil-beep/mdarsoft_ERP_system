@@ -292,6 +292,13 @@ class SalesReportsAndImportScreensTest extends TestCase
         $templateResponse->assertHeader('Content-Disposition', 'attachment; filename="sales_import_template.csv"');
 
         // 3. معالجة ملف استيراد سليم
+        \App\Models\StockBalance::create([
+            'product_id' => $this->product->id,
+            'warehouse_id' => $this->warehouse->id,
+            'quantity' => 20,
+            'avg_cost' => 300,
+        ]);
+
         $csvContent = "customer_phone_or_name,date,product_sku_or_barcode,quantity,unit_price\n";
         $csvContent .= "0501234567,2026-11-01,SAM-27,2,500\n";
 

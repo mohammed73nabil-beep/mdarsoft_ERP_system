@@ -127,7 +127,7 @@ class PosCheckoutService
 
             // فحص تتبع المنتج والسيريالات
             if ($product->tracking_type === 'serial') {
-                $serialIds = $line['serial_ids'] ?? [];
+                $serialIds = $line['serial_ids'] ?? $line['serials'] ?? [];
                 if (count($serialIds) !== (int) $qty) {
                     throw new InvalidArgumentException(
                         "المنتج بالسيريال ({$product->name}) يتطلب سيريال لكل وحدة (المحدد: " . count($serialIds) . "، المطلوب: {$qty})."
@@ -174,14 +174,52 @@ class PosCheckoutService
                 $lineDisc = (float) $line['discount_amount'];
             }
 
-            $lineSubtotal        = ($price * $qty) - $lineDisc;
-            $calculatedSubtotal += $lineSubtotal;
-            $calculatedTax      += (float) ($line['tax_amount'] ?? 0);
+            $netAfterDisc = ($price * $qty) - $lineDisc;
+
+            // احتساب الضريبة من إعداد المنتج (server-side، يتطابق مع SaleService)
+            $product->loadMissing('tax');
+            $taxRate = (float) ($product->tax?->rate ?? 0);
+            $taxType = $product->tax_type ?? 'exclusive';
+            $lineTax = 0.0;
+            if ($product->tax_id && $taxRate > 0) {
+                $lineTax = $taxType === 'inclusive'
+                    ? round($netAfterDisc * $taxRate / (100 + $taxRate), 2, PHP_ROUND_HALF_UP)
+                    : round($netAfterDisc * $taxRate / 100, 2, PHP_ROUND_HALF_UP);
+            }
+
+            if ($taxType === 'inclusive') {
+                $calculatedSubtotal += ($netAfterDisc - $lineTax);
+            } else {
+                $calculatedSubtotal += $netAfterDisc;
+            }
+            $calculatedTax += $lineTax;
         }
 
         // احتساب الخصم العام
         $headerDiscAmount = 0.0;
-        if (!empty($data['discount_type']) && isset($data['discount_value'])) {
+        if (!empty($data['discount_id'])) {
+            $discountModel = \App\Models\Discount::find($data['discount_id']);
+            if ($discountModel && $discountModel->is_active) {
+                if ($discountModel->branch_id && $discountModel->branch_id != $session->branch_id) {
+                    throw new InvalidArgumentException('الخصم المحدد غير متاح لهذا الفرع.');
+                }
+                $today = now()->toDateString();
+                if ($discountModel->start_date && $today < $discountModel->start_date->toDateString()) {
+                    throw new InvalidArgumentException('الخصم المحدد لم يبدأ سريانه بعد.');
+                }
+                if ($discountModel->end_date && $today > $discountModel->end_date->toDateString()) {
+                    throw new InvalidArgumentException('الخصم المحدد منتهي الصلاحية.');
+                }
+                if ($discountModel->min_amount && $calculatedSubtotal < (float) $discountModel->min_amount) {
+                    throw new InvalidArgumentException("الخصم يتطلب حداً أدنى للشراء قدره {$discountModel->min_amount}.");
+                }
+                if ($discountModel->type === 'percentage') {
+                    $headerDiscAmount = $calculatedSubtotal * ((float) $discountModel->value / 100);
+                } else {
+                    $headerDiscAmount = (float) $discountModel->value;
+                }
+            }
+        } elseif (!empty($data['discount_type']) && isset($data['discount_value'])) {
             $headerDiscAmount = $data['discount_type'] === 'percentage'
                 ? $calculatedSubtotal * ((float) $data['discount_value'] / 100)
                 : (float) $data['discount_value'];
@@ -202,6 +240,34 @@ class PosCheckoutService
                 $totalPaidExpected += $amt;
             }
         }
+
+        // ── منع الدفع الزائد عبر طرق غير كاش ──
+        // الكاش يُسمح له بمبلغ أكبر (الباقي = فكة للعميل)
+        // أما الشبكة/البطاقة وغيرها فيجب أن تساوي الإجمالي تماماً (±0.05)
+        $cashPaymentMethodIds = \App\Models\PaymentMethod::where('type', 'cash')->pluck('id')->map(fn($id) => (string)$id)->toArray();
+        $nonCashPaid = 0.0;
+        $cashPaid    = 0.0;
+        foreach ($payments as $p) {
+            $amt = (float) ($p['amount'] ?? 0);
+            if ($amt <= 0) continue;
+            $methodId = (string) ($p['payment_method_id'] ?? '');
+            if (in_array($methodId, $cashPaymentMethodIds)) {
+                $cashPaid += $amt;
+            } else {
+                $nonCashPaid += $amt;
+            }
+        }
+        // غير الكاش: لا يجوز أن يتجاوز الإجمالي
+        if ($nonCashPaid > round($totalOrderAmount + 0.05, 4)) {
+            throw new InvalidArgumentException(
+                sprintf(
+                    'مبلغ الدفع غير النقدي (%.2f ر.س) يتجاوز إجمالي الفاتورة (%.2f ر.س).',
+                    $nonCashPaid, $totalOrderAmount
+                )
+            );
+        }
+        // إجمالي المدفوع لا يتجاوز الإجمالي + 0.05 للتسامح
+        // (الكاش: نحتفظ بالمبلغ كاملاً ويُحسب الباقي كفكة)
 
         $unpaidDifference = round($totalOrderAmount - $totalPaidExpected, 4);
         $isCredit         = $unpaidDifference > 0.0001 || !empty($data['is_credit']);
@@ -229,29 +295,51 @@ class PosCheckoutService
         }
 
         // تجهيز بيانات الدفعات وربطها بالجلسة والخزينة الافتراضية
+        // المبلغ المسجل في sale_payments.amount يجب أن يكون المبلغ المطبق فعلياً (<= إجمالي الفاتورة)
+        // وما زاد في الكاش هو باقي (فكة) للعميل لا يدخل في إيراد الخزينة ولا في رصيد الفاتورة
         $preparedPayments = [];
+        $remainingOrderAmount = $totalOrderAmount;
+
         foreach ($payments as $p) {
-            $amt = round((float) ($p['amount'] ?? 0), 4);
-            if ($amt <= 0) {
+            $tenderedAmt = round((float) ($p['amount'] ?? 0), 4);
+            if ($tenderedAmt <= 0) {
                 continue;
             }
 
+            // تطبيق المبلغ بما لا يتجاوز المتبقي من إجمالي الفاتورة
+            $appliedAmt = min($tenderedAmt, $remainingOrderAmount);
+            $changeAmt  = max(0.0, $tenderedAmt - $appliedAmt);
+            $remainingOrderAmount = max(0.0, $remainingOrderAmount - $appliedAmt);
+
+            $noteText = $p['notes'] ?? 'دفع نقطة بيع POS';
+            if ($changeAmt > 0) {
+                $noteText .= sprintf(' (المستلم: %.2f ر.س، الباقي للعميل: %.2f ر.س)', $tenderedAmt, $changeAmt);
+            }
+
             $preparedPayments[] = [
-                'amount'            => $amt,
+                'amount'            => $appliedAmt,
                 'payment_method_id' => $p['payment_method_id'],
                 'pos_session_id'    => $session->id,
                 'treasury_id'       => $p['treasury_id'] ?? $treasuryId,
                 'bank_account_id'   => $p['bank_account_id'] ?? null,
                 'date'              => $p['date'] ?? $data['date'] ?? now()->toDateString(),
                 'reference'         => $p['reference'] ?? null,
-                'notes'             => $p['notes'] ?? 'دفع نقطة بيع POS',
+                'notes'             => $noteText,
             ];
         }
 
         // 6. تنفيذ المعاملة داخل Transaction موحدة باستخدام SaleService
         return DB::transaction(function () use ($data, $session, $branchId, $warehouseId, $fiscalYearId, $contactId, $user, $preparedPayments, $idempotencyKey) {
+            $normalizedLines = collect($data['lines'])->map(function ($l) {
+                return [
+                    ...$l,
+                    'serial_ids' => $l['serial_ids'] ?? $l['serials'] ?? [],
+                ];
+            })->toArray();
+
             $salePayload = [
                 ...$data,
+                'lines'          => $normalizedLines,
                 'pos_session_id' => $session->id,
                 'branch_id'      => $branchId,
                 'warehouse_id'   => $warehouseId,

@@ -21,7 +21,19 @@ class StoreSalePaymentRequest extends FormRequest
             'bank_account_id'   => ['nullable', 'exists:bank_accounts,id'],
             'reference'         => ['nullable', 'string', 'max:100'],
             'notes'             => ['nullable', 'string', 'max:500'],
+            'note'              => ['nullable', 'string', 'max:500'],
         ];
+    }
+
+    public function validated($key = null, $default = null)
+    {
+        $validated = parent::validated($key, $default);
+        if (is_array($validated)) {
+            if (!empty($validated['note']) && empty($validated['notes'])) {
+                $validated['notes'] = $validated['note'];
+            }
+        }
+        return $validated;
     }
 
     public function messages(): array

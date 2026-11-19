@@ -20,12 +20,15 @@ class UpdateSaleDraftRequest extends FormRequest
             'date'                 => ['required', 'date'],
             'discount_amount'      => ['nullable', 'numeric', 'min:0'],
             'tax_amount'           => ['nullable', 'numeric', 'min:0'],
+            'is_held'              => ['nullable', 'boolean'],
             'notes'                => ['nullable', 'string', 'max:1000'],
             'lines'                => ['required', 'array', 'min:1'],
             'lines.*.product_id'   => ['required', 'exists:products,id'],
             'lines.*.variation_id' => ['nullable', 'exists:product_variations,id'],
             'lines.*.quantity'     => ['required', 'numeric', 'gt:0'],
             'lines.*.unit_price'   => ['required', 'numeric', 'min:0'],
+            'lines.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'lines.*.tax_amount'   => ['nullable', 'numeric', 'min:0'],
             'lines.*.total_amount' => ['nullable', 'numeric', 'min:0'],
         ];
     }

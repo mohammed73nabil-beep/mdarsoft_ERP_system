@@ -6,6 +6,13 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class StoreContactRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        if ($this->filled('customer_group_id') && ! $this->filled('contact_group_id')) {
+            $this->merge(['contact_group_id' => $this->input('customer_group_id')]);
+        }
+    }
+
     public function authorize(): bool
     {
         $type = $this->input('type');
@@ -20,14 +27,14 @@ class StoreContactRequest extends FormRequest
         }
 
         if ($type === 'supplier') {
-            return $user->can('contacts.suppliers.view');
+            return $user->can('contacts.suppliers.view') || $user->can('contacts.create');
         }
 
         if ($type === 'customer') {
-            return $user->can('contacts.customers.view');
+            return $user->can('contacts.customers.view') || $user->can('contacts.create');
         }
 
-        return $user->can('contacts.view');
+        return $user->can('contacts.view') || $user->can('contacts.create');
     }
 
     public function rules(): array

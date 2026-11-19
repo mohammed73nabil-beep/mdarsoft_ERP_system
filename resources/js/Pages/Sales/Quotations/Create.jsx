@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { Head, Link, useForm } from '@inertiajs/react';
+import React, { useState, useMemo } from 'react';
+import { Head, Link, useForm, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModalShell from '@/Components/Sales/ModalShell';
+import { formatCurrency } from '@/Components/Sales/formatCurrency';
 import {
     FileText,
     Plus,
@@ -8,68 +10,157 @@ import {
     Save,
     ArrowRight,
     Building2,
+    Warehouse,
+    Search,
+    User,
     Calendar,
-    Tag,
+    Layers,
+    Truck,
 } from 'lucide-react';
 
+/**
+ * Screen 8: إضافة اقتباس (Add Quotation)
+ * مطابقة حرفية لمرجع docs/screens/sales.md شاشة رقم 8
+ */
 export default function QuotationCreate({
     customers = [],
     branches = [],
     warehouses = [],
     products = [],
+    representatives = [],
+    costCenters = [],
+    taxes = [],
+    sellingPriceGroups = [],
     defaultBranchId = null,
 }) {
+    const [customerList, setCustomerList] = useState(customers);
+    const [showQuickCustomerModal, setShowQuickCustomerModal] = useState(false);
+    const [quickCustomer, setQuickCustomer] = useState({
+        name: '',
+        phone: '',
+        contact_group_id: '',
+    });
+    const [quickCustomerLoading, setQuickCustomerLoading] = useState(false);
+    const [quickCustomerError, setQuickCustomerError] = useState('');
+
+    const [productSearch, setProductSearch] = useState('');
+
+    const initialLine = {
+        product_id: '',
+        variation_id: null,
+        product_name: '',
+        sku: '',
+        quantity: 1,
+        unit_name: 'قطعة',
+        unit_price: 0,
+        discount_amount: 0,
+        tax_id: '',
+        tax_amount: 0,
+        tax_rate: 0,
+        unit_price_inc_tax: 0,
+        total_amount: 0,
+        notes: '',
+    };
+
     const { data, setData, post, processing, errors } = useForm({
         branch_id: defaultBranchId || (branches[0]?.id ?? ''),
         warehouse_id: warehouses[0]?.id ?? '',
         contact_id: '',
         date: new Date().toISOString().split('T')[0],
         expiry_date: '',
+        representative_id: '',
+        cost_center_id: '',
+        selling_price_group_id: '',
+        shipping_address: '',
+        payment_term_number: '',
+        payment_term_type: 'days',
         discount_amount: 0,
+        tax_amount: 0,
         notes: '',
-        lines: [
-            {
-                product_id: '',
-                quantity: 1,
-                unit_price: 0,
-                discount_amount: 0,
-                tax_amount: 0,
-                total_amount: 0,
-            },
-        ],
+        lines: [initialLine],
     });
 
-    const handleProductChange = (index, productId) => {
-        const prod = products.find((p) => p.id === Number(productId));
-        const updated = [...data.lines];
+    // Warehouses filtered by branch
+    const filteredWarehouses = useMemo(() => {
+        return warehouses.filter(
+            (w) => !data.branch_id || String(w.branch_id) === String(data.branch_id)
+        );
+    }, [warehouses, data.branch_id]);
 
-        if (prod) {
-            const price = Number(prod.selling_price || 0);
-            const qty = Number(updated[index].quantity || 1);
-            updated[index] = {
-                ...updated[index],
-                product_id: prod.id,
-                unit_price: price,
-                total_amount: price * qty,
-            };
-        }
-        setData('lines', updated);
+    // Product search suggestions
+    const productSuggestions = useMemo(() => {
+        if (!productSearch.trim()) return [];
+        const term = productSearch.toLowerCase();
+        return products.filter(
+            (p) =>
+                p.name.toLowerCase().includes(term) ||
+                (p.sku && p.sku.toLowerCase().includes(term))
+        ).slice(0, 8);
+    }, [products, productSearch]);
+
+    // Recalculate line
+    const recalculateLine = (line) => {
+        const qty = Number(line.quantity || 0);
+        const price = Number(line.unit_price || 0);
+        const discount = Number(line.discount_amount || 0);
+        const taxRate = Number(line.tax_rate || 0);
+
+        const taxableBase = Math.max(0, (qty * price) - discount);
+        const taxAmount = (taxableBase * taxRate) / 100;
+        const total = taxableBase + taxAmount;
+        const priceIncTax = price + (price * taxRate) / 100;
+
+        return {
+            ...line,
+            tax_amount: Number(taxAmount.toFixed(4)),
+            unit_price_inc_tax: Number(priceIncTax.toFixed(4)),
+            total_amount: Number(total.toFixed(4)),
+        };
+    };
+
+    const handleSelectProduct = (product, lineIndex = null) => {
+        const targetIndex = lineIndex !== null ? lineIndex : (data.lines.length === 1 && !data.lines[0].product_id ? 0 : data.lines.length);
+        const price = Number(product.selling_price || 0);
+        const tax = taxes.find((t) => t.id === product.tax_id);
+        const taxRate = tax ? Number(tax.rate) : 0;
+
+        const updatedLine = recalculateLine({
+            product_id: product.id,
+            variation_id: null,
+            product_name: product.name,
+            sku: product.sku || '',
+            quantity: 1,
+            unit_name: product.unit?.name || 'قطعة',
+            unit_price: price,
+            discount_amount: 0,
+            tax_id: product.tax_id || '',
+            tax_amount: 0,
+            tax_rate: taxRate,
+            unit_price_inc_tax: price,
+            total_amount: price,
+            notes: '',
+        });
+
+        const newLines = [...data.lines];
+        newLines[targetIndex] = updatedLine;
+        setData('lines', newLines);
+        setProductSearch('');
     };
 
     const handleLineChange = (index, field, value) => {
-        const updated = [...data.lines];
-        updated[index][field] = value;
-        const qty = Number(updated[index].quantity || 0);
-        const price = Number(updated[index].unit_price || 0);
-        updated[index].total_amount = qty * price;
-        setData('lines', updated);
+        const line = { ...data.lines[index], [field]: value };
+        if (field === 'tax_id') {
+            const tax = taxes.find((t) => String(t.id) === String(value));
+            line.tax_rate = tax ? Number(tax.rate) : 0;
+        }
+        const updated = recalculateLine(line);
+        const newLines = [...data.lines];
+        newLines[index] = updated;
+        setData('lines', newLines);
     };
 
     const addLine = () => {
-        setData('lines', [
-            ...data.lines,
-            { product_id: '', quantity: 1, unit_price: 0, discount_amount: 0, tax_amount: 0, total_amount: 0 },
-        ]);
+        setData('lines', [...data.lines, { ...initialLine }]);
     };
 
     const removeLine = (index) => {
@@ -77,171 +168,575 @@ export default function QuotationCreate({
         setData('lines', data.lines.filter((_, i) => i !== index));
     };
 
-    const grandTotal = data.lines.reduce((sum, l) => sum + Number(l.total_amount || 0), 0);
+    // Totals
+    const totalItems = data.lines.filter(l => l.product_id).reduce((sum, l) => sum + Number(l.quantity || 0), 0);
+    const subtotal = data.lines.reduce((sum, l) => sum + (Number(l.quantity || 0) * Number(l.unit_price || 0)), 0);
+    const linesDiscount = data.lines.reduce((sum, l) => sum + Number(l.discount_amount || 0), 0);
+    const linesTax = data.lines.reduce((sum, l) => sum + Number(l.tax_amount || 0), 0);
+    const grandTotal = Math.max(0, subtotal - linesDiscount + linesTax - Number(data.discount_amount || 0));
+
+    // Quick customer submit
+    const handleQuickCustomerSubmit = async (e) => {
+        e.preventDefault();
+        setQuickCustomerLoading(true);
+        setQuickCustomerError('');
+
+        try {
+            const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+            const res = await fetch('/contacts/customers', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': token || '',
+                },
+                body: JSON.stringify({
+                    name: quickCustomer.name,
+                    phone: quickCustomer.phone,
+                    contact_group_id: quickCustomer.contact_group_id || null,
+                    type: 'customer',
+                }),
+            });
+
+            const result = await res.json();
+            if (res.ok && result.contact) {
+                setCustomerList(prev => [result.contact, ...prev]);
+                setData('contact_id', result.contact.id);
+                setShowQuickCustomerModal(false);
+                setQuickCustomer({ name: '', phone: '', contact_group_id: '' });
+            } else {
+                setQuickCustomerError(result.message || 'تعذر إضافة العميل.');
+            }
+        } catch (err) {
+            setQuickCustomerError('حدث خطأ أثناء حفظ العميل الجديد.');
+        } finally {
+            setQuickCustomerLoading(false);
+        }
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        post('/sales/quotations');
+        const validLines = data.lines.filter((l) => l.product_id);
+        if (validLines.length === 0) {
+            alert('يرجى اختيار صنف واحد على الأقل لعرض السعر.');
+            return;
+        }
+
+        router.post('/sales/quotations', {
+            ...data,
+            lines: validLines.map((l) => ({
+                product_id: l.product_id,
+                variation_id: l.variation_id || null,
+                quantity: Number(l.quantity),
+                unit_price: Number(l.unit_price),
+                discount_amount: Number(l.discount_amount || 0),
+                tax_amount: Number(l.tax_amount || 0),
+                total_amount: Number(l.total_amount),
+                notes: l.notes || null,
+            })),
+            tax_amount: linesTax,
+        });
     };
 
     return (
-        <AppLayout title="إضافة عرض سعر جديد">
-            <Head title="إضافة عرض سعر جديد" />
+        <AppLayout title="إضافة اقتباس">
+            <Head title="إضافة اقتباس - عرض سعر جديد" />
 
-            <div className="p-6 max-w-5xl mx-auto space-y-6">
-                <div>
+            <div className="space-y-6">
+                {/* Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+                            <Link href="/sales/all" className="hover:text-[var(--color-action)] transition">المبيعات</Link>
+                            <span>/</span>
+                            <Link href="/sales/quotations" className="hover:text-[var(--color-action)] transition">عروض الأسعار</Link>
+                            <span>/</span>
+                            <span className="text-slate-800 font-bold">إضافة اقتباس</span>
+                        </div>
+                        <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[var(--color-action)] flex items-center justify-center border border-blue-100 shadow-2xs">
+                                <FileText className="w-5 h-5" />
+                            </div>
+                            <span>إضافة اقتباس</span>
+                        </h1>
+                        <p className="text-xs text-slate-500 mt-1">
+                            إنشاء بيان وعرض أسعار جديد للعميل مع تحديد فترة صلاحية العرض
+                        </p>
+                    </div>
+
                     <Link
                         href="/sales/quotations"
-                        className="inline-flex items-center gap-1.5 text-slate-400 hover:text-white text-sm mb-2 transition-colors"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 shadow-2xs transition self-start sm:self-auto"
+                        aria-label="العودة لقائمة بيان الأسعار"
+                        title="العودة"
                     >
                         <ArrowRight className="w-4 h-4" />
-                        العودة لقائمة عروض الأسعار
+                        <span>العودة لقائمة بيان الأسعار</span>
                     </Link>
-                    <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-                        <FileText className="w-7 h-7 text-blue-500" />
-                        إنشاء عرض سعر جديد
-                    </h1>
                 </div>
 
                 <form onSubmit={handleSubmit} className="space-y-6">
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg grid grid-cols-1 md:grid-cols-4 gap-4">
-                        <div>
-                            <label className="text-xs text-slate-400 mb-1 block">الفرع *</label>
-                            <select
-                                value={data.branch_id}
-                                onChange={(e) => setData('branch_id', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
-                            >
-                                {branches.map((b) => (
-                                    <option key={b.id} value={b.id}>{b.name}</option>
-                                ))}
-                            </select>
-                        </div>
+                    {/* General Metadata Card */}
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-2xs space-y-4">
+                        <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-3">
+                            <Building2 className="w-4 h-4 text-[var(--color-action)]" />
+                            <span>البيانات العامة لعرض السعر</span>
+                        </h2>
 
-                        <div>
-                            <label className="text-xs text-slate-400 mb-1 block">العميل</label>
-                            <select
-                                value={data.contact_id}
-                                onChange={(e) => setData('contact_id', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
-                            >
-                                <option value="">عميل محتمل</option>
-                                {customers.map((c) => (
-                                    <option key={c.id} value={c.id}>{c.name}</option>
-                                ))}
-                            </select>
-                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+                            {/* Branch */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">الفرع *</label>
+                                <select
+                                    value={data.branch_id}
+                                    onChange={(e) => setData('branch_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-bold"
+                                    required
+                                >
+                                    {branches.map((b) => (
+                                        <option key={b.id} value={b.id}>{b.name}</option>
+                                    ))}
+                                </select>
+                            </div>
 
-                        <div>
-                            <label className="text-xs text-slate-400 mb-1 block">تاريخ العرض *</label>
-                            <input
-                                type="date"
-                                value={data.date}
-                                onChange={(e) => setData('date', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
-                            />
-                        </div>
+                            {/* Warehouse */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">المستودع</label>
+                                <select
+                                    value={data.warehouse_id}
+                                    onChange={(e) => setData('warehouse_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-bold"
+                                >
+                                    <option value="">كل المستودعات</option>
+                                    {filteredWarehouses.map((w) => (
+                                        <option key={w.id} value={w.id}>{w.name}</option>
+                                    ))}
+                                </select>
+                            </div>
 
-                        <div>
-                            <label className="text-xs text-slate-400 mb-1 block">تاريخ الانتهاء</label>
-                            <input
-                                type="date"
-                                value={data.expiry_date}
-                                onChange={(e) => setData('expiry_date', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
-                        <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-                            <h2 className="text-sm font-semibold text-white">البنود المقترحة</h2>
-                            <button
-                                type="button"
-                                onClick={addLine}
-                                className="text-xs px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-medium flex items-center gap-1"
-                            >
-                                <Plus className="w-3.5 h-3.5" />
-                                إضافة سطر
-                            </button>
-                        </div>
-
-                        {data.lines.map((l, idx) => (
-                            <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end bg-slate-800/40 p-3 rounded-lg border border-slate-700/60">
-                                <div className="md:col-span-6">
-                                    <label className="text-xs text-slate-400 mb-1 block">المنتج</label>
-                                    <select
-                                        value={l.product_id}
-                                        onChange={(e) => handleProductChange(idx, e.target.value)}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                            {/* Customer + Quick Add Modal */}
+                            <div>
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <label className="text-xs font-bold text-slate-800">العميل</label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowQuickCustomerModal(true)}
+                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--color-action)] hover:underline"
+                                        aria-label="إضافة عميل سريع"
+                                        title="إضافة عميل جديد"
                                     >
-                                        <option value="">اختر المنتج...</option>
-                                        {products.map((p) => (
-                                            <option key={p.id} value={p.id}>{p.name} ({p.selling_price} ر.س)</option>
-                                        ))}
-                                    </select>
+                                        <Plus className="w-3 h-3" />
+                                        <span>عميل سريع</span>
+                                    </button>
                                 </div>
+                                <select
+                                    value={data.contact_id}
+                                    onChange={(e) => setData('contact_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-semibold"
+                                >
+                                    <option value="">عميل نقدي افتراضي</option>
+                                    {customerList.map((c) => (
+                                        <option key={c.id} value={c.id}>{c.name} {c.phone ? `(${c.phone})` : ''}</option>
+                                    ))}
+                                </select>
+                            </div>
 
-                                <div className="md:col-span-2">
-                                    <label className="text-xs text-slate-400 mb-1 block">الكمية</label>
-                                    <input
-                                        type="number"
-                                        min="1"
-                                        value={l.quantity}
-                                        onChange={(e) => handleLineChange(idx, 'quantity', e.target.value)}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
-                                    />
-                                </div>
+                            {/* Date */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">تاريخ العرض *</label>
+                                <input
+                                    type="date"
+                                    value={data.date}
+                                    onChange={(e) => setData('date', e.target.value)}
+                                    dir="ltr"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                    required
+                                />
+                            </div>
 
-                                <div className="md:col-span-2">
-                                    <label className="text-xs text-slate-400 mb-1 block">السعر</label>
+                            {/* Expiry Date */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">تاريخ انتهاء الصلاحية</label>
+                                <input
+                                    type="date"
+                                    value={data.expiry_date}
+                                    onChange={(e) => setData('expiry_date', e.target.value)}
+                                    dir="ltr"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                />
+                            </div>
+
+                            {/* Representative */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">المندوب / البائع</label>
+                                <select
+                                    value={data.representative_id}
+                                    onChange={(e) => setData('representative_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                >
+                                    <option value="">بدون مندوب</option>
+                                    {representatives.map((r) => (
+                                        <option key={r.id} value={r.id}>{r.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Selling Price Group */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">مجموعة سعر البيع</label>
+                                <select
+                                    value={data.selling_price_group_id}
+                                    onChange={(e) => setData('selling_price_group_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                >
+                                    <option value="">السعر الافتراضي</option>
+                                    {sellingPriceGroups.map((g) => (
+                                        <option key={g.id} value={g.id}>{g.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Cost Center */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">مركز التكلفة</label>
+                                <select
+                                    value={data.cost_center_id}
+                                    onChange={(e) => setData('cost_center_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                >
+                                    <option value="">بدون مركز تكلفة</option>
+                                    {costCenters.map((cc) => (
+                                        <option key={cc.id} value={cc.id}>{cc.name} ({cc.code})</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Payment Term */}
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">فترة السداد والائتمان</label>
+                                <div className="flex gap-2">
                                     <input
                                         type="number"
                                         min="0"
-                                        value={l.unit_price}
-                                        onChange={(e) => handleLineChange(idx, 'unit_price', e.target.value)}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                                        value={data.payment_term_number}
+                                        onChange={(e) => setData('payment_term_number', e.target.value)}
+                                        placeholder="المدة"
+                                        className="w-1/2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono font-bold focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                    />
+                                    <select
+                                        value={data.payment_term_type}
+                                        onChange={(e) => setData('payment_term_type', e.target.value)}
+                                        className="w-1/2 bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                    >
+                                        <option value="days">يوم</option>
+                                        <option value="months">أشهر</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            {/* Shipping Address */}
+                            <div className="md:col-span-3">
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">عنوان الشحن والتوصيل المقترح</label>
+                                <input
+                                    type="text"
+                                    value={data.shipping_address}
+                                    onChange={(e) => setData('shipping_address', e.target.value)}
+                                    placeholder="أدخل عنوان الشحن والتوصيل المقترح للعميل..."
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Products & Line Items Card */}
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-2xs space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                <Layers className="w-4 h-4 text-[var(--color-action)]" />
+                                <span>جدول البنود والأصناف</span>
+                            </h2>
+
+                            {/* Product Search Bar */}
+                            <div className="relative w-full sm:w-80">
+                                <div className="relative">
+                                    <Search className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                    <input
+                                        type="text"
+                                        value={productSearch}
+                                        onChange={(e) => setProductSearch(e.target.value)}
+                                        placeholder="ابحث باسم المنتج أو الباركود SKU..."
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
                                     />
                                 </div>
-
-                                <div className="md:col-span-1">
-                                    <span className="text-xs text-slate-400 block mb-1">الإجمالي</span>
-                                    <span className="text-sm font-bold text-white block py-1.5">
-                                        {Number(l.total_amount).toFixed(2)}
-                                    </span>
-                                </div>
-
-                                <div className="md:col-span-1 flex justify-center pb-1">
-                                    <button
-                                        type="button"
-                                        onClick={() => removeLine(idx)}
-                                        className="text-slate-500 hover:text-rose-400 p-1.5"
-                                    >
-                                        <Trash2 className="w-4 h-4" />
-                                    </button>
-                                </div>
+                                {productSuggestions.length > 0 && (
+                                    <div className="absolute right-0 left-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-56 overflow-y-auto divide-y divide-slate-100">
+                                        {productSuggestions.map((prod) => (
+                                            <button
+                                                key={prod.id}
+                                                type="button"
+                                                onClick={() => handleSelectProduct(prod)}
+                                                className="w-full text-right p-2.5 text-xs hover:bg-slate-50 transition flex items-center justify-between"
+                                            >
+                                                <div>
+                                                    <span className="font-bold text-slate-800 block">{prod.name}</span>
+                                                    <span className="text-[11px] text-slate-400 font-mono">SKU: {prod.sku || '-'}</span>
+                                                </div>
+                                                <span className="font-bold font-mono text-[var(--color-action)]" dir="ltr">
+                                                    {formatCurrency(prod.selling_price)}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
-                        ))}
+                        </div>
 
-                        <div className="flex justify-between items-center pt-4 border-t border-slate-800">
-                            <div>
-                                <span className="text-xs text-slate-400 block">المجموع الإجمالي للعرض</span>
-                                <span className="text-xl font-bold text-blue-400">
-                                    {grandTotal.toFixed(2)} ر.س
-                                </span>
-                            </div>
+                        {/* Line Items Table (9 columns matching reference Screen 8) */}
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-right text-xs">
+                                <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 whitespace-nowrap">
+                                    <tr>
+                                        <th className="px-3 py-2.5 w-10 text-center">#</th>
+                                        <th className="px-3 py-2.5">منتج</th>
+                                        <th className="px-3 py-2.5 w-24 text-center">الكمية</th>
+                                        <th className="px-3 py-2.5 w-28 text-left">سعر الوحدة</th>
+                                        <th className="px-3 py-2.5 w-24 text-left">الخصم</th>
+                                        <th className="px-3 py-2.5 w-28">الضريبة</th>
+                                        <th className="px-3 py-2.5 w-28 text-left">السعر شامل الضريبة</th>
+                                        <th className="px-3 py-2.5 w-32 text-left">المجموع</th>
+                                        <th className="px-3 py-2.5 w-10 text-center">x</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 bg-white">
+                                    {data.lines.map((line, idx) => (
+                                        <tr key={idx} className="hover:bg-slate-50/50 transition">
+                                            {/* 1. # */}
+                                            <td className="px-3 py-2 text-center font-mono text-slate-400">
+                                                {idx + 1}
+                                            </td>
 
+                                            {/* 2. منتج */}
+                                            <td className="px-3 py-2">
+                                                <select
+                                                    value={line.product_id}
+                                                    onChange={(e) => {
+                                                        const p = products.find((prod) => prod.id === Number(e.target.value));
+                                                        if (p) handleSelectProduct(p, idx);
+                                                    }}
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] font-medium"
+                                                    required
+                                                >
+                                                    <option value="">-- اختر صنفاً --</option>
+                                                    {products.map((p) => (
+                                                        <option key={p.id} value={p.id}>{p.name} {p.sku ? `(${p.sku})` : ''}</option>
+                                                    ))}
+                                                </select>
+                                            </td>
+
+                                            {/* 3. الكمية */}
+                                            <td className="px-3 py-2">
+                                                <input
+                                                    type="number"
+                                                    step="any"
+                                                    min="0.001"
+                                                    value={line.quantity}
+                                                    onChange={(e) => handleLineChange(idx, 'quantity', e.target.value)}
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-center font-mono font-bold text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
+                                                    required
+                                                />
+                                            </td>
+
+                                            {/* 4. سعر الوحدة */}
+                                            <td className="px-3 py-2">
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    value={line.unit_price}
+                                                    onChange={(e) => handleLineChange(idx, 'unit_price', e.target.value)}
+                                                    dir="ltr"
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-left font-mono font-semibold text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
+                                                    required
+                                                />
+                                            </td>
+
+                                            {/* 5. الخصم */}
+                                            <td className="px-3 py-2">
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    value={line.discount_amount}
+                                                    onChange={(e) => handleLineChange(idx, 'discount_amount', e.target.value)}
+                                                    dir="ltr"
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-left font-mono text-amber-700 focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
+                                                />
+                                            </td>
+
+                                            {/* 6. الضريبة */}
+                                            <td className="px-3 py-2">
+                                                <select
+                                                    value={line.tax_id}
+                                                    onChange={(e) => handleLineChange(idx, 'tax_id', e.target.value)}
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-700 focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
+                                                >
+                                                    <option value="">بدون ضريبة</option>
+                                                    {taxes.map((t) => (
+                                                        <option key={t.id} value={t.id}>{t.name} ({t.rate}%)</option>
+                                                    ))}
+                                                </select>
+                                            </td>
+
+                                            {/* 7. السعر شامل الضريبة */}
+                                            <td className="px-3 py-2 text-left font-mono text-slate-700" dir="ltr">
+                                                {formatCurrency(line.unit_price_inc_tax)}
+                                            </td>
+
+                                            {/* 8. المجموع */}
+                                            <td className="px-3 py-2 text-left font-mono font-bold text-emerald-700" dir="ltr">
+                                                {formatCurrency(line.total_amount)}
+                                            </td>
+
+                                            {/* 9. x */}
+                                            <td className="px-3 py-2 text-center">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removeLine(idx)}
+                                                    disabled={data.lines.length === 1}
+                                                    className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-30"
+                                                    aria-label="حذف السطر"
+                                                    title="حذف"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Add line button */}
+                        <div className="pt-2">
                             <button
-                                type="submit"
-                                disabled={processing}
-                                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow-lg shadow-blue-900/30 flex items-center gap-2"
+                                type="button"
+                                onClick={addLine}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[var(--color-action)] bg-blue-50/70 hover:bg-blue-100/70 rounded-xl border border-blue-200 transition"
                             >
-                                <Save className="w-4 h-4" />
-                                حفظ عرض السعر
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>إضافة سطر صنف</span>
                             </button>
                         </div>
                     </div>
+
+                    {/* Footer Summary & Notes Card */}
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-2xs grid grid-cols-1 md:grid-cols-2 gap-6">
+                        {/* Notes */}
+                        <div className="space-y-3">
+                            <label className="text-xs font-bold text-slate-800 block">شروط وملاحظات عرض السعر</label>
+                            <textarea
+                                value={data.notes}
+                                onChange={(e) => setData('notes', e.target.value)}
+                                rows={3}
+                                placeholder="شروط التسليم والدفع وصلاحية الأسعار..."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition resize-none"
+                            />
+                        </div>
+
+                        {/* Summary Bar matching reference: عناصر: 0.00 | المجموع: 0.00 */}
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4.5 space-y-2 text-xs self-start">
+                            <div className="flex justify-between items-center text-slate-600 font-semibold">
+                                <span>عدد العناصر:</span>
+                                <span className="font-mono font-bold text-slate-900">{totalItems}</span>
+                            </div>
+                            <div className="flex justify-between items-center text-slate-600 font-semibold">
+                                <span>المجموع قبل الضريبة:</span>
+                                <span className="font-mono font-bold text-slate-900" dir="ltr">{formatCurrency(subtotal)}</span>
+                            </div>
+                            {linesDiscount > 0 && (
+                                <div className="flex justify-between items-center text-amber-700 font-semibold">
+                                    <span>إجمالي الخصم:</span>
+                                    <span className="font-mono font-bold" dir="ltr">-{formatCurrency(linesDiscount)}</span>
+                                </div>
+                            )}
+                            {linesTax > 0 && (
+                                <div className="flex justify-between items-center text-slate-600 font-semibold">
+                                    <span>إجمالي الضريبة:</span>
+                                    <span className="font-mono font-bold text-slate-900" dir="ltr">+{formatCurrency(linesTax)}</span>
+                                </div>
+                            )}
+                            <div className="flex justify-between items-center text-sm font-black text-slate-900 border-t border-slate-200 pt-2.5">
+                                <span className="text-emerald-700">المجموع النهائي:</span>
+                                <span className="text-emerald-700 font-mono font-black text-base" dir="ltr">
+                                    {formatCurrency(grandTotal)}
+                                </span>
+                            </div>
+
+                            {/* Submit button */}
+                            <div className="pt-3">
+                                <button
+                                    type="submit"
+                                    disabled={processing}
+                                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[var(--color-action)] hover:opacity-90 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-50"
+                                >
+                                    <Save className="w-4 h-4" />
+                                    <span>{processing ? 'جارِ الحفظ...' : 'حفظ عرض السعر (اقتباس)'}</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </form>
+
+                {/* Quick Customer Modal */}
+                <ModalShell
+                    open={showQuickCustomerModal}
+                    onClose={() => setShowQuickCustomerModal(false)}
+                    title="إضافة عميل سريع"
+                >
+                    <form onSubmit={handleQuickCustomerSubmit} className="space-y-4 text-xs">
+                        {quickCustomerError && (
+                            <p className="p-2 bg-rose-50 text-rose-600 rounded-lg font-semibold">{quickCustomerError}</p>
+                        )}
+                        <div>
+                            <label className="text-xs font-bold text-slate-800 mb-1 block">اسم العميل *</label>
+                            <input
+                                type="text"
+                                required
+                                placeholder="الاسم الكامل للعميل"
+                                value={quickCustomer.name}
+                                onChange={(e) => setQuickCustomer({ ...quickCustomer, name: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-bold text-slate-800 mb-1 block">رقم الهاتف</label>
+                            <input
+                                type="text"
+                                placeholder="05XXXXXXXX"
+                                value={quickCustomer.phone}
+                                onChange={(e) => setQuickCustomer({ ...quickCustomer, phone: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
+                                dir="ltr"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                            <button
+                                type="button"
+                                onClick={() => setShowQuickCustomerModal(false)}
+                                className="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50"
+                            >
+                                إلغاء
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={quickCustomerLoading}
+                                className="px-4 py-1.5 rounded-xl bg-[var(--color-action)] text-white text-xs font-bold hover:opacity-90 disabled:opacity-50"
+                            >
+                                {quickCustomerLoading ? 'جارِ الحفظ...' : 'حفظ واختيار العميل'}
+                            </button>
+                        </div>
+                    </form>
+                </ModalShell>
             </div>
         </AppLayout>
     );

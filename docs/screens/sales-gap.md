@@ -1,4 +1,4 @@
-# تحليل فجوات موديول المبيعات — Sales Gap Analysis (v2 — محدَّث بعد فحص الكود الفعلي)
+﻿# تحليل فجوات موديول المبيعات — Sales Gap Analysis (v2 — محدَّث بعد فحص الكود الفعلي)
 
 > **المرجع:** Ultra Soft ERP (21 شاشة موثقة في `docs/screens/sales.md`)
 > **التطبيق:** ERP_Accounting — فحص الكود الفعلي (ليس الوثائق)
@@ -21,7 +21,7 @@
 | تقرير مبيعات المنتجات التفصيلي (`/sales/reports/products-sales`) | تم تحويله من Placeholder إلى واجهة متكاملة عبر `SalesReportController` | ✅ مكتمل ومختبر |
 | تقرير مرتجع المنتجات (`/sales/reports/products-returns`) | تم تحويله من Placeholder إلى واجهة متكاملة عبر `SalesReportController` | ✅ مكتمل ومختبر |
 | شاشة الفاتورة الإلكترونية ZATCA (`/sales/electronic-invoice`) | تم تحويلها من Placeholder إلى واجهة متكاملة عبر `SalesReportController` | ✅ مكتمل ومختبر |
-| إذن الصرف كبيع بحالة خاصة | قرار معماري: معالج عبر أذونات الصرف في المخزون ADR-17 | ℹ️ معمارية مفصولة |
+| إذن الصرف كبيع بحالة خاصة | قرار معماري: معالج عبر أذونات الصرف في المخزون ADR-43 | ℹ️ معمارية مفصولة |
 
 ---
 
@@ -37,7 +37,7 @@
 
 ### 1.2 المسودة والاقتباس: حالة أم جدول؟
 
-| البُعد | المرجع (Ultra Soft) | تطبيقنا (ADR-05) |
+| البُعد | المرجع (Ultra Soft) | تطبيقنا (ADR-37) |
 |--------|---------------------|-----------------|
 | المسودة | حالة `status='draft'` في `sale_orders` | جدول مستقل `sale_drafts` + `sale_draft_lines` |
 | الاقتباس | حالة `status='quote'` في `sale_orders` | جدول مستقل `quotations` + `quotation_lines` + حالات متقدمة |

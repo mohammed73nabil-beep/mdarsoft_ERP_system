@@ -1,4 +1,4 @@
-﻿# تصميم قاعدة البيانات v3 — نظام ERP المحاسبي لمحل الجوالات والإلكترونيات
+# تصميم قاعدة البيانات v3 — نظام ERP المحاسبي لمحل الجوالات والإلكترونيات
 
 > **تاريخ الإنشاء:** 2026-10-21 | **آخر تحديث:** 2026-10-21 (v3)
 > **المبدأ:** تصميم معماري فقط — ممنوع إنشاء migrations أو models قبل الموافقة.
@@ -688,13 +688,16 @@ quotation_lines
 sale_drafts
 ├── id, draft_number VARCHAR(30) UNIQUE, date DATE, fiscal_year_id
 ├── contact_id NULL, branch_id, warehouse_id, user_id
+├── is_held BOOLEAN DEFAULT false                          [ADR-37]
 ├── subtotal, discount_amount, tax_amount, total_amount DECIMAL(18,4)
 ├── notes NULL, created_at, updated_at TIMESTAMPS
 -- لا قيد ولا حركة مخزون
 
 sale_draft_lines
 ├── id, sale_draft_id CASCADE DELETE, product_id, variation_id NULL
-├── quantity, unit_id, unit_price, total_amount DECIMAL(18,4), created_at
+├── quantity, unit_id, unit_price DECIMAL(18,4)
+├── discount_amount DECIMAL(18,4) DEFAULT 0, tax_amount DECIMAL(18,4) DEFAULT 0 [ADR-37]
+├── total_amount DECIMAL(18,4), created_at
 ```
 
 ### 6.3 جدول `sale_orders` — فواتير المبيعات
@@ -713,6 +716,9 @@ sale_orders
 ├── representative_id    BIGINT UNSIGNED FK→representatives.id NULL
 ├── shipping_company_id  BIGINT UNSIGNED FK→shipping_companies.id NULL
 ├── discount_id          BIGINT UNSIGNED FK→discounts.id NULL       [إصلاح #9]
+├── payment_term_number  UNSIGNED INTEGER NULL                      [ADR-37]
+├── payment_term_type    VARCHAR(20) NULL                           [ADR-37]
+├── cost_center_id       BIGINT UNSIGNED FK→cost_centers.id NULL   [ADR-37]
 ├── subtotal             DECIMAL(18,4) DEFAULT 0
 ├── discount_type        ENUM('percentage','fixed','from_table') NULL
 ├── discount_value       DECIMAL(18,4) DEFAULT 0
@@ -814,6 +820,7 @@ sale_returns
 ├── id, return_number VARCHAR(30) UNIQUE, date DATE, fiscal_year_id
 ├── original_sale_id FK→sale_orders.id NOT NULL
 ├── contact_id NULL, branch_id, warehouse_id, user_id
+├── is_held BOOLEAN DEFAULT false                          [ADR-37]
 ├── total_amount, tax_amount DECIMAL(18,4)
 ├── status ENUM('draft','confirmed','cancelled') DEFAULT 'draft'
 ├── refund_status VARCHAR(50) DEFAULT 'credited'  -- [ADR-34] حالة الاسترداد: credited (مخصوم من الحساب), refunded (مسترد نقداً), pending (معلق)

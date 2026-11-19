@@ -32,8 +32,8 @@ class SalesReportController extends Controller
         $dateTo = $request->input('date_to');
 
         // إذا كان المستخدم مقيد بفرع
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $branchId = $user->branch_id;
+        if ($user && !$user->can('branches.view_all')) {
+            $branchId = $user->branch_id ?: -1;
         }
 
         // 1. المبيعات (Sales)
@@ -123,13 +123,18 @@ class SalesReportController extends Controller
         $query = SalePayment::query()
             ->with([
                 'saleOrder:id,order_number,date,contact_id,branch_id',
-                'saleOrder.contact:id,name,phone',
+                'saleOrder.contact:id,name,phone,contact_group_id',
+                'saleOrder.contact.group:id,name',
                 'saleOrder.branch:id,name',
                 'paymentMethod:id,name',
             ]);
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->whereHas('saleOrder', fn($q) => $q->where('branch_id', $user->branch_id));
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->whereHas('saleOrder', fn($q) => $q->where('branch_id', $user->branch_id));
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         } elseif ($request->filled('branch_id')) {
             $query->whereHas('saleOrder', fn($q) => $q->where('branch_id', $request->branch_id));
         }
@@ -195,6 +200,14 @@ class SalesReportController extends Controller
         $user = $request->user();
         abort_unless($user?->can('sales.all.view'), 403, 'غير مصرح لك بعرض تقرير مبيعات المنتجات.');
 
+        $canViewCost = (bool) $user?->can('reports.view_cost');
+        $activeTab = $request->input('tab', 'detailed');
+
+        // حظر خادمي صارم للتبويب الذي يعرض التكلفة أو الربح لمن لا يملك الصلاحية
+        if ($activeTab === 'detailed_purchase' && !$canViewCost) {
+            abort(403, 'غير مصرح لك بعرض تكلفة الشراء وهوامش الربح.');
+        }
+
         $query = SaleOrderLine::query()
             ->with([
                 'product:id,name,sku,barcode,category_id,brand_id',
@@ -202,13 +215,18 @@ class SalesReportController extends Controller
                 'product.brand:id,name',
                 'unit:id,name',
                 'saleOrder:id,order_number,date,contact_id,branch_id',
-                'saleOrder.contact:id,name',
+                'saleOrder.contact:id,name,phone',
                 'saleOrder.branch:id,name',
+                'saleOrder.payments.paymentMethod:id,name',
             ])
             ->whereHas('saleOrder', function ($q) use ($request, $user) {
                 $q->whereNotIn('status', ['draft', 'cancelled']);
-                if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-                    $q->where('branch_id', $user->branch_id);
+                if ($user && !$user->can('branches.view_all')) {
+                    if ($user->branch_id) {
+                        $q->where('branch_id', $user->branch_id);
+                    } else {
+                        $q->whereRaw('1 = 0');
+                    }
                 } elseif ($request->filled('branch_id')) {
                     $q->where('branch_id', $request->branch_id);
                 }
@@ -254,7 +272,54 @@ class SalesReportController extends Controller
             $perPage = 25;
         }
 
-        $lines = $query->latest('id')->paginate($perPage)->withQueryString();
+        $linesQuery = (clone $query)->orderByDesc('sale_order_lines.id');
+        $lines = $linesQuery->paginate($perPage)->withQueryString();
+
+        // تجريد بيانات التكلفة والربح خادمياً إن كان المستخدم لا يملك الصلاحية
+        $lines->getCollection()->transform(function ($line) use ($canViewCost) {
+            if (!$canViewCost) {
+                $line->cost_price = null;
+                $line->total_cost = null;
+                $line->profit = null;
+                $line->margin = null;
+            } else {
+                $cost = (float) ($line->cost_price ?? 0);
+                $qty = (float) $line->quantity;
+                $line->cost_price = $cost;
+                $line->total_cost = round($cost * $qty, 4);
+                $line->profit = round((float) $line->total_amount - $line->total_cost, 4);
+                $line->margin = $line->total_amount > 0 ? round(($line->profit / $line->total_amount) * 100, 2) : 0;
+            }
+            return $line;
+        });
+
+        // 3. التجميعات الخاصة بالتبويبات الخمسة المرجعية
+        $groupedByDate = (clone $query)
+            ->reorder()
+            ->join('sale_orders', 'sale_order_lines.sale_order_id', '=', 'sale_orders.id')
+            ->selectRaw('sale_orders.date as sale_date, COUNT(DISTINCT sale_orders.id) as invoices_count, SUM(sale_order_lines.quantity) as total_quantity, SUM(sale_order_lines.total_amount) as total_amount, SUM(sale_order_lines.tax_amount) as total_tax')
+            ->groupBy('sale_orders.date')
+            ->orderByDesc('sale_orders.date')
+            ->take(50)
+            ->get();
+
+        $groupedByCategory = (clone $query)
+            ->reorder()
+            ->join('products', 'sale_order_lines.product_id', '=', 'products.id')
+            ->leftJoin('product_categories', 'products.category_id', '=', 'product_categories.id')
+            ->selectRaw('COALESCE(product_categories.name, "بدون تصنيف") as category_name, COUNT(DISTINCT products.id) as products_count, SUM(sale_order_lines.quantity) as total_quantity, SUM(sale_order_lines.total_amount) as total_amount')
+            ->groupBy('product_categories.name')
+            ->orderByDesc('total_amount')
+            ->get();
+
+        $groupedByBrand = (clone $query)
+            ->reorder()
+            ->join('products', 'sale_order_lines.product_id', '=', 'products.id')
+            ->leftJoin('brands', 'products.brand_id', '=', 'brands.id')
+            ->selectRaw('COALESCE(brands.name, "بدون علامة تجارية") as brand_name, COUNT(DISTINCT products.id) as products_count, SUM(sale_order_lines.quantity) as total_quantity, SUM(sale_order_lines.total_amount) as total_amount')
+            ->groupBy('brands.name')
+            ->orderByDesc('total_amount')
+            ->get();
 
         $categories = DB::table('product_categories')->where('is_active', true)->select('id', 'name')->get();
         $brands = DB::table('brands')->select('id', 'name')->get();
@@ -269,11 +334,16 @@ class SalesReportController extends Controller
                 'total_tax' => $totalTax,
                 'count' => $lines->total(),
             ],
+            'can_view_cost' => $canViewCost,
+            'active_tab' => $activeTab,
+            'groupedByDate' => $groupedByDate,
+            'groupedByCategory' => $groupedByCategory,
+            'groupedByBrand' => $groupedByBrand,
             'categories' => $categories,
             'brands' => $brands,
             'customers' => $customers,
             'branches' => $branches,
-            'filters' => $request->only(['search', 'category_id', 'brand_id', 'contact_id', 'branch_id', 'date_from', 'date_to', 'per_page']),
+            'filters' => $request->only(['search', 'category_id', 'brand_id', 'contact_id', 'branch_id', 'date_from', 'date_to', 'per_page', 'tab']),
         ]);
     }
 
@@ -290,14 +360,18 @@ class SalesReportController extends Controller
                 'product:id,name,sku,barcode,category_id',
                 'product.category:id,name',
                 'unit:id,name',
-                'saleReturn:id,return_number,date,contact_id,branch_id,original_sale_id',
-                'saleReturn.contact:id,name',
+                'saleReturn:id,return_number,date,contact_id,branch_id,original_sale_id,refund_method',
+                'saleReturn.contact:id,name,phone',
                 'saleReturn.branch:id,name',
                 'saleReturn.originalSale:id,order_number',
             ])
             ->whereHas('saleReturn', function ($q) use ($request, $user) {
-                if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-                    $q->where('branch_id', $user->branch_id);
+                if ($user && !$user->can('branches.view_all')) {
+                    if ($user->branch_id) {
+                        $q->where('branch_id', $user->branch_id);
+                    } else {
+                        $q->whereRaw('1 = 0');
+                    }
                 } elseif ($request->filled('branch_id')) {
                     $q->where('branch_id', $request->branch_id);
                 }
@@ -365,11 +439,18 @@ class SalesReportController extends Controller
             ->with([
                 'contact:id,name,tax_number,phone',
                 'branch:id,name',
+                'lines:id,sale_order_id,product_id,quantity,unit_price,discount_amount,tax_amount,total_amount',
+                'lines.product:id,name,sku,barcode',
+                'payments.paymentMethod:id,name,type',
             ])
             ->whereNotIn('status', ['draft', 'cancelled']);
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->where('branch_id', $user->branch_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         } elseif ($request->filled('branch_id')) {
             $query->where('branch_id', $request->branch_id);
         }
@@ -402,15 +483,17 @@ class SalesReportController extends Controller
 
         $invoices = $query->latest('id')->paginate($perPage)->withQueryString();
 
-        // إحصائيات سريعة
+        // إحصائيات سريعة ومحايدة (دون إيحاء بالربط الخارجي)
+        $baseStatsQuery = SaleOrder::whereNotIn('status', ['draft', 'cancelled']);
+        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
+            $baseStatsQuery->where('branch_id', $user->branch_id);
+        }
         $stats = [
-            'total' => SaleOrder::whereNotIn('status', ['cancelled'])->count(),
-            'reported' => SaleOrder::whereIn('zatca_status', ['submitted', 'accepted'])->count(),
-            'cleared' => SaleOrder::where('zatca_status', 'accepted')->count(),
-            'failed' => SaleOrder::where('zatca_status', 'rejected')->count(),
-            'pending' => SaleOrder::whereNotIn('status', ['cancelled'])
-                ->where(fn($q) => $q->whereNull('zatca_status')->orWhere('zatca_status', 'pending'))
-                ->count(),
+            'total' => (clone $baseStatsQuery)->count(),
+            'standard' => (clone $baseStatsQuery)->whereHas('contact', fn($q) => $q->whereNotNull('tax_number')->where('tax_number', '!=', ''))->count(),
+            'simplified' => (clone $baseStatsQuery)->where(fn($q) => $q->whereDoesntHave('contact')->orWhereHas('contact', fn($sq) => $sq->whereNull('tax_number')->orWhere('tax_number', '')))->count(),
+            'total_vat' => (float) (clone $baseStatsQuery)->sum('tax_amount'),
+            'reported' => (clone $baseStatsQuery)->whereIn('zatca_status', ['reported', 'submitted'])->count(),
         ];
 
         $branches = Branch::where('is_active', true)->select('id', 'name')->get();

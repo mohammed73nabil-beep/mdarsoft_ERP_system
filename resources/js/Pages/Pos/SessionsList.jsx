@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import DataTableToolbar from '@/Components/DataTableToolbar';
 import {
     Monitor,
     Clock,
@@ -14,15 +15,14 @@ import {
     Eye,
     Search,
     Filter,
-    ChevronLeft,
-    ChevronRight,
     ShoppingCart,
     Plus,
+    RotateCcw,
 } from 'lucide-react';
 
 const STATUS_LABELS = {
-    open:   { label: 'مفتوحة', color: '#16a34a', bg: '#dcfce7' },
-    closed: { label: 'مغلقة',  color: '#6b7280', bg: '#f3f4f6' },
+    open:   { label: 'مفتوحة', bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
+    closed: { label: 'مغلقة',  bg: 'bg-slate-100', text: 'text-slate-600', border: 'border-slate-200' },
 };
 
 export default function PosSessionsList({
@@ -42,9 +42,45 @@ export default function PosSessionsList({
 
     const [showCloseForm, setShowCloseForm] = useState(false);
 
+    // Common list tools: Columns visibility & Per Page
+    const [perPage, setPerPage] = useState(Number(filters.per_page || sessions?.per_page || 15));
+    const [columns, setColumns] = useState([
+        { key: 'session_number', label: 'رقم الجلسة', visible: true, accessor: s => s.session_number },
+        { key: 'branch', label: 'الفرع', visible: true, accessor: s => s.branch?.name || '-' },
+        { key: 'warehouse', label: 'المستودع', visible: true, accessor: s => s.warehouse?.name || '-' },
+        { key: 'cashier', label: 'الكاشير', visible: true, accessor: s => s.user?.name || '-' },
+        { key: 'opened_at', label: 'وقت الفتح', visible: true, accessor: s => s.opened_at || '-' },
+        { key: 'closed_at', label: 'وقت الإغلاق', visible: true, accessor: s => s.closed_at || '-' },
+        { key: 'opening_balance', label: 'الرصيد الافتتاحي', visible: true, accessor: s => Number(s.opening_balance || 0).toFixed(2) },
+        { key: 'actual_closing', label: 'الرصيد الفعلي', visible: true, accessor: s => s.actual_closing !== null ? Number(s.actual_closing).toFixed(2) : '-' },
+        { key: 'difference', label: 'الفرق', visible: true, accessor: s => s.difference !== null ? Number(s.difference).toFixed(2) : '-' },
+        { key: 'status', label: 'الحالة', visible: true, accessor: s => STATUS_LABELS[s.status]?.label || s.status },
+        { key: 'actions', label: 'الإجراءات', visible: true },
+    ]);
+
+    const isColVisible = (key) => {
+        const col = columns.find(c => c.key === key);
+        return col ? col.visible !== false : true;
+    };
+
+    const handleToggleColumn = (key) => {
+        setColumns(prev => prev.map(c => c.key === key ? { ...c, visible: !c.visible } : c));
+    };
+
+    const handlePerPageChange = (newPerPage) => {
+        setPerPage(newPerPage);
+        router.get('/sales/pos-sessions', { status, branch_id: branchId, per_page: newPerPage }, { preserveState: true, replace: true });
+    };
+
     const handleFilter = (e) => {
         if (e) e.preventDefault();
-        router.get('/sales/pos-list', { status, branch_id: branchId }, { preserveState: true, replace: true });
+        router.get('/sales/pos-sessions', { status, branch_id: branchId, per_page: perPage }, { preserveState: true, replace: true });
+    };
+
+    const clearFilters = () => {
+        setStatus('');
+        setBranchId('');
+        router.get('/sales/pos-sessions');
     };
 
     const handleClose = (e) => {
@@ -57,149 +93,132 @@ export default function PosSessionsList({
     const fmt = (val) => Number(val || 0).toFixed(2);
 
     return (
-        <AppLayout>
+        <AppLayout title="سجل جلسات نقطة البيع">
             <Head title="جلسات نقطة البيع" />
 
-            <div style={{ padding: '24px' }}>
+            <div className="space-y-6">
                 {/* Header */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-                    <div style={{
-                        width: '44px', height: '44px', borderRadius: '10px',
-                        background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}>
-                        <Monitor size={22} color="#fff" />
-                    </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                        <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: '#1e293b' }}>سجل جلسات نقطة البيع</h1>
-                        <p style={{ margin: 0, fontSize: '14px', color: '#64748b' }}>
-                            إجمالي الجلسات: {sessions?.total || 0}
+                        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                            <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
+                                <Monitor className="w-5 h-5" />
+                            </div>
+                            <span>سجل جلسات نقطة البيع</span>
+                        </h1>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                            متابعة جلسات الصندوق اليومية للكاشير والإيرادات وفروقات الإغلاق
                         </p>
                     </div>
-                    <Link
-                        href="/sales/pos"
-                        style={{
-                            marginRight: 'auto', padding: '10px 18px', borderRadius: '8px',
-                            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                            color: '#fff', fontWeight: 600, fontSize: '14px',
-                            textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '6px',
-                        }}
-                    >
-                        <Monitor size={16} />
-                        فتح نقطة البيع
-                    </Link>
+
+                    <div className="flex items-center gap-3">
+                        <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+                            <Link
+                                href="/sales/pos-list"
+                                className="px-3 py-1.5 text-xs font-bold rounded-lg text-slate-600 hover:text-slate-900 transition"
+                            >
+                                فواتير الكاشير
+                            </Link>
+                            <span className="px-3 py-1.5 text-xs font-bold rounded-lg bg-white text-[#1E6CB6] shadow-2xs">
+                                جلسات الكاشير
+                            </span>
+                        </div>
+
+                        <Link
+                            href="/sales/pos"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1E6CB6] hover:bg-[#15528A] text-white text-xs font-bold rounded-xl shadow-2xs transition"
+                        >
+                            <ShoppingCart className="w-4 h-4" />
+                            <span>شاشة البيع السريع (POS)</span>
+                        </Link>
+                    </div>
                 </div>
 
-                {/* Open Session Banner */}
+                {/* Open Session Alert/Banner */}
                 {openSession && (
-                    <div style={{
-                        background: 'linear-gradient(135deg, #ecfdf5, #d1fae5)',
-                        border: '2px solid #86efac', borderRadius: '14px',
-                        padding: '20px 24px', marginBottom: '20px',
-                    }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                <CheckCircle2 size={20} color="#16a34a" />
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 shadow-2xs">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <div className="w-9 h-9 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700">
+                                    <Clock className="w-5 h-5" />
+                                </div>
                                 <div>
-                                    <div style={{ fontWeight: 700, fontSize: '16px', color: '#15803d' }}>
-                                        جلسة مفتوحة: {openSession.session_number}
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-bold text-slate-900 text-sm">الجلسة الحالية: {openSession.session_number}</span>
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">نشطة</span>
                                     </div>
-                                    <div style={{ fontSize: '13px', color: '#166534' }}>
-                                        {openSession.branch?.name} · {openSession.warehouse?.name} · فُتحت: {new Date(openSession.opened_at).toLocaleTimeString('ar-SA')}
+                                    <div className="flex items-center gap-3 text-xs text-slate-600 mt-0.5">
+                                        <span>الفرع: {openSession.branch?.name}</span>
+                                        <span>•</span>
+                                        <span>المستودع: {openSession.warehouse?.name}</span>
+                                        <span>•</span>
+                                        <span>الرصيد الافتتاحي: {fmt(openSession.opening_balance)} ر.س</span>
                                     </div>
                                 </div>
                             </div>
-                            <div style={{ display: 'flex', gap: '10px' }}>
+
+                            <div className="flex items-center gap-2">
                                 <Link
-                                    href="/sales/create"
-                                    style={{
-                                        padding: '8px 16px', borderRadius: '8px', textDecoration: 'none',
-                                        background: '#16a34a', color: '#fff', fontSize: '14px',
-                                        display: 'flex', alignItems: 'center', gap: '6px',
-                                    }}
+                                    href="/sales/pos"
+                                    className="px-3 py-1.5 bg-[#1E6CB6] hover:bg-[#15528A] text-white text-xs font-bold rounded-xl transition"
                                 >
-                                    <ShoppingCart size={15} />
-                                    بيع جديد
+                                    دخول الشاشة
                                 </Link>
-                                <button
-                                    onClick={() => setShowCloseForm(!showCloseForm)}
-                                    style={{
-                                        padding: '8px 16px', borderRadius: '8px',
-                                        background: '#fff', border: '1px solid #ef4444',
-                                        color: '#ef4444', fontSize: '14px', cursor: 'pointer',
-                                        display: 'flex', alignItems: 'center', gap: '6px',
-                                    }}
-                                >
-                                    <PowerOff size={15} />
-                                    إغلاق الجلسة
-                                </button>
+                                {!showCloseForm && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowCloseForm(true)}
+                                        className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1"
+                                    >
+                                        <PowerOff className="w-3.5 h-3.5" />
+                                        <span>إغلاق الجلسة</span>
+                                    </button>
+                                )}
                             </div>
                         </div>
 
-                        {/* Close Form */}
                         {showCloseForm && (
-                            <form onSubmit={handleClose} style={{
-                                marginTop: '16px', padding: '16px',
-                                background: '#fff', borderRadius: '10px',
-                                border: '1px solid #d1fae5',
-                            }}>
-                                <p style={{ margin: '0 0 12px', fontSize: '14px', fontWeight: 600, color: '#374151' }}>
-                                    إغلاق الجلسة — أدخل الرصيد الفعلي في الخزينة
-                                </p>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px' }}>
+                            <form onSubmit={handleClose} className="mt-4 pt-4 border-t border-emerald-200/80 space-y-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>
-                                            الرصيد الفعلي (ر.س) <span style={{ color: '#ef4444' }}>*</span>
+                                        <label className="text-[11px] font-bold text-slate-700 mb-1 block">
+                                            الرصيد الفعلي في الدرج (ر.س) *
                                         </label>
                                         <input
-                                            type="number" min="0" step="0.01"
+                                            type="number"
+                                            step="0.01"
                                             value={closeData.actual_closing}
                                             onChange={e => setCloseData('actual_closing', e.target.value)}
-                                            style={{
-                                                width: '100%', padding: '8px 12px', borderRadius: '7px', fontSize: '14px',
-                                                border: closeErrors.actual_closing ? '1px solid #ef4444' : '1px solid #d1d5db',
-                                                boxSizing: 'border-box',
-                                            }}
+                                            className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-rose-500"
+                                            required
                                         />
-                                        {closeErrors.actual_closing && <p style={{ color: '#ef4444', fontSize: '12px', margin: '3px 0 0' }}>{closeErrors.actual_closing}</p>}
+                                        {closeErrors.actual_closing && <p className="text-rose-600 text-xs mt-1">{closeErrors.actual_closing}</p>}
                                     </div>
                                     <div>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>
+                                        <label className="text-[11px] font-bold text-slate-700 mb-1 block">
                                             ملاحظات الإغلاق
                                         </label>
                                         <input
                                             type="text"
                                             value={closeData.notes}
                                             onChange={e => setCloseData('notes', e.target.value)}
-                                            placeholder="ملاحظات (اختياري)"
-                                            style={{
-                                                width: '100%', padding: '8px 12px', borderRadius: '7px', fontSize: '14px',
-                                                border: '1px solid #d1d5db', boxSizing: 'border-box',
-                                            }}
+                                            placeholder="ملاحظات (اختياري)..."
+                                            className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-rose-500"
                                         />
                                     </div>
                                 </div>
-                                <div style={{ marginTop: '12px', display: 'flex', gap: '10px' }}>
+                                <div className="flex items-center gap-2">
                                     <button
                                         type="submit"
                                         disabled={closing}
-                                        style={{
-                                            padding: '9px 20px', borderRadius: '8px',
-                                            background: closing ? '#fca5a5' : '#ef4444',
-                                            color: '#fff', fontWeight: 600, fontSize: '14px',
-                                            border: 'none', cursor: closing ? 'not-allowed' : 'pointer',
-                                        }}
+                                        className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition disabled:opacity-50"
                                     >
-                                        {closing ? 'جارٍ الإغلاق...' : 'تأكيد الإغلاق'}
+                                        {closing ? 'جارٍ الإغلاق...' : 'تأكيد إغلاق الجلسة'}
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => setShowCloseForm(false)}
-                                        style={{
-                                            padding: '9px 20px', borderRadius: '8px',
-                                            background: '#f1f5f9', color: '#475569',
-                                            fontSize: '14px', border: 'none', cursor: 'pointer',
-                                        }}
+                                        className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
                                     >
                                         إلغاء
                                     </button>
@@ -210,131 +229,177 @@ export default function PosSessionsList({
                 )}
 
                 {/* Filters */}
-                <form onSubmit={handleFilter} style={{
-                    background: '#fff', border: '1px solid #e2e8f0',
-                    borderRadius: '12px', padding: '16px', marginBottom: '20px',
-                    display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end',
-                }}>
-                    <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>الحالة</label>
-                        <select
-                            value={status}
-                            onChange={e => setStatus(e.target.value)}
-                            style={{ padding: '8px 12px', borderRadius: '7px', border: '1px solid #d1d5db', fontSize: '14px' }}
-                        >
-                            <option value="">الكل</option>
-                            <option value="open">مفتوحة</option>
-                            <option value="closed">مغلقة</option>
-                        </select>
-                    </div>
-                    {branches.length > 1 && (
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs">
+                    <form onSubmit={handleFilter} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                         <div>
-                            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '4px' }}>الفرع</label>
+                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">الحالة</label>
                             <select
-                                value={branchId}
-                                onChange={e => setBranchId(e.target.value)}
-                                style={{ padding: '8px 12px', borderRadius: '7px', border: '1px solid #d1d5db', fontSize: '14px' }}
+                                value={status}
+                                onChange={e => setStatus(e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                             >
-                                <option value="">الكل</option>
-                                {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                                <option value="">كل الحالات</option>
+                                <option value="open">مفتوحة</option>
+                                <option value="closed">مغلقة</option>
                             </select>
                         </div>
-                    )}
-                    <button type="submit" style={{
-                        padding: '9px 18px', borderRadius: '8px',
-                        background: '#6366f1', color: '#fff',
-                        fontSize: '14px', fontWeight: 600, border: 'none', cursor: 'pointer',
-                    }}>
-                        تصفية
-                    </button>
-                </form>
 
-                {/* Sessions Table */}
-                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
-                        <thead>
-                            <tr style={{ background: '#f8fafc' }}>
-                                {['رقم الجلسة', 'الفرع', 'المستودع', 'الكاشير', 'وقت الفتح', 'وقت الإغلاق', 'الرصيد الافتتاحي', 'الرصيد الفعلي', 'الفرق', 'الحالة', ''].map(h => (
-                                    <th key={h} style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 600, color: '#374151', borderBottom: '1px solid #e2e8f0', whiteSpace: 'nowrap' }}>
-                                        {h}
-                                    </th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {sessions?.data?.length === 0 && (
+                        {branches.length > 1 && (
+                            <div>
+                                <label className="text-[11px] font-bold text-slate-700 mb-1 block">الفرع</label>
+                                <select
+                                    value={branchId}
+                                    onChange={e => setBranchId(e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
+                                >
+                                    <option value="">كل الفروع</option>
+                                    {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                                </select>
+                            </div>
+                        )}
+
+                        <div className="flex items-end gap-1.5">
+                            <button
+                                type="submit"
+                                className="flex-1 bg-[#1E6CB6] hover:bg-[#15528A] text-white text-xs font-bold py-1.5 rounded-xl shadow-2xs transition flex items-center justify-center gap-1"
+                            >
+                                <Filter className="w-3.5 h-3.5" />
+                                <span>تصفية</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={clearFilters}
+                                className="bg-slate-100 hover:bg-slate-200 text-slate-700 p-2 rounded-xl border border-slate-200 transition"
+                                title="إعادة ضبط الفلاتر"
+                            >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                {/* Table Card */}
+                <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
+                    {/* Common List Tools */}
+                    <DataTableToolbar
+                        title="سجل جلسات نقطة البيع"
+                        filename="pos_sessions"
+                        columns={columns}
+                        onToggleColumn={handleToggleColumn}
+                        rows={sessions?.data || []}
+                        perPage={perPage}
+                        onPerPageChange={handlePerPageChange}
+                    />
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                            <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
                                 <tr>
-                                    <td colSpan="11" style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '15px' }}>
-                                        لا توجد جلسات مطابقة
-                                    </td>
+                                    {isColVisible('session_number') && <th className="px-4 py-3">رقم الجلسة</th>}
+                                    {isColVisible('branch') && <th className="px-4 py-3">الفرع</th>}
+                                    {isColVisible('warehouse') && <th className="px-4 py-3">المستودع</th>}
+                                    {isColVisible('cashier') && <th className="px-4 py-3">الكاشير</th>}
+                                    {isColVisible('opened_at') && <th className="px-4 py-3">وقت الفتح</th>}
+                                    {isColVisible('closed_at') && <th className="px-4 py-3">وقت الإغلاق</th>}
+                                    {isColVisible('opening_balance') && <th className="px-4 py-3">الرصيد الافتتاحي</th>}
+                                    {isColVisible('actual_closing') && <th className="px-4 py-3">الرصيد الفعلي</th>}
+                                    {isColVisible('difference') && <th className="px-4 py-3">الفرق</th>}
+                                    {isColVisible('status') && <th className="px-4 py-3 text-center">الحالة</th>}
+                                    {isColVisible('actions') && <th className="px-4 py-3 text-left">الإجراءات</th>}
                                 </tr>
-                            )}
-                            {sessions?.data?.map((session) => {
-                                const s = STATUS_LABELS[session.status] || STATUS_LABELS.closed;
-                                return (
-                                    <tr key={session.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                        <td style={{ padding: '12px 14px', fontWeight: 600, color: '#6366f1' }}>
-                                            {session.session_number}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>{session.branch?.name || '—'}</td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>{session.warehouse?.name || '—'}</td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>{session.user?.name || '—'}</td>
-                                        <td style={{ padding: '12px 14px', color: '#64748b', fontSize: '13px' }}>
-                                            {session.opened_at ? new Date(session.opened_at).toLocaleString('ar-SA') : '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#64748b', fontSize: '13px' }}>
-                                            {session.closed_at ? new Date(session.closed_at).toLocaleString('ar-SA') : '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>{fmt(session.opening_balance)}</td>
-                                        <td style={{ padding: '12px 14px', color: '#374151' }}>
-                                            {session.actual_closing !== null ? fmt(session.actual_closing) : '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px', color: session.difference > 0 ? '#16a34a' : session.difference < 0 ? '#ef4444' : '#374151' }}>
-                                            {session.difference !== null ? fmt(session.difference) : '—'}
-                                        </td>
-                                        <td style={{ padding: '12px 14px' }}>
-                                            <span style={{
-                                                padding: '3px 10px', borderRadius: '20px', fontSize: '12px',
-                                                fontWeight: 600, background: s.bg, color: s.color,
-                                            }}>
-                                                {s.label}
-                                            </span>
-                                        </td>
-                                        <td style={{ padding: '12px 14px' }}>
-                                            <Link
-                                                href={`/sales/pos/${session.id}`}
-                                                style={{ color: '#6366f1', textDecoration: 'none', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                            >
-                                                <Eye size={14} />
-                                                تفاصيل
-                                            </Link>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 bg-white">
+                                {sessions?.data?.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={columns.filter(c => c.visible !== false).length} className="px-4 py-12 text-center text-slate-500 font-medium">
+                                            <Monitor className="w-10 h-10 mx-auto text-slate-400 mb-2 opacity-50" />
+                                            لا توجد جلسات مطابقة لمعايير البحث
                                         </td>
                                     </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
+                                ) : (
+                                    sessions?.data?.map((session) => {
+                                        const s = STATUS_LABELS[session.status] || STATUS_LABELS.closed;
+                                        return (
+                                            <tr key={session.id} className="hover:bg-slate-50/60 transition">
+                                                {isColVisible('session_number') && (
+                                                    <td className="px-4 py-3 font-semibold text-indigo-700 font-mono">
+                                                        {session.session_number}
+                                                    </td>
+                                                )}
+                                                {isColVisible('branch') && <td className="px-4 py-3 text-slate-700 font-medium">{session.branch?.name || '—'}</td>}
+                                                {isColVisible('warehouse') && <td className="px-4 py-3 text-slate-600">{session.warehouse?.name || '—'}</td>}
+                                                {isColVisible('cashier') && <td className="px-4 py-3 text-slate-900 font-semibold">{session.user?.name || '—'}</td>}
+                                                {isColVisible('opened_at') && (
+                                                    <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">
+                                                        {session.opened_at ? new Date(session.opened_at).toLocaleString('ar-SA') : '—'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('closed_at') && (
+                                                    <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">
+                                                        {session.closed_at ? new Date(session.closed_at).toLocaleString('ar-SA') : '—'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('opening_balance') && <td className="px-4 py-3 font-mono font-bold text-slate-800">{fmt(session.opening_balance)}</td>}
+                                                {isColVisible('actual_closing') && (
+                                                    <td className="px-4 py-3 font-mono font-bold text-slate-800">
+                                                        {session.actual_closing !== null ? fmt(session.actual_closing) : '—'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('difference') && (
+                                                    <td className={`px-4 py-3 font-mono font-bold ${
+                                                        session.difference > 0 ? 'text-emerald-700' : session.difference < 0 ? 'text-rose-700' : 'text-slate-800'
+                                                    }`}>
+                                                        {session.difference !== null ? fmt(session.difference) : '—'}
+                                                    </td>
+                                                )}
+                                                {isColVisible('status') && (
+                                                    <td className="px-4 py-3 text-center">
+                                                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border ${s.bg} ${s.text} ${s.border}`}>
+                                                            {s.label}
+                                                        </span>
+                                                    </td>
+                                                )}
+                                                {isColVisible('actions') && (
+                                                    <td className="px-4 py-3 text-left">
+                                                        <div className="flex items-center justify-end gap-1.5">
+                                                            <Link
+                                                                href={`/sales/pos/${session.id}`}
+                                                                className="p-1.5 text-[#1E6CB6] hover:bg-slate-100 bg-slate-50 rounded-lg border border-slate-200 transition"
+                                                                title="عرض تفاصيل الجلسة"
+                                                            >
+                                                                <Eye className="w-3.5 h-3.5" />
+                                                            </Link>
+                                                        </div>
+                                                    </td>
+                                                )}
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
 
                     {/* Pagination */}
                     {sessions?.last_page > 1 && (
-                        <div style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid #f1f5f9', background: '#fafafa' }}>
-                            <span style={{ fontSize: '13px', color: '#64748b' }}>
-                                عرض {sessions.from}–{sessions.to} من {sessions.total} جلسة
+                        <div className="p-3.5 bg-slate-50/80 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3.5">
+                            <span className="text-xs text-slate-600 font-mono font-semibold">
+                                عرض {sessions.from} إلى {sessions.to} من أصل {sessions.total} جلسة
                             </span>
-                            <div style={{ display: 'flex', gap: '6px' }}>
+                            <div className="flex gap-1">
                                 {sessions.links?.map((link, i) => (
                                     <button
                                         key={i}
                                         onClick={() => link.url && router.get(link.url)}
                                         disabled={!link.url}
-                                        style={{
-                                            padding: '5px 10px', borderRadius: '6px', fontSize: '13px',
-                                            border: '1px solid #e2e8f0',
-                                            background: link.active ? '#6366f1' : link.url ? '#fff' : '#f8fafc',
-                                            color: link.active ? '#fff' : link.url ? '#374151' : '#94a3b8',
-                                            cursor: link.url ? 'pointer' : 'default',
-                                        }}
                                         dangerouslySetInnerHTML={{ __html: link.label }}
+                                        className={`px-3 py-1 text-xs rounded-lg border transition ${
+                                            link.active
+                                                ? 'bg-[#1E6CB6] text-white border-[#1E6CB6] font-bold shadow-xs'
+                                                : link.url
+                                                ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                                : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                        }`}
                                     />
                                 ))}
                             </div>

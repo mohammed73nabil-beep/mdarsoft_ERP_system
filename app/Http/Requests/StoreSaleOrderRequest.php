@@ -8,7 +8,7 @@ class StoreSaleOrderRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can('sales.create.view') ?? true;
+        return (bool) $this->user()?->can('sales.create.view');
     }
 
     public function rules(): array
@@ -25,12 +25,26 @@ class StoreSaleOrderRequest extends FormRequest
             'discount_type'       => ['nullable', 'in:percentage,fixed,from_table'],
             'discount_value'      => ['nullable', 'numeric', 'min:0'],
             'shipping_amount'     => ['nullable', 'numeric', 'min:0'],
+            'shipping_address'    => ['nullable', 'string', 'max:1000'],
             'notes'               => ['nullable', 'string', 'max:1000'],
+            'staff_notes'         => ['nullable', 'string', 'max:2000'],
+            'cost_center_id'      => ['nullable', 'exists:cost_centers,id'],
+            'selling_price_group_id' => ['nullable', 'exists:selling_price_groups,id'],
+            'payment_term_number' => ['nullable', 'integer', 'min:0'],
+            'payment_term_type'   => ['nullable', 'in:days,months'],
+            'document'            => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120'],
             'source_draft_id'     => ['nullable', 'exists:sale_drafts,id'],
             'source_quotation_id' => ['nullable', 'exists:quotations,id'],
+            'save_as'             => ['nullable', 'in:invoice,draft,quotation'],
             'payments'            => ['nullable', 'array'],
             'payments.*.amount'   => ['required_with:payments', 'numeric', 'gt:0'],
             'payments.*.payment_method_id' => ['required_with:payments', 'exists:payment_methods,id'],
+            'payments.*.treasury_id'       => ['nullable', 'exists:treasuries,id'],
+            'payments.*.bank_account_id'   => ['nullable', 'exists:bank_accounts,id'],
+            'payments.*.date'              => ['nullable', 'date'],
+            'payments.*.reference'         => ['nullable', 'string', 'max:100'],
+            'payments.*.notes'             => ['nullable', 'string', 'max:500'],
+            'payments.*.note'              => ['nullable', 'string', 'max:500'],
             'lines'               => ['required', 'array', 'min:1'],
             'lines.*.product_id'        => ['required', 'exists:products,id'],
             'lines.*.variation_id'      => ['nullable', 'exists:product_variations,id'],

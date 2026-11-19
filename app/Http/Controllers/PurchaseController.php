@@ -54,8 +54,12 @@ class PurchaseController extends Controller
             ->withCount('lines');
 
         // Branch isolation
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->where('branch_id', $user->branch_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         // Filters
@@ -142,8 +146,12 @@ class PurchaseController extends Controller
 
         $user = $request->user();
         $branchesQuery = Branch::where('is_active', true);
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $branchesQuery->where('id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $branchesQuery->where('id', $user->branch_id);
+            } else {
+                $branchesQuery->whereRaw('1 = 0');
+            }
         }
         $branches = $branchesQuery->select('id', 'name')->get();
 
@@ -248,7 +256,7 @@ class PurchaseController extends Controller
         abort_unless($request->user()?->can('purchases.list.view'), 403, 'غير مصرح لك بعرض فاتورة المشتريات.');
 
         $user = $request->user();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id && $purchase->branch_id !== $user->branch_id) {
+        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $purchase->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بعرض فواتير الفروع الأخرى.');
         }
 
@@ -361,8 +369,12 @@ class PurchaseController extends Controller
             ->with(['contact:id,name', 'branch:id,name', 'warehouse:id,name'])
             ->withCount('lines');
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->where('branch_id', $user->branch_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         $requests = $query->latest('id')->paginate(15);

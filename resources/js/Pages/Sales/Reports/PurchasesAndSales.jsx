@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Head, router, Link } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import { formatCurrency } from '@/Components/Sales/formatCurrency';
 import {
     ArrowUpDown,
     Calendar,
@@ -39,13 +40,6 @@ export default function PurchasesAndSales({
         setDateFrom('');
         setDateTo('');
         router.get('/sales/purchases-and-sales', {}, { preserveState: true });
-    };
-
-    const formatCurrency = (val) => {
-        return Number(val || 0).toLocaleString('ar-SA', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }) + ' ر.س';
     };
 
     const difference = Number(metrics.difference || 0);
@@ -112,6 +106,8 @@ export default function PurchasesAndSales({
                                 <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                     type="date"
+                                    dir="ltr"
+                                    lang="en-CA"
                                     value={dateFrom}
                                     onChange={(e) => setDateFrom(e.target.value)}
                                     className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
@@ -125,6 +121,8 @@ export default function PurchasesAndSales({
                                 <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                     type="date"
+                                    dir="ltr"
+                                    lang="en-CA"
                                     value={dateTo}
                                     onChange={(e) => setDateTo(e.target.value)}
                                     className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 pr-9 focus:ring-2 focus:ring-[#1E6CB6] focus:border-transparent outline-none transition"
@@ -152,7 +150,7 @@ export default function PurchasesAndSales({
                     </form>
                 </div>
 
-                {/* Net Difference Highlight Box */}
+                {/* Net Difference Highlight Box (قسم الحصيلة الصافية طبقاً للمرجع) */}
                 <div className={`p-6 rounded-2xl border shadow-2xs ${
                     isPositive 
                         ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' 
@@ -166,12 +164,23 @@ export default function PurchasesAndSales({
                                 {isPositive ? <TrendingUp className="w-6 h-6" /> : <TrendingDown className="w-6 h-6" />}
                             </div>
                             <div>
-                                <span className="text-xs uppercase font-bold tracking-wider text-slate-500 block">
-                                    الحصيلة الإجمالية (صافي المبيعات - صافي المشتريات)
+                                <span className="text-xs font-bold text-slate-600 block">
+                                    شاملة ((البيع - مرتجع المبيعات) - (شراء - مرتجع مشتريات))
                                 </span>
-                                <h2 className="text-2xl font-black text-slate-900 font-mono mt-0.5">
-                                    {formatCurrency(Math.abs(difference))}
-                                </h2>
+                                <div className="flex items-center gap-4 mt-1">
+                                    <div>
+                                        <span className="text-[11px] text-slate-500 font-semibold">بيع - شراء: </span>
+                                        <span className={`text-xl font-black font-mono ${difference >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                            {formatCurrency(difference)}
+                                        </span>
+                                    </div>
+                                    <div className="border-r border-slate-300 pr-4">
+                                        <span className="text-[11px] text-slate-500 font-semibold">المبلغ المستحق (صافي الذمم): </span>
+                                        <span className={`text-xl font-black font-mono ${(Number(metrics.total_sales_due || 0) - Number(metrics.total_purchases_due || 0)) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                            {formatCurrency(Number(metrics.total_sales_due || 0) - Number(metrics.total_purchases_due || 0))}
+                                        </span>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                         <div className="text-xs font-bold px-4 py-2 rounded-xl bg-white border border-slate-200 shadow-2xs">

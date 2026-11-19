@@ -19,9 +19,11 @@ import {
 } from 'lucide-react';
 
 const STATUS_MAP = {
-    pending:   { label: 'معلقة',    color: '#d97706', bg: '#fef3c7' },
-    shipped:   { label: 'مشحونة',   color: '#2563eb', bg: '#dbeafe' },
-    delivered: { label: 'مسلّمة',   color: '#16a34a', bg: '#dcfce7' },
+    pending:   { label: 'طلب',      color: '#d97706', bg: '#fef3c7' },
+    packed:    { label: 'معبأة',    color: '#4f46e5', bg: '#e0e7ff' },
+    shipped:   { label: 'شحنها',    color: '#2563eb', bg: '#dbeafe' },
+    delivered: { label: 'تم التوصيل', color: '#16a34a', bg: '#dcfce7' },
+    cancelled: { label: 'ألغيت',    color: '#64748b', bg: '#f1f5f9' },
     returned:  { label: 'مرتجعة',   color: '#dc2626', bg: '#fee2e2' },
 };
 
@@ -265,9 +267,11 @@ export default function ShipmentShow({ shipment, shippingCompanies = [] }) {
                                             boxSizing: 'border-box',
                                         }}
                                     >
-                                        <option value="pending">معلقة</option>
-                                        <option value="shipped">مشحونة</option>
-                                        <option value="delivered">مسلّمة</option>
+                                        <option value="pending">طلب</option>
+                                        <option value="packed">معبأة</option>
+                                        <option value="shipped">شحنها</option>
+                                        <option value="delivered">تم التوصيل</option>
+                                        <option value="cancelled">ألغيت</option>
                                         <option value="returned">مرتجعة</option>
                                     </select>
                                     {errors.status && <p style={{ color: '#ef4444', fontSize: '12px', margin: '4px 0 0' }}>{errors.status}</p>}

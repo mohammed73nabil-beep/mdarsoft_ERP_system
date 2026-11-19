@@ -37,6 +37,12 @@ class StockVoucherController extends Controller
 
         $query = StockAdjustment::query()
             ->where('type', 'receiving_voucher')
+            ->select('stock_adjustments.*')
+            ->selectSub(function ($q) {
+                $q->from('stock_adjustment_lines')
+                  ->whereColumn('stock_adjustment_lines.stock_adjustment_id', 'stock_adjustments.id')
+                  ->selectRaw('COALESCE(SUM(adjusted_quantity * unit_cost), 0)');
+            }, 'total_cost')
             ->with(['branch:id,name', 'warehouse:id,name', 'creator:id,name'])
             ->withCount('lines');
 
@@ -60,11 +66,20 @@ class StockVoucherController extends Controller
             $query->whereDate('date', '<=', $request->date_to);
         }
 
-        $vouchers = $query->latest('id')->paginate(25)->withQueryString();
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('adjustment_number', 'like', "%{$search}%")
+                  ->orWhere('notes', 'like', "%{$search}%");
+            });
+        }
+
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $vouchers = $query->latest('id')->paginate($perPage)->withQueryString();
 
         return Inertia::render('Inventory/Vouchers/ReceivingIndex', [
             'vouchers' => $vouchers,
-            'filters'  => $request->only(['warehouse_id', 'status', 'date_from', 'date_to']),
+            'filters'  => $request->only(['warehouse_id', 'status', 'date_from', 'date_to', 'search', 'per_page']),
             'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name')->get(),
         ]);
     }
@@ -230,6 +245,12 @@ class StockVoucherController extends Controller
 
         $query = StockAdjustment::query()
             ->where('type', 'delivery_voucher')
+            ->select('stock_adjustments.*')
+            ->selectSub(function ($q) {
+                $q->from('stock_adjustment_lines')
+                  ->whereColumn('stock_adjustment_lines.stock_adjustment_id', 'stock_adjustments.id')
+                  ->selectRaw('COALESCE(SUM(adjusted_quantity * unit_cost), 0)');
+            }, 'total_cost')
             ->with(['branch:id,name', 'warehouse:id,name', 'creator:id,name'])
             ->withCount('lines');
 
@@ -253,11 +274,20 @@ class StockVoucherController extends Controller
             $query->whereDate('date', '<=', $request->date_to);
         }
 
-        $vouchers = $query->latest('id')->paginate(25)->withQueryString();
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('adjustment_number', 'like', "%{$search}%")
+                  ->orWhere('notes', 'like', "%{$search}%");
+            });
+        }
+
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $vouchers = $query->latest('id')->paginate($perPage)->withQueryString();
 
         return Inertia::render('Inventory/Vouchers/DeliveryIndex', [
             'vouchers' => $vouchers,
-            'filters'  => $request->only(['warehouse_id', 'status', 'date_from', 'date_to']),
+            'filters'  => $request->only(['warehouse_id', 'status', 'date_from', 'date_to', 'search', 'per_page']),
             'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name')->get(),
         ]);
     }

@@ -5,12 +5,17 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreSaleReturnRequest;
 use App\Models\Branch;
 use App\Models\Contact;
+use App\Models\PaymentMethod;
 use App\Models\SaleOrder;
 use App\Models\SaleReturn;
+use App\Models\SaleReturnPayment;
 use App\Models\Warehouse;
 use App\Services\SaleService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -35,11 +40,19 @@ class SaleReturnController extends Controller
                 'branch:id,name',
                 'warehouse:id,name',
                 'user:id,name',
+                'payments.paymentMethod:id,name',
+                'payments.user:id,name',
+                'lines.product:id,name,sku',
+                'lines.unit:id,name',
             ])
             ->withCount('lines');
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->where('branch_id', $user->branch_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         if ($request->filled('branch_id')) {
@@ -76,17 +89,41 @@ class SaleReturnController extends Controller
             ->paginate($request->integer('per_page', 15))
             ->withQueryString();
 
+        // حساب مجاميع صف الملخص السفلي (المجموع، استلم، مستحق الدفع)
+        $metricsQuery = clone $query;
+        $totalAmount  = (float) (clone $metricsQuery)->sum('total_amount');
+        $paidCount    = (clone $metricsQuery)->where('refund_method', 'cash')->where('status', 'confirmed')->count();
+        $dueCount     = (clone $metricsQuery)->where(function ($q) {
+            $q->where('refund_method', '!=', 'cash')->orWhere('status', '!=', 'confirmed');
+        })->count();
+        $dueAmount    = (float) (clone $metricsQuery)->where(function ($q) {
+            $q->where('refund_method', '!=', 'cash')->orWhere('status', '!=', 'confirmed');
+        })->sum('total_amount');
+
+        $summaryMetrics = [
+            'total_amount' => $totalAmount,
+            'paid_count'   => $paidCount,
+            'due_count'    => $dueCount,
+            'due_amount'   => max(0.0, $dueAmount),
+        ];
+
         $branchesQuery = Branch::select('id', 'name');
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $branchesQuery->where('id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $branchesQuery->where('id', $user->branch_id);
+            } else {
+                $branchesQuery->whereRaw('1 = 0');
+            }
         }
 
         return Inertia::render('Sales/Returns/Index', [
-            'returns'    => $returns,
-            'filters'    => $request->only(['branch_id', 'warehouse_id', 'contact_id', 'search', 'date_from', 'date_to', 'per_page']),
-            'branches'   => $branchesQuery->get(),
-            'warehouses' => Warehouse::select('id', 'name', 'branch_id')->get(),
-            'customers'  => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name')->get(),
+            'returns'        => $returns,
+            'summaryMetrics' => $summaryMetrics,
+            'filters'        => $request->only(['branch_id', 'warehouse_id', 'contact_id', 'search', 'date_from', 'date_to', 'per_page']),
+            'branches'       => $branchesQuery->get(),
+            'warehouses'     => Warehouse::select('id', 'name', 'branch_id')->get(),
+            'customers'      => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name')->get(),
+            'paymentMethods' => PaymentMethod::where('is_active', true)->select('id', 'name')->get(),
         ]);
     }
 
@@ -111,8 +148,12 @@ class SaleReturnController extends Controller
         $salesQuery = SaleOrder::where('status', '!=', 'cancelled')
             ->select('id', 'order_number', 'date', 'contact_id', 'branch_id', 'warehouse_id', 'total_amount');
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $salesQuery->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $salesQuery->where('branch_id', $user->branch_id);
+            } else {
+                $salesQuery->whereRaw('1 = 0');
+            }
         }
 
         return Inertia::render('Sales/Returns/Create', [
@@ -140,7 +181,7 @@ class SaleReturnController extends Controller
         abort_unless($request->user()?->can('sales.returns_list.view'), 403, 'غير مصرح لك بعرض تفاصيل مرتجع المبيعات.');
 
         $user = $request->user();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id && $saleReturn->branch_id !== $user->branch_id) {
+        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $saleReturn->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بعرض مرتجع تابع لفرع آخر.');
         }
 
@@ -150,13 +191,157 @@ class SaleReturnController extends Controller
             'branch',
             'warehouse',
             'user',
+            'payments.paymentMethod:id,name',
+            'payments.user:id,name',
             'lines.product.unit',
             'lines.variation',
             'lines.serials.serial',
         ]);
 
+        $activities = [
+            [
+                'date'   => $saleReturn->created_at?->format('Y-m-d H:i') ?? $saleReturn->date,
+                'action' => 'إنشاء المرتجع',
+                'user'   => $saleReturn->user?->name ?? 'مدير النظام',
+                'notes'  => $saleReturn->notes ?? 'تم إنشاء مرتجع المبيعات بنجاح',
+            ],
+        ];
+        if ($saleReturn->status === 'confirmed') {
+            $activities[] = [
+                'date'   => $saleReturn->updated_at?->format('Y-m-d H:i') ?? $saleReturn->date,
+                'action' => 'تأكيد المرتجع وإعادة المخزون',
+                'user'   => $saleReturn->user?->name ?? 'مدير النظام',
+                'notes'  => 'تم تأكيد المرتجع واستلام البضاعة في المستودع',
+            ];
+        }
+
         return Inertia::render('Sales/Returns/Show', [
-            'saleReturn' => $saleReturn,
+            'saleReturn'     => $saleReturn,
+            'activities'     => $activities,
+            'paymentMethods' => PaymentMethod::where('is_active', true)->select('id', 'name')->get(),
         ]);
+    }
+
+    /**
+     * تعديل المرتجع (SaleReturn Edit)
+     */
+    public function update(Request $request, SaleReturn $saleReturn): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('sales.returns_list.view'), 403, 'غير مصرح لك بتعديل المرتجع.');
+
+        if ($user && !$user->can('branches.view_all') && $user->branch_id && $user->branch_id != $saleReturn->branch_id) {
+            abort(403, 'غير مصرح لك بتعديل مرتجع تابع لفرع آخر.');
+        }
+
+        $data = $request->validate([
+            'date'          => 'nullable|date',
+            'refund_method' => 'nullable|in:cash,credit,replacement',
+            'status'        => 'nullable|in:draft,confirmed,cancelled',
+            'notes'         => 'nullable|string|max:1000',
+        ]);
+
+        $saleReturn->update(array_filter($data, fn ($val) => $val !== null));
+
+        return back()->with('success', 'تم تعديل بيانات المرتجع بنجاح.');
+    }
+
+    /**
+     * حذف المرتجع (SaleReturn Delete)
+     */
+    public function destroy(Request $request, SaleReturn $saleReturn): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('sales.returns_list.view'), 403, 'غير مصرح لك بحذف المرتجع.');
+
+        if ($user && !$user->can('branches.view_all') && $user->branch_id && $user->branch_id != $saleReturn->branch_id) {
+            abort(403, 'غير مصرح لك بحذف مرتجع تابع لفرع آخر.');
+        }
+
+        DB::transaction(function () use ($saleReturn) {
+            // حذف الأقساط والأسطر ثم المرتجع
+            $saleReturn->payments()->delete();
+            $saleReturn->lines()->delete();
+            $saleReturn->delete();
+        });
+
+        return back()->with('success', 'تم حذف مرتجع المبيعات بنجاح.');
+    }
+
+    /**
+     * إضافة قسط للمرتجع (Add Return Installment)
+     */
+    public function storePayment(Request $request, SaleReturn $saleReturn): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('sales.returns_list.view'), 403, 'غير مصرح لك بإضافة قسط للمرتجع.');
+
+        if ($user && !$user->can('branches.view_all') && $user->branch_id && $user->branch_id != $saleReturn->branch_id) {
+            abort(403, 'غير مصرح لك بإضافة قسط لمرتجع تابع لفرع آخر.');
+        }
+
+        $data = $request->validate([
+            'amount'            => 'required|numeric|min:0.01',
+            'payment_method_id' => 'required|exists:payment_methods,id',
+            'date'              => 'required|date',
+            'reference'         => 'nullable|string|max:100',
+            'notes'             => 'nullable|string|max:500',
+        ]);
+
+        SaleReturnPayment::create([
+            'sale_return_id'    => $saleReturn->id,
+            'amount'            => (float) $data['amount'],
+            'payment_method_id' => $data['payment_method_id'],
+            'date'              => $data['date'],
+            'reference'         => $data['reference'] ?? ('REF-' . strtoupper(substr(uniqid(), -5))),
+            'notes'             => $data['notes'] ?? null,
+            'user_id'           => Auth::id() ?? $user->id,
+        ]);
+
+        return back()->with('success', 'تم تسجيل قسط استرداد المرتجع بنجاح.');
+    }
+
+    /**
+     * عرض مدفوعات المرتجع كجدول أقساط منفصل (JSON Endpoint)
+     */
+    public function getPayments(Request $request, SaleReturn $saleReturn): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('sales.returns_list.view'), 403, 'غير مصرح لك بعرض أقساط المرتجع.');
+
+        if ($user && !$user->can('branches.view_all') && $user->branch_id && $user->branch_id != $saleReturn->branch_id) {
+            abort(403, 'غير مصرح لك بعرض أقساط مرتجع تابع لفرع آخر.');
+        }
+
+        $payments = $saleReturn->payments()
+            ->with(['paymentMethod:id,name', 'user:id,name'])
+            ->latest('id')
+            ->get();
+
+        return response()->json([
+            'payments'      => $payments,
+            'return_number' => $saleReturn->return_number,
+            'total_amount'  => (float) $saleReturn->total_amount,
+            'paid_amount'   => (float) $saleReturn->paid_amount,
+            'due_amount'    => max(0.0, (float) $saleReturn->total_amount - (float) $saleReturn->paid_amount),
+        ]);
+    }
+
+    /**
+     * حذف قسط من أقساط المرتجع
+     */
+    public function destroyPayment(Request $request, SaleReturnPayment $payment): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('sales.returns_list.view'), 403, 'غير مصرح لك بحذف قسط المرتجع.');
+
+        $saleReturn = $payment->saleReturn;
+        if ($user && !$user->can('branches.view_all') && $user->branch_id && $user->branch_id != $saleReturn->branch_id) {
+            abort(403, 'غير مصرح لك بحذف قسط لمرتجع تابع لفرع آخر.');
+        }
+
+        $payment->delete();
+
+        return back()->with('success', 'تم حذف قسط المرتجع بنجاح.');
     }
 }

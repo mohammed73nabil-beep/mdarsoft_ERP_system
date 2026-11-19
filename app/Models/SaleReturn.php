@@ -35,6 +35,42 @@ class SaleReturn extends Model
         'tax_amount' => 'decimal:4',
     ];
 
+    protected $appends = [
+        'payment_status',
+        'paid_amount',
+    ];
+
+    public function getPaymentStatusAttribute(): string
+    {
+        $paid = $this->paid_amount;
+        $total = (float) $this->total_amount;
+        if ($paid >= $total && $total > 0) {
+            return 'paid';
+        }
+        if ($paid > 0) {
+            return 'partial';
+        }
+        return 'due';
+    }
+
+    public function getPaidAmountAttribute(): float
+    {
+        if ($this->relationLoaded('payments')) {
+            $sum = (float) $this->payments->sum('amount');
+            if ($sum > 0) return $sum;
+        } else {
+            $sum = (float) $this->payments()->sum('amount');
+            if ($sum > 0) return $sum;
+        }
+
+        return ($this->refund_method === 'cash' && $this->status === 'confirmed') ? (float) $this->total_amount : 0.0;
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(SaleReturnPayment::class);
+    }
+
     public function originalSale(): BelongsTo
     {
         return $this->belongsTo(SaleOrder::class, 'original_sale_id');

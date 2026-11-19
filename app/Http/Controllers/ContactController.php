@@ -10,6 +10,7 @@ use App\Models\ContactLedgerEntry;
 use App\Models\FiscalYear;
 use App\Models\Representative;
 use App\Models\SellingPriceGroup;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -94,7 +95,7 @@ class ContactController extends Controller
         ]);
     }
 
-    public function suppliersStore(StoreContactRequest $request): RedirectResponse
+    public function suppliersStore(StoreContactRequest $request): RedirectResponse|JsonResponse
     {
         $data = $request->validated();
         $data['type'] = $data['type'] ?? 'supplier';
@@ -301,7 +302,7 @@ class ContactController extends Controller
         ]);
     }
 
-    public function customersStore(StoreContactRequest $request): RedirectResponse
+    public function customersStore(StoreContactRequest $request): RedirectResponse|JsonResponse
     {
         $data = $request->validated();
         $data['type'] = $data['type'] ?? 'customer';
