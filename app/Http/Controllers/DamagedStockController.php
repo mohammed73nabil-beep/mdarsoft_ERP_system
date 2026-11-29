@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DamagedStockController extends Controller
 {
@@ -28,7 +29,7 @@ class DamagedStockController extends Controller
     /**
      * Display a paginated listing of damaged stock vouchers.
      */
-    public function index(Request $request): Response
+    public function index(Request $request): Response|StreamedResponse
     {
         abort_unless($request->user()?->can('inventory.damaged_list.view'), 403, 'غير مصرح لك بعرض قائمة المخزون التالف.');
 
@@ -39,8 +40,20 @@ class DamagedStockController extends Controller
             ->with(['branch:id,name', 'warehouse:id,name', 'fiscalYear:id,name', 'creator:id,name'])
             ->withCount('lines');
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->where('branch_id', $user->branch_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('reference_number', 'like', "%{$search}%")
+                  ->orWhere('notes', 'like', "%{$search}%");
+            });
         }
 
         if ($request->filled('warehouse_id')) {
@@ -59,11 +72,17 @@ class DamagedStockController extends Controller
             $query->whereDate('date', '<=', $request->date_to);
         }
 
-        $damagedStocks = $query->latest('id')->paginate(25)->withQueryString();
+        // Server-side CSV Export with streaming & injection protection
+        if ($request->query('export') === 'csv') {
+            return $this->exportCsv($query);
+        }
+
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $damagedStocks = $query->latest('id')->paginate($perPage)->withQueryString();
 
         return Inertia::render('Inventory/Damaged/Index', [
             'damagedStocks' => $damagedStocks,
-            'filters'       => $request->only(['warehouse_id', 'status', 'date_from', 'date_to']),
+            'filters'       => $request->only(['warehouse_id', 'status', 'date_from', 'date_to', 'search', 'per_page']),
             'warehouses'    => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name')->get(),
         ]);
     }
@@ -96,6 +115,9 @@ class DamagedStockController extends Controller
     {
         $user = $request->user();
         $warehouse = Warehouse::findOrFail($request->warehouse_id);
+        $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
+        abort_unless(in_array($warehouse->id, $allowedWarehouseIds), 403, 'غير مصرح لك بإجراء عمليات على هذا المستودع.');
+
         $branchId = $warehouse->branch_id ?? $user->branch_id;
         $fiscalYear = FiscalYear::where('status', 'open')->first() ?? FiscalYear::first();
 
@@ -109,6 +131,8 @@ class DamagedStockController extends Controller
                 'branch_id'        => $branchId,
                 'warehouse_id'     => $warehouse->id,
                 'total_cost'       => 0,
+                'damage_type'      => $request->input('damage_type', 'normal'),
+                'recovered_amount' => $request->input('recovered_amount', 0),
                 'status'           => 'draft',
                 'notes'            => $request->notes,
                 'created_by'       => $user->id,
@@ -120,46 +144,42 @@ class DamagedStockController extends Controller
                 $product = Product::findOrFail($lineData['product_id']);
                 $variationId = $lineData['variation_id'] ?? null;
 
-                // Determine default unit cost
-                $sourceBalance = StockBalance::where('product_id', $product->id)
+                // Determine accurate unit cost from stock balance avg_cost (ADR-25)
+                $stockBalance = StockBalance::where('product_id', $product->id)
                     ->where('warehouse_id', $warehouse->id)
-                    ->where(function ($q) use ($variationId) {
-                        if ($variationId === null) {
-                            $q->whereNull('variation_id');
-                        } else {
-                            $q->where('variation_id', $variationId);
-                        }
-                    })
+                    ->when($variationId, fn ($q) => $q->where('variation_id', $variationId))
                     ->first();
-                $defaultCost = $sourceBalance ? (float) $sourceBalance->avg_cost : (float) ($product->cost_price ?? 0);
-                $unitCost = isset($lineData['unit_cost']) && is_numeric($lineData['unit_cost'])
-                    ? (float) $lineData['unit_cost']
-                    : $defaultCost;
+
+                $unitCost = $stockBalance && $stockBalance->avg_cost > 0
+                    ? (float) $stockBalance->avg_cost
+                    : (float) ($lineData['unit_cost'] ?? $product->cost_price ?? 0);
 
                 if ($product->tracking_type === 'serial') {
                     $serialIds = $lineData['serial_ids'] ?? [];
-                    if (!empty($lineData['serial_id'])) {
-                        $serialIds[] = $lineData['serial_id'];
+                    if (empty($serialIds) && !empty($lineData['serial_id'])) {
+                        $serialIds = [$lineData['serial_id']];
                     }
-                    $serialIds = array_unique(array_filter($serialIds));
 
-                    foreach ($serialIds as $sid) {
-                        $serial = ProductSerial::find($sid);
-                        $itemCost = $serial ? (float) $serial->cost_price : $unitCost;
-                        $lineTotal = round($itemCost, 4);
+                    foreach ($serialIds as $sId) {
+                        $serial = ProductSerial::where('id', $sId)
+                            ->where('warehouse_id', $warehouse->id)
+                            ->where('status', 'in_stock')
+                            ->firstOrFail();
+
+                        $actualCost = $serial->cost_price > 0 ? (float) $serial->cost_price : $unitCost;
 
                         DamagedStockLine::create([
                             'damaged_stock_id' => $voucher->id,
                             'product_id'       => $product->id,
                             'variation_id'     => $variationId,
-                            'serial_id'        => $sid,
+                            'serial_id'        => $serial->id,
                             'quantity'         => 1,
-                            'unit_cost'        => $itemCost,
-                            'total_cost'       => $lineTotal,
+                            'unit_cost'        => $actualCost,
+                            'total_cost'       => $actualCost,
                             'notes'            => $lineData['notes'] ?? null,
                         ]);
 
-                        $totalCost += $lineTotal;
+                        $totalCost += $actualCost;
                     }
                 } else {
                     $qty = (float) $lineData['quantity'];
@@ -191,7 +211,7 @@ class DamagedStockController extends Controller
         });
 
         return redirect()->route('inventory.damaged.show', $damagedStock->id)
-            ->with('success', 'تم تسجيل سند المخزون التالف وترحيله بنجاح.');
+            ->with('success', 'تم تسجيل سند المخزون التالف بنجاح.');
     }
 
     /**
@@ -200,6 +220,13 @@ class DamagedStockController extends Controller
     public function show(Request $request, DamagedStock $damagedStock): Response
     {
         abort_unless($request->user()?->can('inventory.damaged_list.view'), 403, 'غير مصرح لك بعرض تفاصيل سند التالف.');
+
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            if (!$user->branch_id || $damagedStock->branch_id !== $user->branch_id) {
+                abort(403, 'غير مصرح لك بالوصول لبيانات فرع آخر.');
+            }
+        }
 
         $damagedStock->load([
             'branch:id,name',
@@ -211,8 +238,32 @@ class DamagedStockController extends Controller
             'lines.serial:id,serial_number,imei1,imei2,status',
         ]);
 
+        // Build activity log from existing recorded data without creating a redundant table
+        $activityLog = [
+            [
+                'id'         => 1,
+                'action'     => 'إنشاء السند',
+                'user'       => $damagedStock->creator?->name ?? 'النظام',
+                'created_at' => $damagedStock->created_at?->toDateTimeString() ?? (string) $damagedStock->date,
+                'notes'      => 'تم تسجيل مسودة سند التالف برقم ' . $damagedStock->reference_number,
+                'status'     => 'مسودة',
+            ]
+        ];
+
+        if ($damagedStock->status === 'posted') {
+            $activityLog[] = [
+                'id'         => 2,
+                'action'     => 'ترحيل وإهلاك',
+                'user'       => $damagedStock->creator?->name ?? 'النظام',
+                'created_at' => $damagedStock->updated_at?->toDateTimeString() ?? (string) $damagedStock->date,
+                'notes'      => 'تم ترحيل السند وخصم الكميات من المخزون وتغيير حالة السيريالات إلى تالف',
+                'status'     => 'مرحل',
+            ];
+        }
+
         return Inertia::render('Inventory/Damaged/Show', [
             'damagedStock' => $damagedStock,
+            'activityLog'  => $activityLog,
         ]);
     }
 
@@ -223,17 +274,101 @@ class DamagedStockController extends Controller
     {
         abort_unless($request->user()?->can('inventory.damaged_create.view'), 403, 'غير مصرح لك بترحيل سند التالف.');
 
+        // Branch isolation on the record itself
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            $allowed = $this->getAllowedWarehouseIds($user);
+            if (empty($allowed) || !in_array($damagedStock->warehouse_id, $allowed)) {
+                abort(403, 'غير مصرح لك بترحيل سند تالف تابع لفرع آخر.');
+            }
+        }
+
         $this->damagedStockService->post($damagedStock);
 
         return back()->with('success', 'تم ترحيل سند التالف وخصم الكميات من المخزون بنجاح.');
     }
 
+    /**
+     * Delete a draft damaged stock voucher.
+     */
+    public function destroy(Request $request, DamagedStock $damagedStock): RedirectResponse
+    {
+        abort_unless($request->user()?->can('inventory.damaged_create.view'), 403, 'غير مصرح لك بحذف سند التالف.');
+
+        // Branch isolation on the record itself
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            $allowed = $this->getAllowedWarehouseIds($user);
+            if (empty($allowed) || !in_array($damagedStock->warehouse_id, $allowed)) {
+                abort(403, 'غير مصرح لك بحذف سند تالف تابع لفرع آخر.');
+            }
+        }
+
+        if ($damagedStock->status === 'posted') {
+            abort(422, 'لا يمكن حذف سند التالف بعد ترحيله وتأثيره على المخزون.');
+        }
+
+        DB::transaction(function () use ($damagedStock) {
+            $damagedStock->lines()->delete();
+            $damagedStock->delete();
+        });
+
+        return redirect()->route('inventory.damaged.index')->with('success', 'تم حذف مسودة سند التالف بنجاح.');
+    }
+
     private function getAllowedWarehouseIds(?object $user): array
     {
         $branchWarehouses = Warehouse::query();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $branchWarehouses->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $branchWarehouses->where('branch_id', $user->branch_id);
+            } else {
+                $branchWarehouses->whereRaw('1 = 0');
+            }
         }
         return $branchWarehouses->pluck('id')->toArray();
+    }
+
+    private function exportCsv($query): StreamedResponse
+    {
+        $headers = [
+            'Content-Type'        => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="damaged_stock_' . date('Y-m-d') . '.csv"',
+        ];
+
+        return response()->stream(function () use ($query) {
+            $handle = fopen('php://output', 'w');
+            fwrite($handle, "\xEF\xBB\xBF"); // UTF-8 BOM for Excel
+            fputcsv($handle, ['رقم السند', 'المستودع', 'الفرع', 'التاريخ', 'الحالة', 'نوع الإتلاف', 'إجمالي التكلفة (SAR)', 'المبلغ المسترد (SAR)', 'عدد البنود', 'المسؤول', 'السبب / الملاحظات']);
+
+            $query->lazyByIdDesc(100)->each(function ($item) use ($handle) {
+                fputcsv($handle, [
+                    $this->sanitizeCsvCell($item->reference_number),
+                    $this->sanitizeCsvCell($item->warehouse?->name ?? '—'),
+                    $this->sanitizeCsvCell($item->branch?->name ?? '—'),
+                    $this->sanitizeCsvCell($item->date ? substr((string)$item->date, 0, 10) : ''),
+                    $item->status === 'posted' ? 'مرحل' : 'مسودة',
+                    $item->damage_type === 'abnormal' ? 'غير عادي' : 'عادي',
+                    number_format((float) $item->total_cost, 2, '.', ''),
+                    number_format((float) ($item->recovered_amount ?? 0), 2, '.', ''),
+                    $item->lines_count ?? 0,
+                    $this->sanitizeCsvCell($item->creator?->name ?? '—'),
+                    $this->sanitizeCsvCell($item->notes ?? ''),
+                ]);
+            });
+
+            fclose($handle);
+        }, 200, $headers);
+    }
+
+    private function sanitizeCsvCell(?string $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+        if (in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'" . $value;
+        }
+        return $value;
     }
 }
