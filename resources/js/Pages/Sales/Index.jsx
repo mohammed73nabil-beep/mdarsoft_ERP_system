@@ -120,7 +120,7 @@ export default function SaleIndex({
         router.get(
             '/sales/all',
             { search, branch_id: branchId, warehouse_id: warehouseId, contact_id: contactId, status, payment_status: paymentStatus, date_from: dateFrom, date_to: dateTo, per_page: newPerPage },
-            { preserveState: true }
+            { preserveState: true, only: ['sales', 'filters', 'metrics'] }
         );
     };
 
@@ -128,14 +128,14 @@ export default function SaleIndex({
         router.get(
             '/sales/all',
             { search, branch_id: branchId, warehouse_id: warehouseId, contact_id: contactId, status, payment_status: paymentStatus, date_from: dateFrom, date_to: dateTo, per_page: perPage },
-            { preserveState: true }
+            { preserveState: true, only: ['sales', 'filters', 'metrics'] }
         );
     };
 
     const clearFilters = () => {
         setSearch(''); setBranchId(''); setWarehouseId(''); setContactId('');
         setStatus(''); setPaymentStatus(''); setDateFrom(''); setDateTo('');
-        router.get('/sales/all');
+        router.get('/sales/all', {}, { only: ['sales', 'filters', 'metrics'] });
     };
 
     // فتح نافذة السداد

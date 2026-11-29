@@ -163,6 +163,7 @@ export default function Index({
         router.get('/products', queryParams, {
             preserveState: true,
             preserveScroll: true,
+            only: ['products', 'filters', 'stockBalances', 'stockReportMetrics'],
         });
     };
 
@@ -184,7 +185,9 @@ export default function Index({
         setPerPage(25);
         setSortBy('id');
         setSortDirection('desc');
-        router.get('/products');
+        router.get('/products', {}, {
+            only: ['products', 'filters', 'stockBalances', 'stockReportMetrics'],
+        });
     };
 
     // Checkbox handlers
