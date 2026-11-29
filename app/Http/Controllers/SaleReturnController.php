@@ -122,7 +122,7 @@ class SaleReturnController extends Controller
             'filters'        => $request->only(['branch_id', 'warehouse_id', 'contact_id', 'search', 'date_from', 'date_to', 'per_page']),
             'branches'       => $branchesQuery->get(),
             'warehouses'     => Warehouse::select('id', 'name', 'branch_id')->get(),
-            'customers'      => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name')->get(),
+            'customers'      => Contact::whereIn('type', ['customer', 'both'])->select('id', 'name')->get(),
             'paymentMethods' => PaymentMethod::where('is_active', true)->select('id', 'name')->get(),
         ]);
     }

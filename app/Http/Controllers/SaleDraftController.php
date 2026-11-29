@@ -89,7 +89,7 @@ class SaleDraftController extends Controller
             'drafts'    => $drafts,
             'filters'   => $request->only(['search', 'branch_id', 'contact_id', 'start_date', 'end_date', 'per_page']),
             'branches'  => $branchesQuery->get(),
-            'customers' => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name')->get(),
+            'customers' => Contact::whereIn('type', ['customer', 'both'])->select('id', 'name')->get(),
         ]);
     }
 
@@ -108,7 +108,7 @@ class SaleDraftController extends Controller
         }
 
         return Inertia::render('Sales/Drafts/Create', [
-            'customers'          => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name', 'phone')->get(),
+            'customers'          => Contact::whereIn('type', ['customer', 'both'])->select('id', 'name', 'phone')->get(),
             'branches'           => $branchesQuery->get(),
             'warehouses'         => Warehouse::select('id', 'name', 'branch_id')->get(),
             'products'           => Product::where('is_active', true)->select('id', 'name', 'sku', 'selling_price', 'unit_id')->with('unit:id,name')->get(),
@@ -173,7 +173,7 @@ class SaleDraftController extends Controller
 
         return Inertia::render('Sales/Drafts/Edit', [
             'draft'      => $draft,
-            'customers'  => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name', 'phone')->get(),
+            'customers'  => Contact::whereIn('type', ['customer', 'both'])->select('id', 'name', 'phone')->get(),
             'branches'   => $branchesQuery->get(),
             'warehouses' => Warehouse::select('id', 'name', 'branch_id')->get(),
             'products'   => Product::where('is_active', true)->select('id', 'name', 'sku', 'selling_price', 'unit_id')->with('unit:id,name')->get(),

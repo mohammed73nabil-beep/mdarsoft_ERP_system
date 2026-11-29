@@ -218,11 +218,20 @@ class SaleController extends Controller
             }
         }
 
+        $metricsData = (clone $baseMetrics)
+            ->selectRaw('
+                COALESCE(SUM(total_amount), 0) as total_sales,
+                COALESCE(SUM(paid_amount), 0) as total_paid,
+                COALESCE(SUM(CASE WHEN payment_status = \'unpaid\' THEN total_amount ELSE 0 END), 0) as total_unpaid,
+                COUNT(*) as invoices_count
+            ')
+            ->first();
+
         $metrics = [
-            'total_sales'      => (float) (clone $baseMetrics)->sum('total_amount'),
-            'total_paid'       => (float) (clone $baseMetrics)->sum('paid_amount'),
-            'total_unpaid'     => (float) (clone $baseMetrics)->where('payment_status', 'unpaid')->sum('total_amount'),
-            'invoices_count'   => (int) (clone $baseMetrics)->count(),
+            'total_sales'    => (float) $metricsData->total_sales,
+            'total_paid'     => (float) $metricsData->total_paid,
+            'total_unpaid'   => (float) $metricsData->total_unpaid,
+            'invoices_count' => (int) $metricsData->invoices_count,
         ];
 
         $branchesQuery = Branch::select('id', 'name');
@@ -245,7 +254,7 @@ class SaleController extends Controller
             'metrics'           => $metrics,
             'branches'          => $branchesQuery->get(),
             'warehouses'        => Warehouse::select('id', 'name', 'branch_id')->get(),
-            'customers'         => Contact::where('type', 'customer')->orWhere('type', 'both')->select('id', 'name', 'phone')->get(),
+            'customers'         => Contact::whereIn('type', ['customer', 'both'])->select('id', 'name', 'phone')->get(),
             'paymentMethods'    => $paymentMethods,
             'treasuries'        => $treasuries,
             'bankAccounts'      => $bankAccounts,
@@ -430,7 +439,7 @@ class SaleController extends Controller
         }
 
         return Inertia::render('Sales/Create', [
-            'customers'           => Contact::where('type', 'customer')->orWhere('type', 'both')->where('is_active', true)->select('id', 'name', 'phone', 'tax_number', 'credit_limit')->get(),
+            'customers'           => Contact::whereIn('type', ['customer', 'both'])->where('is_active', true)->select('id', 'name', 'phone', 'tax_number', 'credit_limit')->get(),
             'customerGroups'      => \App\Models\ContactGroup::select('id', 'name')->get(),
             'branches'            => $branchesQuery->get(),
             'warehouses'          => Warehouse::select('id', 'name', 'branch_id')->get(),
