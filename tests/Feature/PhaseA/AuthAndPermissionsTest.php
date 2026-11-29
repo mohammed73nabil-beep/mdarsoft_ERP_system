@@ -399,4 +399,45 @@ class AuthAndPermissionsTest extends TestCase
             'payments' => [['payment_method_id' => $creditPm->id, 'amount' => 100]],
         ])->assertStatus(403);
     }
+
+    public function test_revoking_permission_from_role_immediately_invalidates_inertia_acl_cache(): void
+    {
+        $role = Role::firstOrCreate(['name' => 'دور اختبار الكاش', 'guard_name' => 'web']);
+        $role->syncPermissions(['dashboard.view', 'sales.all.view']);
+
+        $user = User::factory()->create(['branch_id' => $this->branch1->id]);
+        $user->assignRole($role);
+
+        // 1. Warm ACL cache via Inertia request
+        $this->actingAs($user)->get('/')
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('auth.user.permissions', fn ($perms) => collect($perms)->contains('sales.all.view'))
+            );
+
+        // 2. Revoke permission from role directly (not via UserController)
+        $role->revokePermissionTo('sales.all.view');
+
+        // 3. User immediately loses permission in Inertia shared payload
+        $this->actingAs($user->fresh())->get('/')
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('auth.user.permissions', fn ($perms) => ! collect($perms)->contains('sales.all.view'))
+            );
+
+        // 4. Re-granting via givePermissionTo and detaching via syncRoles also invalidate immediately
+        $role->givePermissionTo('sales.all.view');
+        $this->actingAs($user->fresh())->get('/')
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('auth.user.permissions', fn ($perms) => collect($perms)->contains('sales.all.view'))
+            );
+
+        $user->syncRoles([]);
+        $this->actingAs($user->fresh())->get('/')
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('auth.user.permissions', [])
+            );
+    }
 }

@@ -9,7 +9,7 @@ use Inertia\Middleware;
 class HandleInertiaRequests extends Middleware
 {
     public const ACL_VERSION_KEY = 'inertia_acl_cache_version';
-    public const ACL_TTL_SECONDS = 300;
+    public const ACL_TTL_SECONDS = 120;
 
     public static function forgetUserAcl(int $userId): void
     {
