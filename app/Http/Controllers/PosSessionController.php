@@ -316,21 +316,33 @@ class PosSessionController extends Controller
                 ])
                 ->get();
 
-            $products = $rawProducts->map(function ($product) use ($openSession) {
-                $stock = \App\Models\StockBalance::where('product_id', $product->id)
-                    ->where('warehouse_id', $openSession->warehouse_id)
-                    ->value('quantity') ?? 0;
-                $product->stock_balance = (float) $stock;
+            $productIds = $rawProducts->pluck('id');
 
-                if ($product->tracking_type === 'serial') {
-                    $product->available_serials = \App\Models\ProductSerial::where('product_id', $product->id)
-                        ->where('warehouse_id', $openSession->warehouse_id)
-                        ->where('status', 'in_stock')
-                        ->select('id', 'product_id', 'serial_number', 'imei1', 'imei2')
-                        ->get();
-                } else {
-                    $product->available_serials = [];
-                }
+            $stockByProduct = \App\Models\StockBalance::whereIn('product_id', $productIds)
+                ->where('warehouse_id', $openSession->warehouse_id)
+                ->selectRaw('product_id, SUM(quantity) as total_qty')
+                ->groupBy('product_id')
+                ->pluck('total_qty', 'product_id');
+
+            $serialProductIds = $rawProducts
+                ->where('tracking_type', 'serial')
+                ->pluck('id');
+
+            $serialsByProduct = $serialProductIds->isNotEmpty()
+                ? \App\Models\ProductSerial::whereIn('product_id', $serialProductIds)
+                    ->where('warehouse_id', $openSession->warehouse_id)
+                    ->where('status', 'in_stock')
+                    ->select('id', 'product_id', 'serial_number', 'imei1', 'imei2')
+                    ->get()
+                    ->groupBy('product_id')
+                : collect();
+
+            $products = $rawProducts->map(function ($product) use ($stockByProduct, $serialsByProduct) {
+                $product->stock_balance = (float) ($stockByProduct[$product->id] ?? 0);
+                $product->available_serials = $product->tracking_type === 'serial'
+                    ? ($serialsByProduct->get($product->id) ?? collect())->values()
+                    : [];
+
                 return $product;
             });
 

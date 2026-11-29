@@ -267,6 +267,7 @@ class UserController extends Controller
 
         $user->update($data);
         $user->syncRoles([$validated['role']]);
+        \App\Http\Middleware\HandleInertiaRequests::forgetUserAcl($user->id);
 
         $warnings = [];
         if (! $user->branch_id && ! $user->hasPermissionTo('branches.view_all')) {
@@ -457,6 +458,7 @@ class UserController extends Controller
         $this->ensureCanGrantPermissions($request->user(), $validated['permissions'] ?? []);
 
         $role->syncPermissions($validated['permissions'] ?? []);
+        \App\Http\Middleware\HandleInertiaRequests::bumpAclVersion();
 
         return back()->with('success', "تم حفظ صلاحيات الدور {$role->name} بنجاح.");
     }

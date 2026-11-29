@@ -3,10 +3,25 @@
 namespace App\Http\Middleware;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
 {
+    public const ACL_VERSION_KEY = 'inertia_acl_cache_version';
+    public const ACL_TTL_SECONDS = 300;
+
+    public static function forgetUserAcl(int $userId): void
+    {
+        $version = (int) Cache::get(self::ACL_VERSION_KEY, 1);
+        Cache::forget("user_inertia_acl_{$userId}_v{$version}");
+    }
+
+    public static function bumpAclVersion(): void
+    {
+        $version = (int) Cache::get(self::ACL_VERSION_KEY, 1);
+        Cache::forever(self::ACL_VERSION_KEY, $version + 1);
+    }
     /**
      * The root template that's loaded on the first page visit.
      *
@@ -36,6 +51,18 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
+        $acl = null;
+        if ($user) {
+            $version = (int) Cache::get(self::ACL_VERSION_KEY, 1);
+            $acl = Cache::remember(
+                "user_inertia_acl_{$user->id}_v{$version}",
+                self::ACL_TTL_SECONDS,
+                fn () => [
+                    'roles' => $user->getRoleNames()->values()->all(),
+                    'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
+                ]
+            );
+        }
 
         return [
             ...parent::share($request),
@@ -48,10 +75,9 @@ class HandleInertiaRequests extends Middleware
                     'email' => $user->email,
                     'branch_id' => $user->branch_id,
                     'must_change_password' => (bool) $user->must_change_password,
-                    'roles' => $user->getRoleNames(),
-                    'permissions' => $user->getAllPermissions()->pluck('name'),
+                    'roles' => $acl['roles'],
+                    'permissions' => $acl['permissions'],
                 ] : null,
-                'permissions' => $user ? $user->getAllPermissions()->pluck('name') : [],
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
