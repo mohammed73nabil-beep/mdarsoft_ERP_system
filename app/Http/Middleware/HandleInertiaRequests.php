@@ -39,15 +39,19 @@ class HandleInertiaRequests extends Middleware
 
         return [
             ...parent::share($request),
+            'csrf_token' => csrf_token(),
             'auth' => [
                 'user' => $user ? [
                     'id' => $user->id,
                     'name' => $user->name,
+                    'username' => $user->username,
                     'email' => $user->email,
                     'branch_id' => $user->branch_id,
+                    'must_change_password' => (bool) $user->must_change_password,
                     'roles' => $user->getRoleNames(),
                     'permissions' => $user->getAllPermissions()->pluck('name'),
                 ] : null,
+                'permissions' => $user ? $user->getAllPermissions()->pluck('name') : [],
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

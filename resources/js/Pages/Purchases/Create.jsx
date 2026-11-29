@@ -68,23 +68,45 @@ function QuickSupplierModal({ open, onClose, onSaved }) {
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState({});
 
-    const save = () => {
+    React.useEffect(() => {
+        if (open) setErrors({});
+    }, [open]);
+
+    const save = async () => {
         setSaving(true);
-        router.post('/contacts', { ...form, type: 'supplier' }, {
-            preserveScroll: true,
-            onSuccess: (page) => {
-                const flash = page.props?.flash;
-                onSaved?.();
-                onClose();
-            },
-            onError: (errs) => { setErrors(errs); setSaving(false); },
-            onFinish: () => setSaving(false),
-        });
+        setErrors({});
+        try {
+            const res = await window.axios.post('/contacts/suppliers', {
+                ...form,
+                type: 'supplier',
+                opening_balance: Number(form.opening_balance) || 0,
+            }, {
+                headers: { Accept: 'application/json' },
+            });
+            setForm({ name: '', phone: '', tax_number: '', opening_balance: 0 });
+            onSaved?.(res.data?.contact);
+            onClose();
+        } catch (err) {
+            if (err.response?.status === 422 && err.response?.data?.errors) {
+                const flat = {};
+                Object.entries(err.response.data.errors).forEach(([k, v]) => {
+                    flat[k] = Array.isArray(v) ? v[0] : v;
+                });
+                setErrors(flat);
+            } else {
+                setErrors({ general: err.response?.data?.message || 'تعذر حفظ المورد.' });
+            }
+        } finally {
+            setSaving(false);
+        }
     };
 
     return (
         <Modal open={open} title="إضافة مورد جديد سريع" onClose={onClose}>
             <div className="space-y-3">
+                {errors.general && (
+                    <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">{errors.general}</div>
+                )}
                 <Field label="اسم المورد" required error={errors.name}>
                     <Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="اسم المورد..." />
                 </Field>
@@ -111,41 +133,100 @@ function QuickSupplierModal({ open, onClose, onSaved }) {
 }
 
 /* ─── نموذج إضافة منتج سريع ─── */
-function QuickProductModal({ open, onClose, onSaved }) {
-    const [form, setForm] = useState({ name: '', sku: '', cost_price: 0, type: 'single', tracking_type: 'none' });
+function QuickProductModal({ open, onClose, onSaved, units = [] }) {
+    const defaultUnitId = units[0]?.id || '';
+    const [form, setForm] = useState({
+        name: '',
+        sku: '',
+        unit_id: defaultUnitId,
+        cost_price: 0,
+        selling_price: 0,
+        type: 'single',
+        tracking_type: 'none',
+    });
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState({});
 
-    const save = () => {
+    React.useEffect(() => {
+        if (open) {
+            setErrors({});
+            setForm((p) => ({ ...p, unit_id: p.unit_id || units[0]?.id || '' }));
+        }
+    }, [open, units]);
+
+    const save = async () => {
         setSaving(true);
-        router.post('/products', form, {
-            preserveScroll: true,
-            onSuccess: () => { onSaved?.(); onClose(); },
-            onError: (errs) => { setErrors(errs); setSaving(false); },
-            onFinish: () => setSaving(false),
-        });
+        setErrors({});
+        try {
+            const payload = {
+                ...form,
+                sku: form.sku?.trim() || `PRD-${Date.now().toString().slice(-6)}`,
+                unit_id: form.unit_id || units[0]?.id,
+                cost_price: Number(form.cost_price) || 0,
+                selling_price: Number(form.selling_price) || 0,
+            };
+            const res = await window.axios.post('/products', payload, {
+                headers: { Accept: 'application/json' },
+            });
+            setForm({
+                name: '',
+                sku: '',
+                unit_id: units[0]?.id || '',
+                cost_price: 0,
+                selling_price: 0,
+                type: 'single',
+                tracking_type: 'none',
+            });
+            onSaved?.(res.data?.product);
+            onClose();
+        } catch (err) {
+            if (err.response?.status === 422 && err.response?.data?.errors) {
+                const flat = {};
+                Object.entries(err.response.data.errors).forEach(([k, v]) => {
+                    flat[k] = Array.isArray(v) ? v[0] : v;
+                });
+                setErrors(flat);
+            } else {
+                setErrors({ general: err.response?.data?.message || 'تعذر حفظ المنتج.' });
+            }
+        } finally {
+            setSaving(false);
+        }
     };
 
     return (
         <Modal open={open} title="إضافة منتج جديد سريع" onClose={onClose}>
             <div className="space-y-3">
+                {errors.general && (
+                    <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">{errors.general}</div>
+                )}
                 <Field label="اسم المنتج" required error={errors.name}>
                     <Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="اسم المنتج..." />
                 </Field>
                 <div className="grid grid-cols-2 gap-3">
-                    <Field label="كود SKU" error={errors.sku}>
+                    <Field label="كود SKU (تلقائي إن فُرغ)" error={errors.sku}>
                         <Input value={form.sku} onChange={e => setForm(p => ({ ...p, sku: e.target.value }))} placeholder="SKU-001" />
                     </Field>
-                    <Field label="سعر الشراء الافتراضي" error={errors.cost_price}>
+                    <Field label="الوحدة" required error={errors.unit_id}>
+                        <Select value={form.unit_id} onChange={e => setForm(p => ({ ...p, unit_id: e.target.value }))}>
+                            {units.map(u => <option key={u.id} value={u.id}>{u.name}{u.symbol ? ` (${u.symbol})` : ''}</option>)}
+                        </Select>
+                    </Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                    <Field label="سعر الشراء الافتراضي" required error={errors.cost_price}>
                         <Input type="number" min="0" step="any" value={form.cost_price}
                             onChange={e => setForm(p => ({ ...p, cost_price: e.target.value }))} />
+                    </Field>
+                    <Field label="سعر البيع الافتراضي" required error={errors.selling_price}>
+                        <Input type="number" min="0" step="any" value={form.selling_price}
+                            onChange={e => setForm(p => ({ ...p, selling_price: e.target.value }))} />
                     </Field>
                 </div>
                 <Field label="نوع التتبع" error={errors.tracking_type}>
                     <Select value={form.tracking_type} onChange={e => setForm(p => ({ ...p, tracking_type: e.target.value }))}>
                         <option value="none">بدون تتبع</option>
                         <option value="serial">سيريال</option>
-                        <option value="batch">دفعة</option>
                     </Select>
                 </Field>
                 <div className="flex justify-end gap-2 pt-2">
@@ -173,6 +254,7 @@ export default function PurchaseCreate({
     bankAccounts = [],
     costCenters = [],
     products = [],
+    units = [],
     openFiscalYear = null,
     defaultBranchId = null,
     fromRequest = null,
@@ -386,6 +468,7 @@ export default function PurchaseCreate({
             <QuickSupplierModal open={showSupplierModal} onClose={() => setShowSupplierModal(false)}
                 onSaved={() => router.reload({ only: ['suppliers'] })} />
             <QuickProductModal  open={showProductModal}  onClose={() => setShowProductModal(false)}
+                units={units}
                 onSaved={() => router.reload({ only: ['products'] })} />
 
             <form onSubmit={handleSubmit} className="space-y-5">

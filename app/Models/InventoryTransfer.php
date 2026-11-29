@@ -19,12 +19,14 @@ class InventoryTransfer extends Model
         'to_warehouse_id',
         'status',
         'notes',
+        'shipping_cost',
         'created_by',
         'received_by',
     ];
 
     protected $casts = [
         'date' => 'date',
+        'shipping_cost' => 'decimal:4',
     ];
 
     public function fiscalYear(): BelongsTo

@@ -364,6 +364,13 @@ class ProductController extends Controller
     {
         abort_unless($request->user()?->can('products.view'), 403, 'غير مصرح لك بعرض هذا المنتج.');
 
+        $user = $request->user();
+        $branchWarehouses = Warehouse::query();
+        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
+            $branchWarehouses->where('branch_id', $user->branch_id);
+        }
+        $allowedWarehouseIds = $branchWarehouses->pluck('id')->toArray();
+
         $product->load([
             'category',
             'subCategory',
@@ -373,13 +380,13 @@ class ProductController extends Controller
             'tax',
             'variations',
             'priceGroupPrices.sellingPriceGroup',
-            'stockBalances.warehouse',
-            'rackLocations.warehouse',
+            'stockBalances' => fn ($q) => $q->whereIn('warehouse_id', $allowedWarehouseIds)->with('warehouse'),
+            'rackLocations' => fn ($q) => $q->whereIn('warehouse_id', $allowedWarehouseIds)->with('warehouse'),
         ]);
 
         if ($product->tracking_type === 'serial') {
-            $product->load(['serials' => function ($q) {
-                $q->latest()->take(50);
+            $product->load(['serials' => function ($q) use ($allowedWarehouseIds) {
+                $q->whereIn('warehouse_id', $allowedWarehouseIds)->latest()->take(50);
             }]);
         }
 
@@ -473,9 +480,9 @@ class ProductController extends Controller
                 'reorder_level' => $data['reorder_level'] ?? 0,
                 'tax_id' => $data['tax_id'] ?? null,
                 'tax_type' => $data['tax_type'] ?? 'exclusive',
-                'income_account_id' => $data['income_account_id'] ?? null,
-                'cogs_account_id' => $data['cogs_account_id'] ?? null,
-                'inventory_account_id' => $data['inventory_account_id'] ?? null,
+                'income_account_id' => $data['income_account_id'] ?? $product->income_account_id,
+                'cogs_account_id' => $data['cogs_account_id'] ?? $product->cogs_account_id,
+                'inventory_account_id' => $data['inventory_account_id'] ?? $product->inventory_account_id,
                 'description' => $data['description'] ?? null,
                 'weight' => $data['weight'] ?? null,
                 'preparation_time_in_minutes' => $data['preparation_time_in_minutes'] ?? null,
@@ -545,10 +552,22 @@ class ProductController extends Controller
                         $sentIds[] = $created->id;
                     }
                 }
-                // Soft delete removed variations if no movements
-                ProductVariation::where('product_id', $product->id)
+                // منع حذف تباين مرتبط بحركات أو أرصدة أو فواتير أو سيريالات
+                $removedVariations = ProductVariation::where('product_id', $product->id)
                     ->whereNotIn('id', $sentIds)
-                    ->delete();
+                    ->get();
+                foreach ($removedVariations as $remVar) {
+                    $varLinked = StockMovement::where('variation_id', $remVar->id)->exists()
+                        || StockBalance::where('variation_id', $remVar->id)->where('quantity', '!=', 0)->exists()
+                        || ProductSerial::where('variation_id', $remVar->id)->exists()
+                        || DB::table('sale_order_lines')->where('variation_id', $remVar->id)->exists()
+                        || DB::table('purchase_order_lines')->where('variation_id', $remVar->id)->exists();
+
+                    if ($varLinked) {
+                        abort(422, "لا يمكن حذف التباين ({$remVar->name}) لارتباطه بعمليات أو مخزون مسجل.");
+                    }
+                    $remVar->delete();
+                }
             }
 
             // Update price groups
@@ -580,12 +599,19 @@ class ProductController extends Controller
     {
         abort_unless($request->user()?->can('products.delete'), 403, 'غير مصرح لك بحذف المنتجات.');
 
-        // Rule: Forbidden if stock movements exist
-        if ($product->stockMovements()->exists()) {
+        // Rule: Forbidden if product has stock movements, balances, serials, or order lines
+        $isLinked = $product->stockMovements()->exists()
+            || $product->stockBalances()->where('quantity', '!=', 0)->exists()
+            || $product->serials()->exists()
+            || DB::table('sale_order_lines')->where('product_id', $product->id)->exists()
+            || DB::table('purchase_order_lines')->where('product_id', $product->id)->exists()
+            || DB::table('stock_adjustment_lines')->where('product_id', $product->id)->exists();
+
+        if ($isLinked) {
             if ($request->wantsJson()) {
-                return response()->json(['message' => 'لا يمكن حذف منتج له حركات مخزون مسجلة.'], 422);
+                return response()->json(['message' => 'لا يمكن حذف منتج مرتبط بحركات مخزون أو فواتير أو سيريالات.'], 422);
             }
-            return back()->with('error', 'لا يمكن حذف منتج له حركات مخزون مسجلة مسبقاً في الدفاتر.');
+            return back()->with('error', 'لا يمكن حذف منتج مرتبط بحركات مخزون أو فواتير أو سيريالات مسجلة مسبقاً.');
         }
 
         $product->delete();
@@ -638,12 +664,13 @@ class ProductController extends Controller
         }
         $allowedWarehouseIds = $branchWarehouses->pluck('id')->toArray();
 
-        // 1. Check if it matches a Product Serial / IMEI directly
-        $serial = ProductSerial::where(function ($q) use ($query) {
-            $q->where('serial_number', $query)
-                ->orWhere('imei1', $query)
-                ->orWhere('imei2', $query);
-        })
+        // 1. Check if it matches a Product Serial / IMEI directly (respecting branch isolation)
+        $serial = ProductSerial::whereIn('warehouse_id', $allowedWarehouseIds)
+            ->where(function ($q) use ($query) {
+                $q->where('serial_number', $query)
+                    ->orWhere('imei1', $query)
+                    ->orWhere('imei2', $query);
+            })
             ->with(['product.category', 'product.brand', 'product.unit', 'warehouse', 'events.creator'])
             ->first();
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Head, Link, useForm, router } from '@inertiajs/react';
+import { Head, Link, useForm, usePage, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import RegisterDetailsModal from '@/Components/Sales/RegisterDetailsModal';
 import PosHeldDraftsModal from '@/Components/Sales/PosHeldDraftsModal';
@@ -68,6 +68,7 @@ export default function PosScreen({
     sellingPriceGroups = [],
     canCreateContact = false,
     userCanDiscount = false,
+    userPerms = {},
     userCanOverrideMin = false,
     heldDraftsCount = 0,
     business = null,
@@ -103,13 +104,16 @@ export default function PosScreen({
         postOpen('/sales/pos/open');
     };
 
+    const { props: pageProps } = usePage();
     const getCsrfToken = () => {
+        if (pageProps?.csrf_token) {
+            return pageProps.csrf_token;
+        }
         const meta = document.querySelector('meta[name="csrf-token"]');
         if (meta && meta.getAttribute('content')) {
             return meta.getAttribute('content');
         }
-        const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
-        return match ? decodeURIComponent(match[1]) : '';
+        return '';
     };
 
     // -------------------------------------------------------------------------
@@ -2067,6 +2071,7 @@ export default function PosScreen({
                             display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px',
                         }}>
                             {/* 1. مسودة (Draft) */}
+                            {userPerms?.pos_draft !== false && (
                             <button
                                 type="button"
                                 disabled={cart.length === 0}
@@ -2083,8 +2088,10 @@ export default function PosScreen({
                             >
                                 مسودة (F6)
                             </button>
+                            )}
 
                             {/* 2. عرض سعر (Quotation) */}
+                            {userPerms?.pos_quotation !== false && (
                             <button
                                 type="button"
                                 disabled={cart.length === 0}
@@ -2101,8 +2108,10 @@ export default function PosScreen({
                             >
                                 عرض سعر (F7)
                             </button>
+                            )}
 
                             {/* 3. تعليق (Hold) */}
+                            {userPerms?.pos_hold !== false && (
                             <button
                                 type="button"
                                 disabled={cart.length === 0}
@@ -2119,8 +2128,10 @@ export default function PosScreen({
                             >
                                 تعليق (F8)
                             </button>
+                            )}
 
                             {/* 4. بطاقة (Card / Mada) */}
+                            {userPerms?.pos_card !== false && (
                             <button
                                 type="button"
                                 disabled={cart.length === 0}
@@ -2137,8 +2148,10 @@ export default function PosScreen({
                             >
                                 بطاقة
                             </button>
+                            )}
 
                             {/* 5. بيع أجل (Credit Sale) */}
+                            {userPerms?.pos_credit_sale !== false && (
                             <button
                                 type="button"
                                 disabled={cart.length === 0}
@@ -2155,6 +2168,7 @@ export default function PosScreen({
                             >
                                 بيع آجل
                             </button>
+                            )}
 
                             {/* 6. دفع متعدد (Multiple Pay Modal F2) */}
                             <button

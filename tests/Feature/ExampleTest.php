@@ -10,10 +10,12 @@ class ExampleTest extends TestCase
     /**
      * A basic test example.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_the_application_redirects_guest_to_login_and_allows_authenticated(): void
     {
         $response = $this->get('/');
+        $response->assertRedirect('/login');
 
-        $response->assertStatus(200);
+        $user = \App\Models\User::factory()->create();
+        $this->actingAs($user)->get('/')->assertStatus(200);
     }
 }

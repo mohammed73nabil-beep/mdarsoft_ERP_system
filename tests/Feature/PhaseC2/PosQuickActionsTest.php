@@ -51,6 +51,9 @@ class PosQuickActionsTest extends TestCase
             'sales.all.view',
             'sales.create.view',
             'branches.view_all',
+            'pos.hold',
+            'pos.draft',
+            'pos.quotation',
         ];
 
         foreach ($permissions as $perm) {

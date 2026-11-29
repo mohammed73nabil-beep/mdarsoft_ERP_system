@@ -532,4 +532,268 @@ class ProductScreensTest extends TestCase
             ->where('initialProduct.name', 'شاومي ريدمي نوت 13')
         );
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 16. اختبارات سلامة البيانات وعزل الفروع (تدقيق المنتجات)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public function test_destroy_product_blocked_when_linked_to_serials(): void
+    {
+        $branch = \App\Models\Branch::factory()->create();
+        $warehouse = \App\Models\Warehouse::factory()->create(['branch_id' => $branch->id]);
+        $product = Product::factory()->create(['tracking_type' => 'serial']);
+
+        ProductSerial::create([
+            'product_id'    => $product->id,
+            'warehouse_id'  => $warehouse->id,
+            'serial_number' => 'SN-LOCK-001',
+            'status'        => 'in_stock',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->deleteJson("/products/{$product->id}")
+            ->assertStatus(422);
+
+        $this->assertNotSoftDeleted('products', ['id' => $product->id]);
+    }
+
+    public function test_update_variable_product_rejects_duplicate_variation_sku(): void
+    {
+        $unit = Unit::factory()->create();
+        $otherProduct = Product::factory()->create(['unit_id' => $unit->id, 'type' => 'variable']);
+        ProductVariation::create([
+            'product_id'    => $otherProduct->id,
+            'name'          => 'تباين آخر',
+            'sku'           => 'TAKEN-VAR-SKU',
+            'cost_price'    => 10,
+            'selling_price' => 20,
+        ]);
+
+        $product = Product::factory()->create(['unit_id' => $unit->id, 'type' => 'variable']);
+        $var = ProductVariation::create([
+            'product_id'    => $product->id,
+            'name'          => 'تباين 1',
+            'sku'           => 'OWN-VAR-SKU',
+            'cost_price'    => 10,
+            'selling_price' => 20,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->put("/products/{$product->id}", [
+                'name'          => $product->name,
+                'sku'           => $product->sku,
+                'type'          => 'variable',
+                'tracking_type' => 'none',
+                'unit_id'       => $unit->id,
+                'cost_price'    => 10,
+                'selling_price' => 20,
+                'variations'    => [
+                    [
+                        'id'            => $var->id,
+                        'name'          => 'تباين 1',
+                        'sku'           => 'TAKEN-VAR-SKU',
+                        'cost_price'    => 10,
+                        'selling_price' => 20,
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('variations.0.sku');
+    }
+
+    public function test_update_variable_product_blocks_deleting_linked_variation(): void
+    {
+        $unit = Unit::factory()->create();
+        $branch = \App\Models\Branch::factory()->create();
+        $warehouse = \App\Models\Warehouse::factory()->create(['branch_id' => $branch->id]);
+
+        $product = Product::factory()->create(['unit_id' => $unit->id, 'type' => 'variable']);
+        $var1 = ProductVariation::create([
+            'product_id'    => $product->id,
+            'name'          => 'أسود',
+            'sku'           => 'VAR-BLK-1',
+            'cost_price'    => 10,
+            'selling_price' => 20,
+        ]);
+        $var2 = ProductVariation::create([
+            'product_id'    => $product->id,
+            'name'          => 'أبيض',
+            'sku'           => 'VAR-WHT-2',
+            'cost_price'    => 10,
+            'selling_price' => 20,
+        ]);
+
+        $fy = \App\Models\FiscalYear::factory()->create(['status' => 'open']);
+
+        \App\Models\StockMovement::create([
+            'fiscal_year_id' => $fy->id,
+            'product_id'     => $product->id,
+            'variation_id'   => $var2->id,
+            'warehouse_id'   => $warehouse->id,
+            'movement_type'  => 'opening_stock',
+            'direction'      => 'in',
+            'quantity'       => 5,
+            'unit_cost'      => 10,
+            'total_cost'     => 50,
+            'reference_type' => 'opening_stock',
+            'reference_id'   => 1,
+            'created_by'     => $this->admin->id,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->putJson("/products/{$product->id}", [
+                'name'          => $product->name,
+                'sku'           => $product->sku,
+                'type'          => 'variable',
+                'tracking_type' => 'none',
+                'unit_id'       => $unit->id,
+                'cost_price'    => 10,
+                'selling_price' => 20,
+                'variations'    => [
+                    [
+                        'id'            => $var1->id,
+                        'name'          => 'أسود',
+                        'sku'           => 'VAR-BLK-1',
+                        'cost_price'    => 10,
+                        'selling_price' => 20,
+                    ],
+                ],
+            ])
+            ->assertStatus(422);
+
+        $this->assertDatabaseHas('product_variations', ['id' => $var2->id]);
+    }
+
+    public function test_update_product_preserves_accounting_accounts_when_omitted(): void
+    {
+        $unit = Unit::factory()->create();
+        $account = \App\Models\Account::create([
+            'code'      => '410099',
+            'name'      => 'حساب مبيعات اختبار',
+            'type'      => 'revenue',
+            'nature'    => 'credit',
+            'is_active' => true,
+            'is_header' => false,
+        ]);
+
+        $product = Product::factory()->create([
+            'unit_id'           => $unit->id,
+            'income_account_id' => $account->id,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->put("/products/{$product->id}", [
+                'name'          => 'اسم محدث',
+                'sku'           => $product->sku,
+                'type'          => 'single',
+                'tracking_type' => 'none',
+                'unit_id'       => $unit->id,
+                'cost_price'    => 50,
+                'selling_price' => 90,
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals($account->id, $product->fresh()->income_account_id);
+    }
+
+    public function test_show_product_isolates_stock_balances_by_branch(): void
+    {
+        $branch1 = \App\Models\Branch::factory()->create(['name' => 'فرع الرياض']);
+        $branch2 = \App\Models\Branch::factory()->create(['name' => 'فرع جدة']);
+        $wh1 = \App\Models\Warehouse::factory()->create(['branch_id' => $branch1->id, 'name' => 'مخزن الرياض']);
+        $wh2 = \App\Models\Warehouse::factory()->create(['branch_id' => $branch2->id, 'name' => 'مخزن جدة']);
+
+        $product = Product::factory()->create();
+        \App\Models\StockBalance::create([
+            'product_id'   => $product->id,
+            'warehouse_id' => $wh1->id,
+            'quantity'     => 10,
+        ]);
+        \App\Models\StockBalance::create([
+            'product_id'   => $product->id,
+            'warehouse_id' => $wh2->id,
+            'quantity'     => 25,
+        ]);
+
+        $perm = \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'products.view', 'guard_name' => 'web']);
+        $branchUser = User::factory()->create(['branch_id' => $branch1->id]);
+        $branchUser->givePermissionTo($perm);
+
+        $response = $this->actingAs($branchUser)->get("/products/{$product->id}");
+        $response->assertStatus(200);
+        $response->assertInertia(fn ($page) => $page
+            ->component('Products/Show')
+            ->has('product.stock_balances', 1)
+            ->where('product.stock_balances.0.warehouse_id', $wh1->id)
+        );
+    }
+
+    public function test_quick_query_isolates_serials_by_branch(): void
+    {
+        $branch1 = \App\Models\Branch::factory()->create();
+        $branch2 = \App\Models\Branch::factory()->create();
+        $wh2 = \App\Models\Warehouse::factory()->create(['branch_id' => $branch2->id]);
+
+        $product = Product::factory()->create(['tracking_type' => 'serial']);
+        ProductSerial::create([
+            'product_id'    => $product->id,
+            'warehouse_id'  => $wh2->id,
+            'serial_number' => 'SN-BRANCH2-ONLY',
+            'status'        => 'in_stock',
+        ]);
+
+        $perm = \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'products.view', 'guard_name' => 'web']);
+        $branchUser = User::factory()->create(['branch_id' => $branch1->id]);
+        $branchUser->givePermissionTo($perm);
+
+        $this->actingAs($branchUser)
+            ->getJson('/products/quick-query?query=SN-BRANCH2-ONLY')
+            ->assertStatus(200)
+            ->assertJson(['found' => false]);
+    }
+
+    public function test_store_product_rejects_min_selling_price_greater_than_selling_price(): void
+    {
+        $unit = Unit::factory()->create();
+
+        $this->actingAs($this->admin)
+            ->post('/products', [
+                'name'              => 'منتج حد أدنى',
+                'sku'               => 'MIN-PRICE-ERR-1',
+                'type'              => 'single',
+                'tracking_type'     => 'none',
+                'unit_id'           => $unit->id,
+                'cost_price'        => 50,
+                'selling_price'     => 100,
+                'min_selling_price' => 120,
+            ])
+            ->assertSessionHasErrors('min_selling_price');
+
+        $this->assertDatabaseMissing('products', ['sku' => 'MIN-PRICE-ERR-1']);
+    }
+
+    public function test_update_product_rejects_min_selling_price_greater_than_selling_price(): void
+    {
+        $unit = Unit::factory()->create();
+        $product = Product::factory()->create([
+            'unit_id'           => $unit->id,
+            'cost_price'        => 50,
+            'selling_price'     => 100,
+            'min_selling_price' => 80,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->put("/products/{$product->id}", [
+                'name'              => $product->name,
+                'sku'               => $product->sku,
+                'type'              => 'single',
+                'tracking_type'     => 'none',
+                'unit_id'           => $unit->id,
+                'cost_price'        => 50,
+                'selling_price'     => 100,
+                'min_selling_price' => 150,
+            ])
+            ->assertSessionHasErrors('min_selling_price');
+
+        $this->assertEquals(80.0, (float) $product->fresh()->min_selling_price);
+    }
 }

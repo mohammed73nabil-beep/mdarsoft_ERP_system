@@ -18,7 +18,7 @@ class SellingPriceGroupController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && ($user->can('selling_price_groups.view') || $user->can('products.selling_price_groups.view') || $user->can('products.view') || $user->hasRole('admin') || $user->roles()->where('name', 'مدير النظام')->exists()),
+            $user && ($user->can('selling_price_groups.view') || $user->can('products.selling_price_groups.view') || $user->can('products.view')),
             403,
             'غير مصرح لك بعرض مجموعات أسعار البيع.'
         );
@@ -76,7 +76,7 @@ class SellingPriceGroupController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && ($user->can('selling_price_groups.create') || $user->can('products.create') || $user->hasRole('admin') || $user->roles()->where('name', 'مدير النظام')->exists()),
+            $user && ($user->can('selling_price_groups.create') || $user->can('products.create')),
             403,
             'غير مصرح لك بإضافة مجموعة أسعار بيع.'
         );
@@ -114,7 +114,7 @@ class SellingPriceGroupController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && ($user->can('selling_price_groups.edit') || $user->can('products.edit') || $user->hasRole('admin') || $user->roles()->where('name', 'مدير النظام')->exists()),
+            $user && ($user->can('selling_price_groups.edit') || $user->can('products.edit')),
             403,
             'غير مصرح لك بتعديل مجموعة أسعار البيع.'
         );
@@ -152,7 +152,7 @@ class SellingPriceGroupController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && ($user->can('selling_price_groups.edit') || $user->can('products.edit') || $user->hasRole('admin') || $user->roles()->where('name', 'مدير النظام')->exists()),
+            $user && ($user->can('selling_price_groups.edit') || $user->can('products.edit')),
             403,
             'غير مصرح لك بتعديل مجموعة أسعار البيع.'
         );
@@ -180,7 +180,7 @@ class SellingPriceGroupController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && ($user->can('selling_price_groups.delete') || $user->can('products.delete') || $user->hasRole('admin') || $user->roles()->where('name', 'مدير النظام')->exists()),
+            $user && ($user->can('selling_price_groups.delete') || $user->can('products.delete')),
             403,
             'غير مصرح لك بحذف مجموعة أسعار البيع.'
         );

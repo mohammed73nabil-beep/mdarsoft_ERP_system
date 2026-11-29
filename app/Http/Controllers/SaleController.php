@@ -38,9 +38,9 @@ class SaleController extends Controller
      */
     public function index(Request $request): Response|StreamedResponse
     {
-        abort_unless($request->user()?->can('sales.all.view'), 403, 'غير مصرح لك بعرض قائمة المبيعات.');
-
         $user = $request->user();
+        abort_unless($user?->can('sales.all.view') || $user?->can('sales.own.view'), 403, 'غير مصرح لك بعرض قائمة المبيعات.');
+
         $query = SaleOrder::query()
             ->with([
                 'contact:id,name,phone,tax_number',
@@ -66,6 +66,11 @@ class SaleController extends Controller
             } else {
                 $query->whereRaw('1 = 0');
             }
+        }
+
+        // Own-only isolation (ADR-52)
+        if ($user && !$user->can('sales.all.view') && $user->can('sales.own.view')) {
+            $query->where('user_id', $user->id);
         }
 
         // Filters
@@ -479,17 +484,25 @@ class SaleController extends Controller
             ->with('success', "تم إنشاء فاتورة المبيعات بنجاح برقم {$order->order_number}");
     }
 
+    private function authorizeSaleAccess(\App\Models\User $user, SaleOrder $sale, string $message = 'غير مصرح لك بعرض الفاتورة.'): void
+    {
+        abort_unless($user->can('sales.all.view') || $user->can('sales.own.view'), 403, $message);
+
+        if (!$user->can('branches.view_all') && (!$user->branch_id || $sale->branch_id !== $user->branch_id)) {
+            abort(403, 'غير مصرح لك بعرض فاتورة تابعة لفرع آخر.');
+        }
+
+        if (!$user->can('sales.all.view') && $user->can('sales.own.view') && $sale->user_id !== $user->id) {
+            abort(403, 'غير مصرح لك بعرض فواتير مستخدم آخر.');
+        }
+    }
+
     /**
      * Display the specified sale invoice.
      */
     public function show(Request $request, SaleOrder $sale): Response
     {
-        abort_unless($request->user()?->can('sales.all.view'), 403, 'غير مصرح لك بعرض تفاصيل الفاتورة.');
-
-        $user = $request->user();
-        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $sale->branch_id !== $user->branch_id)) {
-            abort(403, 'غير مصرح لك بعرض فاتورة تابعة لفرع آخر.');
-        }
+        $this->authorizeSaleAccess($request->user(), $sale, 'غير مصرح لك بعرض تفاصيل الفاتورة.');
 
         $sale->load([
             'contact',
@@ -594,6 +607,9 @@ class SaleController extends Controller
         if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $sale->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بالسداد لفاتورة فرع آخر.');
         }
+        if ($user && !$user->can('sales.all.view') && $user->can('sales.own.view') && $sale->user_id !== $user->id) {
+            abort(403, 'غير مصرح لك بالسداد لفاتورة مستخدم آخر.');
+        }
 
         $this->saleService->recordPayment($sale, $request->validated());
 
@@ -637,12 +653,7 @@ class SaleController extends Controller
      */
     public function print(Request $request, SaleOrder $sale): Response
     {
-        abort_unless($request->user()?->can('sales.all.view'), 403, 'غير مصرح لك بعرض طباعة الفاتورة.');
-
-        $user = $request->user();
-        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $sale->branch_id !== $user->branch_id)) {
-            abort(403, 'غير مصرح لك بعرض فاتورة تابعة لفرع آخر.');
-        }
+        $this->authorizeSaleAccess($request->user(), $sale, 'غير مصرح لك بعرض طباعة الفاتورة.');
 
         $sale->load([
             'contact',
@@ -684,12 +695,7 @@ class SaleController extends Controller
      */
     public function printNoPrices(Request $request, SaleOrder $sale): Response
     {
-        abort_unless($request->user()?->can('sales.all.view'), 403, 'غير مصرح لك بعرض طباعة الفاتورة.');
-
-        $user = $request->user();
-        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $sale->branch_id !== $user->branch_id)) {
-            abort(403, 'غير مصرح لك بعرض فاتورة تابعة لفرع آخر.');
-        }
+        $this->authorizeSaleAccess($request->user(), $sale, 'غير مصرح لك بعرض طباعة الفاتورة.');
 
         $sale->load([
             'contact',

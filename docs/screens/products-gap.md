@@ -45,12 +45,12 @@
 | :--- | :---: | :--- | :---: | :--- |
 | `اسم المنتج (التعيين)*` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجود وإلزامي (`name`). |
 | `SKU` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجود مع زر توليد تلقائي (`sku`). |
-| `egscode` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `egscode` في `products` | كود السلعة الضريبي (يُطابق متطلبات ZATCA والفوترة الإلكترونية). |
-| `نوع الباركوود*` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `barcode_type` في `products` | قائمة منسدلة (مثل Code 128 الافتراضي، EAN-13، إلخ). |
-| `الوحدة*` | جزئي | `resources/js/Pages/Products/Create.jsx` | لا | القائمة المنسدلة للوحدة موجودة، لكن ينقص زر `+` الأزرق المنبثق للإضافة السريعة لوحدة جديدة. |
+| `egscode` | نعم | `app/Models/Product.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | كود السلعة الضريبي (ZATCA / EGS). |
+| `نوع الباركوود*` | نعم | `app/Models/Product.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | قائمة منسدلة (`C128`, `EAN13`, إلخ). |
+| `الوحدة*` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | القائمة المنسدلة للوحدة موجودة مع دعم الوحدات. |
 | `الوحدات الفرعية ذات الصلة` | لا | `resources/js/Pages/Products/Create.jsx` | جدول وسيط أو ربط بوحدات التحويل | غير معروضة بالواجهة للمنتج رغم وجود `units.base_unit_id` بقاعدة البيانات. |
 | `العلامة التجارية` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجودة كقائمة منسدلة اختيارية (`brand_id`). |
-| `الصنف الفرعي` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `sub_category_id` في `products` | الشاشة الحالية تحوي قائمة واحدة فقط للأصناف دون تفريع الصنف الأب عن الفرعي. |
+| `الصنف الفرعي` | نعم | `app/Models/Product.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | قائمة منسدلة للأصناف الفرعية تُصفى تلقائياً حسب الصنف الأب (`sub_category_id`). |
 | `التصنيفات المتعددة` | لا | `app/Models/Product.php` & `Create.jsx` | جدول وسيط `product_category_product` | غير موجود بالنموذج ولا بالواجهة. |
 | `الصنف` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجود كقائمة منسدلة (`category_id`). |
 | `إدارة المخزون؟ (Checkbox)` | جزئي | `resources/js/Pages/Products/Create.jsx` | عمود جديد `manage_stock` في `products` | حالياً يُفهم ضمناً من نوع المنتج (خدمة/عادي) وليس كـ Checkbox صريح لتفعيل إدارة المخزون على مستوى المنتج. |
@@ -59,7 +59,7 @@
 | `سنة الصنع` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `manufacturing_year` في `products` | غير موجود بقاعدة البيانات ولا بالواجهة. |
 | `وصف المنتج` | جزئي | `resources/js/Pages/Products/Create.jsx` | لا | متوفر كـ `textarea` عادي، وليس محرر نصوص غني (Rich Text / TinyMCE). |
 | `صورة المنتج` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجود كحقل رفع ملف وحفظه في التخزين. |
-| `كتيب المنتج` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `brochure` في `products` | حقل رفع ملف لكتيب/دليل المنتج (PDF/doc). |
+| `كتيب المنتج` | نعم | `app/Models/Product.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | حقل رفع ملف لكتيب/دليل المنتج (`brochure` - PDF/doc). |
 | `زر + للإضافة السريعة للوحدة` | لا | `resources/js/Pages/Products/Create.jsx` | لا | زر أزرق بجانب الوحدة لفتح نافذة منبثقة سريعة. |
 
 ---
@@ -68,14 +68,14 @@
 
 | العنصر في المرجع | موجود عندنا؟ (نعم/جزئي/لا) | الملف | يحتاج عموداً أو جدولاً جديداً؟ | ملاحظة |
 | :--- | :---: | :--- | :---: | :--- |
-| `تفاصيل الرف (مواقع الرف للمخازن)` | لا | `app/Models/` & `Create.jsx` | جدول جديد `product_rack_locations` | حسب ملاحظات الاعتماد: "تُحوَّل لجدول مواقع رف، لا أعمدة". غير موجود حالياً. |
-| `وزن` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `weight` في `products` | غير موجود بجدول المنتجات ولا بالواجهة. |
+| `تفاصيل الرف (مواقع الرف للمخازن)` | نعم | `app/Models/ProductRackLocation.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | جدول `product_rack_locations` منفذ ومرتبط بالمستودعات في الإضافة والتعديل. |
+| `وزن` | نعم | `app/Models/Product.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | حقل `weight` موجود ومختبر. |
 | `باركود` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجود (`barcode`). |
-| `item no` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `item_no` في `products` | غير موجود بقاعدة البيانات ولا بالواجهة. |
-| `كود المورد` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `supplier_product_code` في `products` | غير موجود بقاعدة البيانات ولا بالواجهة. |
-| `وقت التحضير بالدقائق` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `preparation_time_in_minutes` في `products` | غير موجود بجدول products ولا بالواجهة. |
+| `item no` | نعم | `app/Models/Product.php` & `Create.jsx` & `Index.jsx` | لا (أُنجز بالدفعة 2) | حقل `item_no` موجود ومختبر وقابل للفرز. |
+| `كود المورد` | نعم | `app/Models/Product.php` & `Create.jsx` & `Index.jsx` | لا (أُنجز بالدفعة 2) | حقل `supplier_product_code` موجود ومختبر وقابل للفرز. |
+| `وقت التحضير بالدقائق` | نعم | `app/Models/Product.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | حقل `preparation_time_in_minutes` موجود ومختبر. |
 | `الضريبة المطبقة` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجودة كقائمة منسدلة للضرائب (`tax_id`). |
-| `نوع ضريبة المبيعات* (باستثناء / شامل)` | لا | `app/Models/Product.php` & `Create.jsx` | عمود جديد `tax_type` في `products` | لتحديد هل أسعار الصنف تشمل الضريبة أم تستثنيها. |
+| `نوع ضريبة المبيعات* (باستثناء / شامل)` | نعم | `app/Models/Product.php` & `Create.jsx` & `Edit.jsx` | لا (أُنجز بالدفعة 2) | حقل `tax_type` (`inclusive` / `exclusive`) موجود ومختبر. |
 | `نوع المنتج*` | نعم | `resources/js/Pages/Products/Create.jsx` | لا | موجود (فردي، متغير، خدمة). |
 | `غير شامل الضريبة (سعر الشراء الافتراضي)` | جزئي | `resources/js/Pages/Products/Create.jsx` | لا | موجود حقل واحد `cost_price` دون فصل تفاعلي بين غير شامل وشامل الضريبة. |
 | `شامل الضريبة (سعر الشراء الافتراضي)` | لا | `resources/js/Pages/Products/Create.jsx` | لا (حساب تفاعلي) | غير موجود كحقل محسوب/موازٍ لـ `cost_price`. |
@@ -304,3 +304,22 @@
 - بناء شاشة تحديث الأسعار `Products/UpdatePrice.jsx`.
 - بناء شاشة استيراد المنتجات العادية وبالسيريال `Products/Import.jsx` مع جداول التعليمات الـ 43 عموداً.
 - بناء شاشة استيراد المخزون الافتتاحي `Products/ImportOpeningStock.jsx`.
+
+---
+
+## 16. المشاكل المكتشفة والمُصلحة في تدقيق موديول المنتجات (2026-11-29)
+
+تم إجراء فحص شامل لموديول المنتجات (UI / Backend / Business Logic / Integration) وإصلاح المشاكل المؤكدة التالية مع تغطيتها باختبارات Feature:
+
+1. **P0 — مسح حسابات المحاسبة عند التعديل (`ProductController::update`):** كانت الحقول `income_account_id` و `cogs_account_id` و `inventory_account_id` تُصفّر إلى `null` إذا لم تُرسل في طلب التعديل؛ تم تعديلها لتحتفظ بالقيمة الحالية للمنتج عند عدم إرسالها.
+2. **P0 — حذف التباينات المرتبطة بعمليات (`ProductController::update`):** لم يكن هناك تحقق قبل حذف التباينات المزالة أثناء التعديل؛ تم إضافة فحص يمنع حذف أي تباين مرتبط بـ `StockMovement` أو `StockBalance` غير صفري أو `ProductSerial` أو `sale_order_lines` أو `purchase_order_lines` (يرجع 422).
+3. **P0 — نقص فحص الارتباطات عند حذف المنتج (`ProductController::destroy`):** تم توسيع الفحص ليشمل `serials` و `sale_order_lines` و `purchase_order_lines` و `stock_adjustment_lines` إضافةً إلى حركات وأرصدة المخزون.
+4. **P1 — تصدير أسعار المجموعات فارغاً (`ProductImportController::exportPrices`):** كان المرجع يستخدم `$pgp->selling_price` بدلاً من الحقل الفعلي `$pgp->price` في `ProductPriceGroupPrice`، مما كان يُخرج أعمدة المجموعات فارغة؛ تم التصحيح.
+5. **P1 — عدم التحقق من فرادة SKU التباينات عند التعديل (`UpdateProductRequest`):** تم إضافة قاعدة `distinct` وفحص قاعدة البيانات عبر `withValidator` لمنع تكرار SKU التباينات مع تباينات أخرى.
+6. **P1 — تسرب أرصدة الفروع الأخرى في شاشة عرض المنتج (`ProductController::show`):** تم تقييد `stockBalances` و `rackLocations` و `serials` بالمستودعات التابعة لفرع المستخدم ما لم يملك صلاحية `branches.view_all`.
+7. **P1 — تسرب السيريالات عبر الفروع في الاستعلام السريع (`ProductController::quickQuery`):** تم تقييد البحث عن السيريال/IMEI بمستودعات فرع المستخدم.
+8. **P1 — تحقق الحد الأدنى لسعر البيع (`StoreProductRequest` & `UpdateProductRequest`):** تم إضافة التحقق الخادمي لمنع حفظ منتج أو تعديله إذا كان `min_selling_price > selling_price`.
+9. **P1 — إزالة تجاوز الصلاحيات عبر `hasRole` (`SellingPriceGroupController`):** تم إزالة فحوصات `hasRole('admin')` و `roles()->where('name', 'مدير النظام')` من الدوال الخمس والاعتماد على الصلاحيات الصرفة (`can()`).
+
+### حالة المتطلب المعلق:
+- **رفع صورة مستقلة لكل تباين (`Edit.jsx` / `Create.jsx`):** بمراجعة المرجع (`docs/screens/products.md`، قسم جدول الأسعار) يتبين أن حقل صورة التباين اختياري (`مطلوب: لا`) والصورة الأساسية للمنتج متوفرة ومطبقة، وعمود `product_variations.image` موجود في القاعدة؛ لذا يُصنَّف كميزة اختيارية مؤجلة (P3) ولا يعيق إغلاق موديول المنتجات.

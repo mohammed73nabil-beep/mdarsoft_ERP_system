@@ -20,6 +20,8 @@ class DamagedStock extends Model
         'branch_id',
         'warehouse_id',
         'total_cost',
+        'damage_type',
+        'recovered_amount',
         'status',
         'notes',
         'created_by',
@@ -28,6 +30,7 @@ class DamagedStock extends Model
     protected $casts = [
         'date' => 'date',
         'total_cost' => 'decimal:4',
+        'recovered_amount' => 'decimal:4',
     ];
 
     public function fiscalYear(): BelongsTo

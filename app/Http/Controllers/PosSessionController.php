@@ -423,6 +423,14 @@ class PosSessionController extends Controller
             'sellingPriceGroups' => \App\Models\SellingPriceGroup::where('is_active', true)->select('id', 'name')->get(),
             'canCreateContact'   => $user?->can('contacts.create') ?? false,
             'userCanDiscount'    => $user?->can('pos.discount') ?? false,
+            'userPerms'          => [
+                'pos_discount'    => $user?->can('pos.discount') ?? false,
+                'pos_hold'        => $user?->can('pos.hold') ?? false,
+                'pos_draft'       => $user?->can('pos.draft') ?? false,
+                'pos_quotation'   => $user?->can('pos.quotation') ?? false,
+                'pos_credit_sale' => $user?->can('pos.credit_sale') ?? false,
+                'pos_card'        => $user?->can('pos.card') ?? false,
+            ],
             'userCanOverrideMin' => $user?->can('sales.override_min_price') || $user?->can('pos.override_price') || $user?->can('pos.override_min_price'),
             'heldDraftsCount'    => $openSession ? \App\Models\SaleDraft::where('branch_id', $openSession->branch_id)->where('is_held', true)->count() : 0,
             'business'           => \App\Models\Business::select('name', 'name_en', 'tax_number')->first(),
@@ -566,9 +574,28 @@ class PosSessionController extends Controller
      */
     public function checkout(Request $request, \App\Services\PosCheckoutService $checkoutService)
     {
-        abort_unless($request->user()?->can('sales.create.view'), 403, 'غير مصرح لك بإجراء عمليات البيع.');
+        $user = $request->user();
+        abort_unless($user?->can('sales.create.view'), 403, 'غير مصرح لك بإجراء عمليات البيع.');
 
         $data = $request->all();
+
+        // التحقق من صلاحيات POS التفصيلية
+        $hasHeaderDiscount = ((float) ($data['discount_value'] ?? 0) > 0) || !empty($data['discount_id']);
+        $hasLineDiscount = collect($data['lines'] ?? [])->contains(fn ($l) => (float) ($l['discount_value'] ?? 0) > 0);
+        if ($hasHeaderDiscount || $hasLineDiscount) {
+            abort_unless($user->can('pos.discount'), 403, 'غير مصرح لك بتطبيق خصم من نقطة البيع.');
+        }
+
+        $paymentMethodIds = collect($data['payments'] ?? [])->pluck('payment_method_id')->filter()->all();
+        if (!empty($paymentMethodIds)) {
+            $pmTypes = \App\Models\PaymentMethod::whereIn('id', $paymentMethodIds)->pluck('type')->all();
+            if (in_array('credit', $pmTypes, true)) {
+                abort_unless($user->can('pos.credit_sale'), 403, 'غير مصرح لك بالبيع الآجل من نقطة البيع.');
+            }
+            if (in_array('network', $pmTypes, true) || in_array('card', $pmTypes, true)) {
+                abort_unless($user->can('pos.card'), 403, 'غير مصرح لك بالدفع بالبطاقة من نقطة البيع.');
+            }
+        }
 
         try {
             $order = $checkoutService->checkout($data, $request->user());
@@ -621,6 +648,7 @@ class PosSessionController extends Controller
     public function hold(Request $request, \App\Services\SaleService $saleService)
     {
         abort_unless($request->user()?->can('sales.create.view'), 403, 'غير مصرح لك بإجراء عمليات البيع.');
+        abort_unless($request->user()?->can('pos.hold'), 403, 'غير مصرح لك بتعليق البيع.');
 
         $user = $request->user();
         $session = PosSession::where('user_id', $user->id)->where('status', 'open')->first();
@@ -797,6 +825,7 @@ class PosSessionController extends Controller
     public function saveDraft(Request $request, \App\Services\SaleService $saleService)
     {
         abort_unless($request->user()?->can('sales.create.view'), 403, 'غير مصرح لك.');
+        abort_unless($request->user()?->can('pos.draft'), 403, 'غير مصرح لك بحفظ مسودة من نقطة البيع.');
 
         $user = $request->user();
         $session = PosSession::where('user_id', $user->id)->where('status', 'open')->first();
@@ -845,6 +874,7 @@ class PosSessionController extends Controller
     public function saveQuotation(Request $request, \App\Services\SaleService $saleService)
     {
         abort_unless($request->user()?->can('sales.create.view'), 403, 'غير مصرح لك.');
+        abort_unless($request->user()?->can('pos.quotation'), 403, 'غير مصرح لك بحفظ عرض سعر من نقطة البيع.');
 
         $user = $request->user();
         $session = PosSession::where('user_id', $user->id)->where('status', 'open')->first();

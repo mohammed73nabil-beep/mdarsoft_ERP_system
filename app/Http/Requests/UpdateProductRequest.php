@@ -64,7 +64,7 @@ class UpdateProductRequest extends FormRequest
             ],
             'variations.*.id' => ['nullable', 'integer'],
             'variations.*.name' => ['required_with:variations', 'string', 'max:191'],
-            'variations.*.sku' => ['required_with:variations', 'string', 'max:100'],
+            'variations.*.sku' => ['required_with:variations', 'string', 'max:100', 'distinct'],
             'variations.*.barcode' => ['nullable', 'string', 'max:100'],
             'variations.*.cost_price' => ['nullable', 'numeric', 'min:0'],
             'variations.*.selling_price' => ['nullable', 'numeric', 'min:0'],
@@ -94,6 +94,29 @@ class UpdateProductRequest extends FormRequest
 
             if ($this->input('type') === 'service' && $this->input('tracking_type') !== 'none') {
                 $validator->errors()->add('tracking_type', 'خدمات لا يمكن تتبعها بالسيريال.');
+            }
+
+            if ($this->filled('min_selling_price') && $this->filled('selling_price')) {
+                if ((float) $this->input('min_selling_price') > (float) $this->input('selling_price')) {
+                    $validator->errors()->add('min_selling_price', 'الحد الأدنى لسعر البيع لا يمكن أن يتجاوز سعر البيع.');
+                }
+            }
+
+            // التحقق من عدم تكرار SKU التباين مع تباينات أخرى في قاعدة البيانات
+            if ($this->input('type') === 'variable' && is_array($this->input('variations'))) {
+                foreach ($this->input('variations') as $idx => $v) {
+                    $vSku = trim((string) ($v['sku'] ?? ''));
+                    if ($vSku === '') {
+                        continue;
+                    }
+                    $q = \App\Models\ProductVariation::where('sku', $vSku);
+                    if (!empty($v['id'])) {
+                        $q->where('id', '!=', (int) $v['id']);
+                    }
+                    if ($q->exists()) {
+                        $validator->errors()->add("variations.{$idx}.sku", "رمز SKU التباين ({$vSku}) مستخدم مسبقاً.");
+                    }
+                }
             }
         });
     }

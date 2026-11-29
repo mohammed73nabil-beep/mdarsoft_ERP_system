@@ -35,9 +35,9 @@ class PurchaseController extends Controller
      */
     public function index(Request $request): Response
     {
-        abort_unless($request->user()?->can('purchases.list.view'), 403, 'غير مصرح لك بعرض قائمة المشتريات.');
-
         $user = $request->user();
+        abort_unless($user?->can('purchases.list.view') || $user?->can('purchases.own.view'), 403, 'غير مصرح لك بعرض قائمة المشتريات.');
+
         $query = PurchaseOrder::query()
             ->with([
                 'contact:id,name,phone,tax_number',
@@ -60,6 +60,11 @@ class PurchaseController extends Controller
             } else {
                 $query->whereRaw('1 = 0');
             }
+        }
+
+        // Own-only isolation
+        if ($user && !$user->can('purchases.list.view') && $user->can('purchases.own.view')) {
+            $query->where('user_id', $user->id);
         }
 
         // Filters
@@ -203,6 +208,7 @@ class PurchaseController extends Controller
             'bankAccounts'    => $bankAccounts,
             'costCenters'     => $costCenters,
             'products'        => $products,
+            'units'           => \App\Models\Unit::where('is_active', true)->select('id', 'name', 'symbol')->get(),
             'openFiscalYear'  => $openFiscalYear,
             'defaultBranchId' => $user?->branch_id ?? $branches->first()?->id,
             'fromRequest'     => $fromRequest,
@@ -253,11 +259,14 @@ class PurchaseController extends Controller
      */
     public function show(Request $request, PurchaseOrder $purchase): Response
     {
-        abort_unless($request->user()?->can('purchases.list.view'), 403, 'غير مصرح لك بعرض فاتورة المشتريات.');
-
         $user = $request->user();
+        abort_unless($user?->can('purchases.list.view') || $user?->can('purchases.own.view'), 403, 'غير مصرح لك بعرض فاتورة المشتريات.');
+
         if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $purchase->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بعرض فواتير الفروع الأخرى.');
+        }
+        if ($user && !$user->can('purchases.list.view') && $user->can('purchases.own.view') && $purchase->user_id !== $user->id) {
+            abort(403, 'غير مصرح لك بعرض مشتريات مستخدم آخر.');
         }
 
         $purchase->load([

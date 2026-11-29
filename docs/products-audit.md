@@ -396,3 +396,21 @@
 12. [`resources/js/Pages/Products/Variations.jsx`](file:///d:/laravel%20projects/ERP_Accounting/resources/js/Pages/Products/Variations.jsx): واجهة React الكاملة لإدارة قوالب التباينات وقيمها.
 13. [`tests/Feature/PhaseB1/SellingPriceGroupTest.php`](file:///d:/laravel%20projects/ERP_Accounting/tests/Feature/PhaseB1/SellingPriceGroupTest.php): اختبارات ميزة مجموعات أسعار البيع (18 اختباراً).
 14. [`tests/Feature/PhaseB1/VariationTemplateTest.php`](file:///d:/laravel%20projects/ERP_Accounting/tests/Feature/PhaseB1/VariationTemplateTest.php): اختبارات ميزة قوالب التباينات وقيمها (19 اختباراً).
+
+---
+
+## 7. ملحق تدقيق وإصلاحات المنتجات (2026-11-29)
+
+تمت مراجعة الموديول وإصلاح 7 مشاكل مؤكدة (3 بمستوى P0 و4 بمستوى P1) وإضافة 7 اختبارات Feature جديدة للتحقق منها:
+
+| الأولوية | المشكلة | الملف | الحل |
+| :-: | :--- | :--- | :--- |
+| P0 | تصفير حسابات المحاسبة عند التعديل إذا غابت من الطلب | `app/Http/Controllers/ProductController.php` | الإبقاء على القيمة الحالية للمنتج (`?? $product->...`) |
+| P0 | حذف تباينات مرتبطة بحركات مخزون أو فواتير أو سيريالات عند التعديل | `app/Http/Controllers/ProductController.php` | فحص الارتباطات قبل الحذف وإرجاع 422 |
+| P0 | فحص الحذف في `destroy` لم يشمل `serials` وخطوط البيع والشراء والتسويات | `app/Http/Controllers/ProductController.php` | توسيع فحص الارتباطات ليشمل جميع الجداول المرتبطة |
+| P1 | عمود سعر المجموعة في `exportPrices` يقرأ `$pgp->selling_price` غير الموجود | `app/Http/Controllers/ProductImportController.php` | تصحيحه إلى `$pgp->price` |
+| P1 | غياب فحص فرادة `variations.*.sku` عند تعديل المنتج | `app/Http/Requests/UpdateProductRequest.php` | إضافة `distinct` وفحص DB في `withValidator` |
+| P1 | `show()` يعرض أرصدة ومواقع رفوف كل الفروع بلا عزل | `app/Http/Controllers/ProductController.php` | تقييد `stockBalances` و `rackLocations` و `serials` بفرع المستخدم |
+| P1 | `quickQuery()` يبحث في سيريالات كل الفروع بلا عزل | `app/Http/Controllers/ProductController.php` | تقييد استعلام `ProductSerial` بمستودعات فرع المستخدم |
+| P1 | غياب التحقق الخادمي من `min_selling_price <= selling_price` | `app/Http/Requests/StoreProductRequest.php`, `UpdateProductRequest.php` | إضافة فحص في `withValidator` يمنع تجاوز الحد الأدنى لسعر البيع |
+| P1 | تجاوز فحص الصلاحيات عبر `hasRole('admin')` و`مدير النظام` | `app/Http/Controllers/SellingPriceGroupController.php` | إزالة فحص الأدوار والاقتصار على الصلاحيات الصرفة (`can()`) |

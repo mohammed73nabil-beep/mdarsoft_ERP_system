@@ -582,7 +582,7 @@ class ProductImportController extends Controller
             ];
             foreach ($priceGroups as $pg) {
                 $pgp = $product->priceGroupPrices->where('selling_price_group_id', $pg->id)->where('variation_id', null)->first();
-                $row[] = $pgp ? number_format($pgp->selling_price, 2) : '';
+                $row[] = $pgp ? number_format((float) $pgp->price, 2) : '';
             }
             $csvRows[] = implode(',', $row);
         }

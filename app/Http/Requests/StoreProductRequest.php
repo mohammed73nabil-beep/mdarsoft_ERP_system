@@ -77,6 +77,12 @@ class StoreProductRequest extends FormRequest
             if ($this->input('type') === 'service' && $this->input('tracking_type') !== 'none') {
                 $validator->errors()->add('tracking_type', 'خدمات لا يمكن تتبعها بالسيريال.');
             }
+
+            if ($this->filled('min_selling_price') && $this->filled('selling_price')) {
+                if ((float) $this->input('min_selling_price') > (float) $this->input('selling_price')) {
+                    $validator->errors()->add('min_selling_price', 'الحد الأدنى لسعر البيع لا يمكن أن يتجاوز سعر البيع.');
+                }
+            }
         });
     }
 

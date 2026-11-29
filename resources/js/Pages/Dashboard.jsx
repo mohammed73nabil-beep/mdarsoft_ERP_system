@@ -22,16 +22,17 @@ import {
     PlusCircle
 } from 'lucide-react';
 
-export default function Dashboard({ stats, recentAccounts, modules }) {
-    // إحصائيات فعلية من النظام (أصفار في حال انعدام الحركات)
-    const kpis = stats || {
-        totalRevenue: '0.00',
-        totalExpenses: '0.00',
-        netProfit: '0.00',
-        cashBankBalance: '0.00',
-        activeAccountsCount: 0,
-        totalJournalsCount: 0
+export default function Dashboard({ stats = null, recentAccounts = null, modules = [], abilities = {} }) {
+    const iconMap = {
+        sales: ShoppingCart,
+        purchases: ShoppingBag,
+        inventory: Warehouse,
+        accounts: BookOpen,
+        accounting: Calculator,
+        products: Package,
     };
+
+    const kpis = stats;
 
     return (
         <AppLayout title="لوحة التحكم الرئيسية">
@@ -49,24 +50,29 @@ export default function Dashboard({ stats, recentAccounts, modules }) {
                 </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
-                    <Link
-                        href="/accounting/journals"
-                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-bold text-xs shadow-sm hover:shadow transition"
-                    >
-                        <PlusCircle size={16} />
-                        <span>إضافة قيد يومي</span>
-                    </Link>
-                    <Link
-                        href="/accounts"
-                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs shadow-2xs transition"
-                    >
-                        <BookOpen size={16} className="text-[#1E6CB6]" />
-                        <span>دليل الحسابات</span>
-                    </Link>
+                    {abilities?.create_journal && (
+                        <Link
+                            href="/accounting"
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-bold text-xs shadow-sm hover:shadow transition"
+                        >
+                            <PlusCircle size={16} />
+                            <span>إضافة قيد يومي</span>
+                        </Link>
+                    )}
+                    {abilities?.view_accounts && (
+                        <Link
+                            href="/accounts"
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs shadow-2xs transition"
+                        >
+                            <BookOpen size={16} className="text-[#1E6CB6]" />
+                            <span>دليل الحسابات</span>
+                        </Link>
+                    )}
                 </div>
             </div>
 
             {/* بطاقات المؤشرات المالية الرئيسية (Financial KPI Cards) */}
+            {abilities?.view_finance && kpis && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                 {/* الإيرادات */}
                 <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition group">
@@ -132,30 +138,25 @@ export default function Dashboard({ stats, recentAccounts, modules }) {
                     </div>
                 </div>
             </div>
+            )}
 
-            {/* شبكة أقسام النظام الـ 23 للوصول السريع */}
+            {/* شبكة أقسام النظام للوصول السريع */}
+            {modules.length > 0 && (
             <div className="mb-6">
                 <div className="flex items-center justify-between mb-3">
                     <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
                         <div className="w-2.5 h-2.5 rounded-full bg-[#1E6CB6]"></div>
                         <span>الموديولات التشغيلية (الوصول السريع)</span>
                     </h3>
-                    <span className="text-xs text-slate-500 font-semibold">23 موديول متكامل</span>
+                    <span className="text-xs text-slate-500 font-semibold">{modules.length} موديول متاح</span>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                    {[
-                        { title: 'المبيعات', icon: ShoppingCart, link: '/sales', color: 'from-[#1E6CB6] to-[#15528A]' },
-                        { title: 'المشتريات', icon: ShoppingBag, link: '/purchases', color: 'from-[#6366F1] to-[#4F46E5]' },
-                        { title: 'المخازن', icon: Warehouse, link: '/inventory', color: 'from-[#10B981] to-[#059669]' },
-                        { title: 'الحسابات والشجرة', icon: BookOpen, link: '/accounts', color: 'from-[#0284C7] to-[#0369A1]' },
-                        { title: 'القيود والمحاسبة', icon: Calculator, link: '/accounting/journals', color: 'from-[#8B5CF6] to-[#7C3AED]' },
-                        { title: 'المنتجات', icon: Package, link: '/products', color: 'from-[#F97316] to-[#EA580C]' },
-                    ].map((mod, i) => {
-                        const Icon = mod.icon;
+                    {modules.map((mod) => {
+                        const Icon = iconMap[mod.key] || Package;
                         return (
                             <Link
-                                key={i}
+                                key={mod.key}
                                 href={mod.link}
                                 className="group p-4 rounded-2xl bg-white border border-slate-200/80 hover:border-[#1E6CB6]/50 hover:shadow-md transition flex flex-col items-center text-center shadow-2xs"
                             >
@@ -168,8 +169,10 @@ export default function Dashboard({ stats, recentAccounts, modules }) {
                     })}
                 </div>
             </div>
+            )}
 
             {/* قسم تفاصيل الحسابات وحالة النظام */}
+            {abilities?.view_accounts && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* بطاقة الحسابات */}
                 <div className="lg:col-span-2 bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-2xs">
@@ -265,6 +268,7 @@ export default function Dashboard({ stats, recentAccounts, modules }) {
                     </div>
                 </div>
             </div>
+            )}
         </AppLayout>
     );
 }

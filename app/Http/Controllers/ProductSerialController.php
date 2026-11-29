@@ -32,15 +32,23 @@ class ProductSerialController extends Controller
         abort_unless($request->user()?->can('serials.view'), 403, 'غير مصرح لك بعرض شاشة تتبع الأرقام التسلسلية.');
 
         $user = $request->user();
-        $branchWarehouses = Warehouse::query();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $branchWarehouses->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $allowedWarehouseIds = Warehouse::where('branch_id', $user->branch_id)->pluck('id')->toArray();
+            } else {
+                $allowedWarehouseIds = [];
+            }
+        } else {
+            $allowedWarehouseIds = Warehouse::pluck('id')->toArray();
         }
-        $allowedWarehouseIds = $branchWarehouses->pluck('id')->toArray();
 
         $query = ProductSerial::query()
             ->with(['product:id,name,sku', 'warehouse:id,name', 'events.creator:id,name'])
             ->whereIn('warehouse_id', $allowedWarehouseIds);
+
+        if ($user && !$user->can('branches.view_all') && !$user->branch_id) {
+            $query->whereRaw('1 = 0');
+        }
 
         if ($request->filled('search')) {
             $search = trim($request->search);

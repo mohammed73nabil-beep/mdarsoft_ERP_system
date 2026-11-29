@@ -239,9 +239,12 @@ class PhaseASeeder extends Seeder
             ['email' => 'admin@erp.local'],
             [
                 'name' => 'مدير النظام',
+                'username' => 'admin',
                 'password' => Hash::make('password'),
                 'branch_id' => $branch->id,
                 'is_active' => true,
+                'allow_login' => true,
+                'must_change_password' => ! app()->runningUnitTests(),
             ]
         );
 

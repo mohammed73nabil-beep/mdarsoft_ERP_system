@@ -14,6 +14,8 @@ class Representative extends Model
         'user_id',
         'name',
         'phone',
+        'email',
+        'address',
         'commission_rate',
         'is_active',
     ];

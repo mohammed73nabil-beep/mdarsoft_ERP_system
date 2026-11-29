@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
+import axios from 'axios';
 import AppLayout from '../../../Layouts/AppLayout';
 import {
     FileInput,
@@ -8,19 +9,50 @@ import {
     Trash2,
     Save,
     Send,
-    Smartphone,
     Warehouse as WarehouseIcon,
-    AlertCircle
+    AlertCircle,
+    Calendar,
+    FileText,
+    UserPlus,
+    Upload,
+    Truck,
+    CreditCard,
+    X,
+    Smartphone
 } from 'lucide-react';
 
-export default function ReceivingCreate({ warehouses, products }) {
+export default function ReceivingCreate({ warehouses, products, contacts: initialContacts = [], costCenters = [], units = [] }) {
     const today = new Date().toISOString().split('T')[0];
+    const [contactsList, setContactsList] = useState(initialContacts || []);
+
+    // Quick Supplier Modal State
+    const [showQuickContact, setShowQuickContact] = useState(false);
+    const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', tax_number: '' });
+    const [contactLoading, setContactLoading] = useState(false);
+    const [contactError, setContactError] = useState('');
+
+    const csvFileRef = useRef(null);
 
     const { data, setData, post, processing, errors, transform } = useForm({
         type: 'receiving_voucher',
         warehouse_id: warehouses?.[0]?.id || '',
+        contact_id: '',
+        cost_center_id: '',
+        external_reference: '',
+        attachment: null,
         date: today,
         notes: '',
+        shipping_status: '',
+        shipping_company: '',
+        payment_method: '',
+        payment_status: 'إذن إضافة',
+        total_before_tax: 0,
+        tax_amount: 0,
+        discount_amount: 0,
+        final_total: 0,
+        paid_amount: 0,
+        due_amount: 0,
+        return_due_amount: 0,
         auto_post: true,
         lines: [
             {
@@ -28,7 +60,9 @@ export default function ReceivingCreate({ warehouses, products }) {
                 variation_id: null,
                 adjusted_quantity: 1,
                 unit_cost: '0.00',
-                serials_text: '',
+                item_no: '',
+                supplier_code: '',
+                custom_field_4: '',
                 serials: [],
                 tracking_type: 'none',
                 notes: '',
@@ -44,7 +78,9 @@ export default function ReceivingCreate({ warehouses, products }) {
                 variation_id: null,
                 adjusted_quantity: 1,
                 unit_cost: '0.00',
-                serials_text: '',
+                item_no: '',
+                supplier_code: '',
+                custom_field_4: '',
                 serials: [],
                 tracking_type: 'none',
                 notes: '',
@@ -66,37 +102,15 @@ export default function ReceivingCreate({ warehouses, products }) {
             newLines[index].product_id = product.id;
             newLines[index].unit_cost = product.cost_price || '0.00';
             newLines[index].tracking_type = product.tracking_type;
+            newLines[index].item_no = product.sku || '';
+            newLines[index].serials = [];
             if (product.tracking_type === 'serial') {
-                newLines[index].adjusted_quantity = newLines[index].serials.length || 1;
+                newLines[index].serials = [{ serial_number: '', imei1: '', imei2: '' }];
+                newLines[index].adjusted_quantity = 1;
             }
         } else {
             newLines[index].product_id = '';
             newLines[index].tracking_type = 'none';
-        }
-        setData('lines', newLines);
-    };
-
-    const handleSerialsTextChange = (index, text) => {
-        const newLines = [...data.lines];
-        newLines[index].serials_text = text;
-
-        const lines = text.trim().split('\n');
-        const parsed = [];
-        lines.forEach((line) => {
-            const trimmed = line.trim();
-            if (!trimmed) return;
-            const parts = trimmed.split(/[\t,;]+/).map((p) => p.trim());
-            parsed.push({
-                serial_number: parts[0] || '',
-                imei1: parts[1] || null,
-                imei2: parts[2] || null,
-                cost_price: parts[3] ? parseFloat(parts[3]) : parseFloat(newLines[index].unit_cost || 0),
-            });
-        });
-
-        newLines[index].serials = parsed;
-        if (parsed.length > 0) {
-            newLines[index].adjusted_quantity = parsed.length;
         }
         setData('lines', newLines);
     };
@@ -107,12 +121,78 @@ export default function ReceivingCreate({ warehouses, products }) {
         setData('lines', newLines);
     };
 
-    const handleSubmit = (autoPost = true) => {
-        transform((prevData) => ({
-            ...prevData,
-            auto_post: autoPost,
-        }));
-        post('/inventory/vouchers/receiving');
+    // Quick Supplier Creation
+    const handleSaveQuickContact = async (e) => {
+        e.preventDefault();
+        setContactLoading(true);
+        setContactError('');
+
+        try {
+            const resp = await axios.post('/contacts/suppliers', {
+                name: contactForm.name,
+                phone: contactForm.phone,
+                email: contactForm.email || null,
+                tax_number: contactForm.tax_number || null,
+                type: 'supplier',
+            }, {
+                headers: { 'Accept': 'application/json' }
+            });
+
+            const newContact = resp.data?.contact;
+            if (newContact) {
+                setContactsList(prev => [...prev, newContact]);
+                setData('contact_id', newContact.id);
+                setShowQuickContact(false);
+                setContactForm({ name: '', phone: '', email: '', tax_number: '' });
+            }
+        } catch (err) {
+            const msg = err.response?.data?.message || Object.values(err.response?.data?.errors || {})?.[0]?.[0] || 'تعذر إضافة المورد.';
+            setContactError(msg);
+        } finally {
+            setContactLoading(false);
+        }
+    };
+
+    // CSV Lines Import
+    const handleCsvUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            const text = event.target.result;
+            const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+            if (lines.length <= 1) return;
+
+            const parsedLines = [];
+            // Skip header line
+            for (let i = 1; i < lines.length; i++) {
+                const cols = lines[i].split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+                if (!cols[0]) continue;
+
+                const identifier = cols[0];
+                const matched = products.find(p => p.sku === identifier || p.barcode === identifier || String(p.id) === identifier);
+                if (matched) {
+                    parsedLines.push({
+                        product_id: matched.id,
+                        variation_id: null,
+                        adjusted_quantity: parseFloat(cols[1]) || 1,
+                        unit_cost: cols[2] ? parseFloat(cols[2]) : (matched.cost_price || '0.00'),
+                        item_no: cols[3] || matched.sku || '',
+                        supplier_code: cols[4] || '',
+                        custom_field_4: cols[5] || '',
+                        serials: [],
+                        tracking_type: matched.tracking_type || 'none',
+                        notes: cols[6] || '',
+                    });
+                }
+            }
+
+            if (parsedLines.length > 0) {
+                setData('lines', parsedLines);
+            }
+        };
+        reader.readAsText(file);
     };
 
     const totalQty = data.lines.reduce((acc, l) => acc + (parseFloat(l.adjusted_quantity) || 0), 0);
@@ -122,41 +202,53 @@ export default function ReceivingCreate({ warehouses, products }) {
         return acc + (q * c);
     }, 0);
 
-    return (
-        <AppLayout title="إنشاء أذن إضافة مخزني">
-            <Head title="إنشاء أذن إضافة" />
+    const handleSubmit = (autoPost = true) => {
+        transform((prevData) => ({
+            ...prevData,
+            auto_post: autoPost,
+            total_before_tax: prevData.total_before_tax || totalCost,
+            final_total: prevData.final_total || totalCost,
+        }));
+        post('/inventory/vouchers/receiving');
+    };
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    return (
+        <AppLayout title="إذن إضافة جديد">
+            <Head title="إذن إضافة جديد" />
+
+            {/* Header & Breadcrumb */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
                 <div>
-                    <div className="flex items-center gap-2 text-sm text-slate-400 mb-1">
-                        <Link href="/inventory" className="hover:text-white transition">المخازن</Link>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#475467] mb-1">
+                        <Link href="/inventory" className="hover:text-[#2167B2] transition">المخازن</Link>
                         <span>/</span>
-                        <Link href="/inventory/vouchers/receiving" className="hover:text-white transition">أذونات الإضافة</Link>
+                        <Link href="/inventory/vouchers/receiving" className="hover:text-[#2167B2] transition">أذونات الإضافة</Link>
                         <span>/</span>
-                        <span className="text-white font-bold">إذن جديد</span>
+                        <span className="text-[#172033] font-bold">إذن جديد</span>
                     </div>
-                    <h2 className="text-2xl font-black text-white flex items-center gap-2">
-                        <FileInput className="text-emerald-500" size={26} />
-                        <span>إنشاء أذن إضافة مخزني (إدخال بضاعة)</span>
+                    <h2 className="text-xl font-bold text-[#172033] flex items-center gap-2">
+                        <FileInput size={20} className="text-[#2167B2]" />
+                        <span>إذن إضافة جديد</span>
                     </h2>
                 </div>
 
                 <Link
                     href="/inventory/vouchers/receiving"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-sm transition border border-slate-700"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#344054] font-bold text-xs border border-[#D5DEE8] transition"
                 >
-                    <ArrowRight size={16} />
+                    <ArrowRight size={14} />
                     <span>العودة للقائمة</span>
                 </Link>
             </div>
 
+            {/* Validation Errors Box */}
             {Object.keys(errors).length > 0 && (
-                <div className="mb-6 p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">
+                <div className="mb-4 p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#DC2626] text-xs">
                     <div className="flex items-center gap-2 font-bold mb-1">
-                        <AlertCircle size={18} />
-                        <span>يرجى تصحيح الأخطاء التالية:</span>
+                        <AlertCircle size={15} />
+                        <span>يرجى تصحيح الأخطاء التالية قبل المتابعة:</span>
                     </div>
-                    <ul className="list-disc list-inside space-y-1 mr-4">
+                    <ul className="list-disc list-inside space-y-1 mr-4 font-medium">
                         {Object.values(errors).map((err, i) => (
                             <li key={i}>{err}</li>
                         ))}
@@ -165,21 +257,23 @@ export default function ReceivingCreate({ warehouses, products }) {
             )}
 
             <form onSubmit={(e) => { e.preventDefault(); handleSubmit(true); }}>
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 mb-6 shadow-xl">
-                    <h3 className="text-base font-bold text-white mb-4 pb-3 border-b border-slate-800 flex items-center gap-2">
-                        <WarehouseIcon className="text-emerald-400" size={18} />
-                        <span>بيانات الإذن والمستودع الوجهة</span>
+                {/* 1. Header Information Card */}
+                <div className="bg-white border border-[#D5DEE8] rounded-xl p-4 mb-4 shadow-xs">
+                    <h3 className="text-xs font-bold text-[#172033] mb-3 pb-2 border-b border-[#D5DEE8] flex items-center gap-2">
+                        <WarehouseIcon className="text-[#2167B2]" size={15} />
+                        <span>البيانات الأساسية لإذن الإضافة</span>
                     </h3>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                        {/* Warehouse Field */}
                         <div>
-                            <label className="block text-sm font-bold text-slate-300 mb-2">
-                                المستودع <span className="text-rose-500">*</span>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1">
+                                المستودع المستلم <span className="text-rose-500">*</span>
                             </label>
                             <select
                                 value={data.warehouse_id}
                                 onChange={(e) => setData('warehouse_id', e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 font-bold"
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs font-bold text-[#172033] focus:outline-none focus:border-[#2167B2] transition cursor-pointer"
                                 required
                             >
                                 <option value="">اختر المستودع...</option>
@@ -189,166 +283,334 @@ export default function ReceivingCreate({ warehouses, products }) {
                             </select>
                         </div>
 
+                        {/* Date Field */}
                         <div>
-                            <label className="block text-sm font-bold text-slate-300 mb-2">
-                                تاريخ الإذن <span className="text-rose-500">*</span>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1 flex items-center gap-1.5">
+                                <Calendar size={13} className="text-[#475467]" />
+                                <span>تاريخ الإذن <span className="text-rose-500">*</span></span>
                             </label>
                             <input
                                 type="date"
                                 value={data.date}
                                 onChange={(e) => setData('date', e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 font-mono font-bold"
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-[#172033] focus:outline-none focus:border-[#2167B2] transition"
                                 required
                             />
                         </div>
 
+                        {/* Supplier Field with Quick Add button */}
                         <div>
-                            <label className="block text-sm font-bold text-slate-300 mb-2">ملاحظات الإذن:</label>
+                            <div className="flex items-center justify-between mb-1">
+                                <label className="text-[11px] font-bold text-[#344054]">
+                                    المورد / الجهة (اختياري):
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowQuickContact(true)}
+                                    className="text-[10px] font-bold text-[#2167B2] hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                    <UserPlus size={12} />
+                                    <span>+ إضافة مورد سريع</span>
+                                </button>
+                            </div>
+                            <select
+                                value={data.contact_id}
+                                onChange={(e) => setData('contact_id', e.target.value)}
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2] transition cursor-pointer"
+                            >
+                                <option value="">اختر المورد (اختياري)...</option>
+                                {contactsList?.map((c) => (
+                                    <option key={c.id} value={c.id}>{c.name} {c.phone ? `(${c.phone})` : ''}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {/* Cost Center Field */}
+                        <div>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1">مركز التكلفة (اختياري):</label>
+                            <select
+                                value={data.cost_center_id}
+                                onChange={(e) => setData('cost_center_id', e.target.value)}
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2] transition cursor-pointer"
+                            >
+                                <option value="">اختر مركز التكلفة (اختياري)...</option>
+                                {costCenters?.map((cc) => (
+                                    <option key={cc.id} value={cc.id}>{cc.name}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {/* External Reference */}
+                        <div>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1">المرجع الخارجي:</label>
                             <input
                                 type="text"
-                                value={data.notes}
-                                onChange={(e) => setData('notes', e.target.value)}
-                                placeholder="سبب الإضافة، مرجع خارجي..."
-                                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                                value={data.external_reference}
+                                onChange={(e) => setData('external_reference', e.target.value)}
+                                placeholder="رقم فاتورة المورد، أمر الشراء..."
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2] transition"
+                            />
+                        </div>
+
+                        {/* Attachment */}
+                        <div>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1">مرفق السند:</label>
+                            <input
+                                type="file"
+                                onChange={(e) => setData('attachment', e.target.files[0] || null)}
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-2 py-1 text-xs text-[#172033] focus:outline-none transition"
                             />
                         </div>
                     </div>
                 </div>
 
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 mb-6 shadow-xl">
-                    <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-                        <h3 className="text-base font-bold text-white flex items-center gap-2">
+                {/* 2. Commercial, Shipping & Payment Card */}
+                <div className="bg-white border border-[#D5DEE8] rounded-xl p-4 mb-4 shadow-xs">
+                    <h3 className="text-xs font-bold text-[#172033] mb-3 pb-2 border-b border-[#D5DEE8] flex items-center gap-2">
+                        <Truck className="text-[#2167B2]" size={15} />
+                        <span>بيانات الشحن والدفع (حسب النظام المرجعي)</span>
+                    </h3>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+                        {/* Payment Method */}
+                        <div>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1 flex items-center gap-1.5">
+                                <CreditCard size={13} className="text-[#475467]" />
+                                <span>طريقة الدفع:</span>
+                            </label>
+                            <select
+                                value={data.payment_method}
+                                onChange={(e) => setData('payment_method', e.target.value)}
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2] cursor-pointer"
+                            >
+                                <option value="">— غير محدد —</option>
+                                <option value="نقدي">نقدي (Cash)</option>
+                                <option value="تحويل بنكي">تحويل بنكي (Bank Transfer)</option>
+                                <option value="شيك">شيك (Cheque)</option>
+                                <option value="آجل">آجل (Credit)</option>
+                            </select>
+                        </div>
+
+                        {/* Payment Status */}
+                        <div>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1">حالة الدفع:</label>
+                            <input
+                                type="text"
+                                value={data.payment_status}
+                                onChange={(e) => setData('payment_status', e.target.value)}
+                                placeholder="إذن إضافة"
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2]"
+                            />
+                        </div>
+
+                        {/* Shipping Status */}
+                        <div>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1">حالة الشحن:</label>
+                            <select
+                                value={data.shipping_status}
+                                onChange={(e) => setData('shipping_status', e.target.value)}
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2] cursor-pointer"
+                            >
+                                <option value="">— غير محدد —</option>
+                                <option value="معلق">معلق (Pending)</option>
+                                <option value="تم التجهيز">تم التجهيز (Packed)</option>
+                                <option value="قيد الشحن">قيد الشحن (Shipped)</option>
+                                <option value="تم التوصيل">تم التوصيل (Delivered)</option>
+                            </select>
+                        </div>
+
+                        {/* Shipping Company */}
+                        <div>
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1">شركة الشحن:</label>
+                            <input
+                                type="text"
+                                value={data.shipping_company}
+                                onChange={(e) => setData('shipping_company', e.target.value)}
+                                placeholder="مثال: أرامكس، سمسا، نقل بري..."
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2]"
+                            />
+                        </div>
+
+                        {/* Notes */}
+                        <div className="sm:col-span-4">
+                            <label className="block text-[11px] font-bold text-[#344054] mb-1 flex items-center gap-1.5">
+                                <FileText size={13} className="text-[#475467]" />
+                                <span>ملاحظات وبيان الإضافة:</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={data.notes}
+                                onChange={(e) => setData('notes', e.target.value)}
+                                placeholder="سبب الإضافة، تسوية جردية، مرتجع..."
+                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2]"
+                            />
+                        </div>
+                    </div>
+                </div>
+
+                {/* 3. Line Items Card */}
+                <div className="bg-white border border-[#D5DEE8] rounded-xl p-4 mb-4 shadow-xs">
+                    <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#D5DEE8] flex-wrap gap-2">
+                        <h3 className="text-xs font-bold text-[#172033] flex items-center gap-2">
                             <span>البنود المضافة</span>
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono">
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-[#2167B2] border border-blue-200 font-mono font-bold">
                                 {data.lines.length} أسطر
                             </span>
                         </h3>
 
-                        <button
-                            type="button"
-                            onClick={addLine}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow transition"
-                        >
-                            <Plus size={16} />
-                            <span>إضافة سطر</span>
-                        </button>
+                        <div className="flex items-center gap-2">
+                            <input
+                                ref={csvFileRef}
+                                type="file"
+                                accept=".csv"
+                                onChange={handleCsvUpload}
+                                className="hidden"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => csvFileRef.current?.click()}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F8FAFC] text-[#344054] font-bold text-xs border border-[#D5DEE8] shadow-2xs transition cursor-pointer"
+                            >
+                                <Upload size={13} className="text-[#2167B2]" />
+                                <span>استيراد بنود من CSV</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={addLine}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2167B2] hover:bg-[#1A5290] text-white font-bold text-xs shadow-2xs transition cursor-pointer"
+                            >
+                                <Plus size={14} />
+                                <span>إضافة سطر</span>
+                            </button>
+                        </div>
                     </div>
 
-                    <div className="space-y-4">
-                        {data.lines.map((line, idx) => (
-                            <div key={idx} className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
-                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                                    <div className="sm:col-span-5">
-                                        <label className="block text-xs font-bold text-slate-400 mb-1">المنتج:</label>
-                                        <select
-                                            value={line.product_id}
-                                            onChange={(e) => handleProductChange(idx, e.target.value)}
-                                            className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 font-bold"
-                                            required
-                                        >
-                                            <option value="">اختر المنتج...</option>
-                                            {products?.map((p) => (
-                                                <option key={p.id} value={p.id}>
-                                                    {p.name} [{p.sku}] {p.tracking_type === 'serial' ? '(سيريال)' : ''}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-
-                                    <div className="sm:col-span-2">
-                                        <label className="block text-xs font-bold text-slate-400 mb-1">
-                                            {line.tracking_type === 'serial' ? 'الكمية (محسوبة):' : 'الكمية المضافة:'}
-                                        </label>
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0.01"
-                                            value={line.adjusted_quantity}
-                                            readOnly={line.tracking_type === 'serial'}
-                                            onChange={(e) => handleLineChange(idx, 'adjusted_quantity', e.target.value)}
-                                            className={`w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono font-bold text-white focus:outline-none ${
-                                                line.tracking_type === 'serial' ? 'bg-slate-800/60 cursor-not-allowed text-emerald-400' : ''
-                                            }`}
-                                            required
-                                        />
-                                    </div>
-
-                                    <div className="sm:col-span-2">
-                                        <label className="block text-xs font-bold text-slate-400 mb-1">تكلفة الوحدة (ر.س):</label>
-                                        <input
-                                            type="number"
-                                            step="0.0001"
-                                            min="0"
-                                            value={line.unit_cost}
-                                            onChange={(e) => handleLineChange(idx, 'unit_cost', e.target.value)}
-                                            className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-blue-500"
-                                        />
-                                    </div>
-
-                                    <div className="sm:col-span-2">
-                                        <label className="block text-xs font-bold text-slate-400 mb-1">الإجمالي:</label>
-                                        <div className="px-3 py-2 bg-slate-900/90 border border-slate-800 rounded-xl text-sm font-mono font-bold text-emerald-400">
-                                            {((parseFloat(line.adjusted_quantity) || 0) * (parseFloat(line.unit_cost) || 0)).toFixed(2)} ر.س
+                    <div className="space-y-3">
+                        {data.lines.map((line, idx) => {
+                            return (
+                                <div key={idx} className="p-3 rounded-lg bg-[#F8FAFC] border border-[#D5DEE8] space-y-2.5">
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                                        {/* Product Selector */}
+                                        <div className="sm:col-span-4">
+                                            <label className="block text-[11px] font-bold text-[#344054] mb-1">
+                                                المنتج / الصنف:
+                                            </label>
+                                            <select
+                                                value={line.product_id}
+                                                onChange={(e) => handleProductChange(idx, e.target.value)}
+                                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-2.5 py-1.5 text-xs text-[#172033] font-bold focus:outline-none focus:border-[#2167B2] cursor-pointer"
+                                                required
+                                            >
+                                                <option value="">اختر المنتج...</option>
+                                                {products?.map((p) => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.name} [{p.sku}] {p.tracking_type === 'serial' ? '(سيريال)' : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
                                         </div>
-                                    </div>
 
-                                    <div className="sm:col-span-1 flex justify-end">
-                                        <button
-                                            type="button"
-                                            onClick={() => removeLine(idx)}
-                                            disabled={data.lines.length <= 1}
-                                            className="p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition disabled:opacity-30 disabled:cursor-not-allowed"
-                                        >
-                                            <Trash2 size={18} />
-                                        </button>
+                                        {/* Item No (رقم الصنف) */}
+                                        <div className="sm:col-span-2">
+                                            <label className="block text-[11px] font-bold text-[#344054] mb-1">رقم الصنف:</label>
+                                            <input
+                                                type="text"
+                                                value={line.item_no}
+                                                onChange={(e) => handleLineChange(idx, 'item_no', e.target.value)}
+                                                placeholder="رقم الصنف"
+                                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-2 py-1.5 text-xs text-[#172033] font-mono focus:outline-none focus:border-[#2167B2]"
+                                            />
+                                        </div>
+
+                                        {/* Supplier Code (كود المورد) */}
+                                        <div className="sm:col-span-1">
+                                            <label className="block text-[11px] font-bold text-[#344054] mb-1">كود المورد:</label>
+                                            <input
+                                                type="text"
+                                                value={line.supplier_code}
+                                                onChange={(e) => handleLineChange(idx, 'supplier_code', e.target.value)}
+                                                placeholder="كود"
+                                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-2 py-1.5 text-xs text-[#172033] font-mono focus:outline-none focus:border-[#2167B2]"
+                                            />
+                                        </div>
+
+
+                                        {/* Quantity */}
+                                        <div className="sm:col-span-1">
+                                            <label className="block text-[11px] font-bold text-[#344054] mb-1">الكمية:</label>
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0.01"
+                                                value={line.adjusted_quantity}
+                                                onChange={(e) => handleLineChange(idx, 'adjusted_quantity', e.target.value)}
+                                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-[#172033] focus:outline-none focus:border-[#2167B2] tabular-nums"
+                                                required
+                                            />
+                                        </div>
+
+                                        {/* Unit Cost */}
+                                        <div className="sm:col-span-1">
+                                            <label className="block text-[11px] font-bold text-[#344054] mb-1">التكلفة:</label>
+                                            <input
+                                                type="number"
+                                                step="0.0001"
+                                                min="0"
+                                                value={line.unit_cost}
+                                                onChange={(e) => handleLineChange(idx, 'unit_cost', e.target.value)}
+                                                className="w-full bg-white border border-[#D5DEE8] rounded-lg px-2 py-1.5 text-xs font-mono font-semibold text-[#172033] focus:outline-none focus:border-[#2167B2] tabular-nums"
+                                            />
+                                        </div>
+
+                                        {/* Line Total */}
+                                        <div className="sm:col-span-1">
+                                            <label className="block text-[11px] font-bold text-[#344054] mb-1">الإجمالي:</label>
+                                            <div className="px-2 py-1.5 bg-white border border-[#D5DEE8] rounded-lg text-xs font-mono font-bold text-[#172033] tabular-nums text-center">
+                                                {((parseFloat(line.adjusted_quantity) || 0) * (parseFloat(line.unit_cost) || 0)).toFixed(2)}
+                                            </div>
+                                        </div>
+
+                                        {/* Delete Button */}
+                                        <div className="sm:col-span-1 flex justify-end">
+                                            <button
+                                                type="button"
+                                                onClick={() => removeLine(idx)}
+                                                disabled={data.lines.length <= 1}
+                                                className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#DC2626] hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                                title="حذف السطر"
+                                            >
+                                                <Trash2 size={16} />
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
-
-                                {line.tracking_type === 'serial' && (
-                                    <div className="p-3 bg-emerald-950/20 border border-emerald-900/40 rounded-xl">
-                                        <div className="flex items-center justify-between mb-1.5">
-                                            <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                                                <Smartphone size={14} />
-                                                <span>لصق سيريالات الأجهزة المضافة (سطر لكل جهاز: سيريال، IMEI1، IMEI2، تكلفة):</span>
-                                            </span>
-                                            <span className="text-xs font-mono text-emerald-400 font-bold">
-                                                {line.serials.length} أجهزة
-                                            </span>
-                                        </div>
-                                        <textarea
-                                            rows={3}
-                                            value={line.serials_text}
-                                            onChange={(e) => handleSerialsTextChange(idx, e.target.value)}
-                                            placeholder={"RCV10001, 860000000000001, 860000000000002, 1200\nRCV10002"}
-                                            className="w-full bg-slate-950 border border-emerald-900/50 rounded-lg p-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-emerald-400"
-                                        />
-                                    </div>
-                                )}
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
 
-                    <div className="mt-6 pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="flex items-center gap-6 text-sm">
-                            <span className="text-slate-400 font-bold">
-                                عدد البنود: <strong className="text-white font-mono">{data.lines.length}</strong>
+                    {/* Summary & Form Actions */}
+                    <div className="mt-4 pt-3.5 border-t border-[#D5DEE8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-4 text-xs">
+                            <span className="text-[#475467] font-bold">
+                                عدد البنود: <strong className="text-[#172033] font-mono">{data.lines.length}</strong>
                             </span>
-                            <span className="text-slate-400 font-bold">
-                                إجمالي الكميات: <strong className="text-white font-mono">{totalQty.toFixed(2)}</strong>
+                            <span className="text-[#475467] font-bold">
+                                إجمالي الكميات: <strong className="text-[#172033] font-mono">{totalQty.toFixed(2)}</strong>
                             </span>
-                            <span className="text-slate-400 font-bold">
-                                إجمالي القيمة: <strong className="text-emerald-400 font-mono font-black">{totalCost.toFixed(2)} ر.س</strong>
+                            <span className="text-[#475467] font-bold">
+                                إجمالي التكلفة: <strong className="text-[#2167B2] font-mono font-extrabold">{totalCost.toFixed(2)} SAR</strong>
                             </span>
                         </div>
 
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2">
                             <button
                                 type="button"
                                 disabled={processing}
                                 onClick={() => handleSubmit(false)}
-                                className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border border-slate-700 transition flex items-center gap-2"
+                                className="px-3.5 py-1.5 rounded-lg bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#344054] font-bold text-xs border border-[#D5DEE8] transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                             >
-                                <Save size={16} />
+                                <Save size={14} />
                                 <span>حفظ كمسودة</span>
                             </button>
 
@@ -356,15 +618,110 @@ export default function ReceivingCreate({ warehouses, products }) {
                                 type="button"
                                 disabled={processing}
                                 onClick={() => handleSubmit(true)}
-                                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/30 transition flex items-center gap-2"
+                                className="px-4 py-1.5 rounded-lg bg-[#2167B2] hover:bg-[#1A5290] text-white font-bold text-xs shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                             >
-                                <Send size={16} />
+                                <Send size={14} />
                                 <span>حفظ وترحيل الإذن</span>
                             </button>
                         </div>
                     </div>
                 </div>
             </form>
+
+            {/* Quick Supplier Modal */}
+            {showQuickContact && (
+                <div className="fixed inset-0 bg-black/40 backdrop-blur-2xs flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-xl shadow-xl border border-[#D5DEE8] max-w-md w-full p-5">
+                        <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#D5DEE8]">
+                            <h3 className="text-sm font-bold text-[#172033] flex items-center gap-2">
+                                <UserPlus size={16} className="text-[#2167B2]" />
+                                <span>إضافة مورد سريع</span>
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowQuickContact(false)}
+                                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+
+                        {contactError && (
+                            <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                                {contactError}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleSaveQuickContact} className="space-y-3 text-xs">
+                            <div>
+                                <label className="block text-[11px] font-bold text-[#344054] mb-1">
+                                    اسم المورد <span className="text-rose-500">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={contactForm.name}
+                                    onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+                                    className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2]"
+                                    placeholder="اسم المورد أو الشركة"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-[11px] font-bold text-[#344054] mb-1">
+                                    رقم الهاتف / الجوال:
+                                </label>
+                                <input
+                                    type="text"
+                                    value={contactForm.phone}
+                                    onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+                                    className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] font-mono focus:outline-none focus:border-[#2167B2]"
+                                    placeholder="05XXXXXXXX"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-[11px] font-bold text-[#344054] mb-1">البريد الإلكتروني:</label>
+                                <input
+                                    type="email"
+                                    value={contactForm.email}
+                                    onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+                                    className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] focus:outline-none focus:border-[#2167B2]"
+                                    placeholder="supplier@example.com"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-[11px] font-bold text-[#344054] mb-1">الرقم الضريبي:</label>
+                                <input
+                                    type="text"
+                                    value={contactForm.tax_number}
+                                    onChange={(e) => setContactForm({ ...contactForm, tax_number: e.target.value })}
+                                    className="w-full bg-white border border-[#D5DEE8] rounded-lg px-3 py-1.5 text-xs text-[#172033] font-mono focus:outline-none focus:border-[#2167B2]"
+                                    placeholder="3XXXXXXXXXXXXXX"
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#D5DEE8]">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowQuickContact(false)}
+                                    className="px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#344054] font-bold transition cursor-pointer"
+                                >
+                                    إلغاء
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={contactLoading}
+                                    className="px-4 py-1.5 rounded-lg bg-[#2167B2] hover:bg-[#1A5290] text-white font-bold transition cursor-pointer disabled:opacity-50"
+                                >
+                                    {contactLoading ? 'جارٍ الحفظ...' : 'حفظ واختيار المورد'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

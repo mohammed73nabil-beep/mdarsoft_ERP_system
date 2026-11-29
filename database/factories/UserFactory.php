@@ -32,6 +32,7 @@ class UserFactory extends Factory
             'remember_token' => Str::random(10),
             'branch_id' => null,
             'is_active' => true,
+            'allow_login' => true,
         ];
     }
 

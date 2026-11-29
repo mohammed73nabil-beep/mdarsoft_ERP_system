@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, router, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import permissionLabels from '@/config/permissionLabels.json';
 import {
     Shield,
     CheckCircle2,
     Lock,
     Plus,
     Edit2,
+    Trash2,
     X,
     Users,
 } from 'lucide-react';
@@ -58,8 +60,11 @@ export default function UsersRoles({
         setData('permissions', perms);
     };
 
+    const isAdminRole = selectedRole && ['مدير النظام', 'admin'].includes(selectedRole.name);
+
     const handleSubmit = (e) => {
         e.preventDefault();
+        if (isAdminRole) return; // دور محمي لا يُعدّل
         post('/users/roles', {
             onSuccess: () => {
                 setIsCreateModalOpen(false);
@@ -140,19 +145,38 @@ export default function UsersRoles({
                                         }}
                                     >
                                         <div>
-                                            <div style={{ fontWeight: 700, fontSize: '14px', color: '#1e293b' }}>
+                                            <div style={{ fontWeight: 700, fontSize: '14px', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                 {r.name}
+                                                {['مدير النظام', 'admin'].includes(r.name) && (
+                                                    <span style={{ fontSize: '10px', background: '#fef3c7', color: '#b45309', padding: '2px 6px', borderRadius: '4px', fontWeight: 700 }}>
+                                                        دور محمي
+                                                    </span>
+                                                )}
                                             </div>
                                             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
                                                 {r.permissions?.length || 0} صلاحية
                                             </div>
                                         </div>
-                                        <div style={{
-                                            display: 'flex', alignItems: 'center', gap: '4px',
-                                            fontSize: '12px', color: '#94a3b8',
-                                        }}>
-                                            <Users size={14} />
-                                            {r.users_count || 0}
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: '#94a3b8' }}>
+                                                <Users size={14} />
+                                                {r.users_count || 0}
+                                            </span>
+                                            {!['مدير النظام', 'admin'].includes(r.name) && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        if (confirm(`حذف الدور "${r.name}"؟`)) {
+                                                            router.delete(`/users/roles/${r.id}`);
+                                                        }
+                                                    }}
+                                                    style={{ border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', padding: '2px' }}
+                                                    title="حذف الدور"
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 );
@@ -171,14 +195,20 @@ export default function UsersRoles({
                                 marginBottom: '20px', paddingBottom: '16px', borderBottom: '1px solid #e2e8f0',
                             }}>
                                 <div>
-                                    <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                                    <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                         صلاحيات: {data.name || 'دور جديد'}
+                                        {isAdminRole && (
+                                            <span style={{ fontSize: '11px', background: '#fef3c7', color: '#b45309', padding: '3px 8px', borderRadius: '6px' }}>
+                                                دور محمي (للقراءة فقط)
+                                            </span>
+                                        )}
                                     </h2>
                                     <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>
                                         تم منح {data.permissions.length} من أصل {permissions.length} صلاحية
                                     </p>
                                 </div>
 
+                                {!isAdminRole && (
                                 <button
                                     type="submit"
                                     disabled={processing}
@@ -191,6 +221,7 @@ export default function UsersRoles({
                                 >
                                     {processing ? 'جاري الحفظ...' : 'حفظ التعديلات'}
                                 </button>
+                                )}
                             </div>
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -203,11 +234,12 @@ export default function UsersRoles({
                                         }}>
                                             <div style={{
                                                 display: 'flex', justifyContent: 'space-between',
-                                                alignItems: 'center', marginBottom: '12px',
+                                                alignItems: 'center', marginBottom: '8px',
                                             }}>
                                                 <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
-                                                    موديول: {mod.toUpperCase()}
+                                                    {mod}
                                                 </h4>
+                                                {!isAdminRole && (
                                                 <button
                                                     type="button"
                                                     onClick={() => toggleModuleAll(perms)}
@@ -218,14 +250,17 @@ export default function UsersRoles({
                                                 >
                                                     {allChecked ? 'إلغاء تحديد الكل' : 'تحديد كل المجموعة'}
                                                 </button>
+                                                )}
                                             </div>
 
                                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '8px' }}>
                                                 {perms.map(p => {
                                                     const isChecked = data.permissions.includes(p.name);
+                                                    const label = permissionLabels.permissions?.[p.name] || p.name;
                                                     return (
                                                         <label
                                                             key={p.id}
+                                                            title={p.name}
                                                             style={{
                                                                 display: 'flex', alignItems: 'center', gap: '8px',
                                                                 fontSize: '13px', color: '#334155', cursor: 'pointer',
@@ -236,10 +271,11 @@ export default function UsersRoles({
                                                             <input
                                                                 type="checkbox"
                                                                 checked={isChecked}
-                                                                onChange={() => togglePermission(p.name)}
+                                                                disabled={isAdminRole}
+                                                                onChange={() => !isAdminRole && togglePermission(p.name)}
                                                                 style={{ width: '16px', height: '16px', accentColor: '#0ea5e9' }}
                                                             />
-                                                            <span style={{ fontFamily: 'monospace', fontSize: '12px' }}>{p.name}</span>
+                                                            <span style={{ fontSize: '12.5px', fontWeight: 600 }}>{label}</span>
                                                         </label>
                                                     );
                                                 })}
@@ -252,6 +288,32 @@ export default function UsersRoles({
                     </div>
                 </div>
             </div>
+
+            {isCreateModalOpen && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
+                    <div dir="rtl" style={{ background: '#fff', borderRadius: '16px', width: '90%', maxWidth: '420px', padding: '24px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                            <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>إضافة دور جديد</h3>
+                            <button type="button" onClick={() => setIsCreateModalOpen(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}><X size={18} /></button>
+                        </div>
+                        <form onSubmit={handleSubmit}>
+                            <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, marginBottom: '6px' }}>اسم الدور *</label>
+                            <input
+                                type="text"
+                                required
+                                value={data.name}
+                                onChange={e => setData('name', e.target.value)}
+                                placeholder="مثال: مشرف مبيعات"
+                                style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginBottom: '16px', boxSizing: 'border-box' }}
+                            />
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                                <button type="button" onClick={() => setIsCreateModalOpen(false)} style={{ padding: '9px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>إلغاء</button>
+                                <button type="submit" disabled={processing} style={{ flex: 1, padding: '9px 16px', borderRadius: '8px', border: 'none', background: '#0ea5e9', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>حفظ</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

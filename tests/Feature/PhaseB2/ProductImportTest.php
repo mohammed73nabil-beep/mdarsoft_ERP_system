@@ -268,6 +268,30 @@ class ProductImportTest extends TestCase
         $this->assertStringContainsString('DELL-XPS-13', $response->getContent());
     }
 
+    public function test_export_prices_csv_includes_price_group_prices(): void
+    {
+        $priceGroup = SellingPriceGroup::factory()->create(['name' => 'سعر الجملة', 'is_active' => true]);
+        $product = Product::factory()->create([
+            'name'          => 'شاشة سامسونج',
+            'sku'           => 'SAM-MON-27',
+            'cost_price'    => 700,
+            'selling_price' => 950,
+            'unit_id'       => $this->unit->id,
+        ]);
+        \App\Models\ProductPriceGroupPrice::create([
+            'product_id'             => $product->id,
+            'selling_price_group_id' => $priceGroup->id,
+            'variation_id'           => null,
+            'price'                  => 825.50,
+        ]);
+
+        $response = $this->actingAs($this->admin)->get(route('products.update_price.export'));
+
+        $response->assertStatus(200);
+        $this->assertStringContainsString('SAM-MON-27', $response->getContent());
+        $this->assertStringContainsString('825.5', $response->getContent());
+    }
+
     public function test_update_prices_from_csv(): void
     {
         $product = Product::factory()->create([

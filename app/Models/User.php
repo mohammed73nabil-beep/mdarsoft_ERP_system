@@ -23,10 +23,15 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'name',
+        'username',
         'email',
+        'phone',
         'password',
         'branch_id',
         'is_active',
+        'allow_login',
+        'must_change_password',
+        'last_login_at',
     ];
 
     public function branch(): BelongsTo
@@ -53,8 +58,11 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'last_login_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'allow_login' => 'boolean',
+            'must_change_password' => 'boolean',
         ];
     }
 }

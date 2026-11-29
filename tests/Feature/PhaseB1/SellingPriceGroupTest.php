@@ -252,4 +252,31 @@ class SellingPriceGroupTest extends TestCase
             ->delete("/products/selling-price-groups/{$group->id}")
             ->assertStatus(403);
     }
+
+    public function test_role_name_alone_without_permission_cannot_bypass_rbac(): void
+    {
+        $group = SellingPriceGroup::create(['name' => 'مجموعة محمية', 'is_active' => true]);
+        $adminRoleUser = User::factory()->create();
+        $adminRoleUser->assignRole('admin');
+
+        $this->actingAs($adminRoleUser)
+            ->get('/products/selling-price-groups')
+            ->assertStatus(403);
+
+        $this->actingAs($adminRoleUser)
+            ->post('/products/selling-price-groups', ['name' => 'تجاوز'])
+            ->assertStatus(403);
+
+        $this->actingAs($adminRoleUser)
+            ->put("/products/selling-price-groups/{$group->id}", ['name' => 'تجاوز'])
+            ->assertStatus(403);
+
+        $this->actingAs($adminRoleUser)
+            ->post("/products/selling-price-groups/{$group->id}/toggle-active")
+            ->assertStatus(403);
+
+        $this->actingAs($adminRoleUser)
+            ->delete("/products/selling-price-groups/{$group->id}")
+            ->assertStatus(403);
+    }
 }

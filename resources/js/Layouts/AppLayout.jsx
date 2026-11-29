@@ -61,13 +61,22 @@ const iconMap = {
 
 export default function AppLayout({ children, title = 'نظام ERP المحاسبي' }) {
     const { url, props } = usePage();
+    React.useEffect(() => {
+        if (props?.csrf_token) {
+            const meta = document.querySelector('meta[name="csrf-token"]');
+            if (meta) meta.setAttribute('content', props.csrf_token);
+        }
+    }, [props?.csrf_token]);
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const [mobileOpen, setMobileOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [openSubmenus, setOpenSubmenus] = useState({});
 
-    // صلاحيات المستخدم (افتراضياً * لمدير النظام)
-    const userPermissions = props?.auth?.permissions || ['*'];
+    // صلاحيات المستخدم من الجلسة
+    const userPermissions = props?.auth?.user
+        ? (props?.auth?.user?.permissions || props?.auth?.permissions || [])
+        : [];
+    const currentUser = props?.auth?.user || null;
 
     // تصفية القائمة بالصلاحيات والوحدات المفعّلة
     const activeMenuItems = useMemo(() => {
@@ -206,13 +215,31 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                     <div className="flex items-center gap-3">
                         <div className="flex items-center gap-2.5 pr-2">
                             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1E6CB6] to-[#0D4478] flex items-center justify-center font-bold text-xs text-white shadow-2xs ring-2 ring-blue-100">
-                                مد
+                                {(currentUser?.name || 'م').substring(0, 2)}
                             </div>
                             <div className="hidden lg:block text-right">
-                                <p className="text-xs font-bold text-slate-800 leading-tight">مدير النظام</p>
-                                <p className="text-[11px] font-semibold text-emerald-600">السنة المالية 2026</p>
+                                <p className="text-xs font-bold text-slate-800 leading-tight">{currentUser?.name || 'مستخدم'}</p>
+                                <p className="text-[11px] font-semibold text-emerald-600">{currentUser?.roles?.[0] || 'السنة المالية 2026'}</p>
                             </div>
                         </div>
+                        {currentUser && (
+                            <div className="flex items-center gap-1.5">
+                                <Link
+                                    href="/change-password"
+                                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 transition"
+                                >
+                                    كلمة المرور
+                                </Link>
+                                <Link
+                                    href="/logout"
+                                    method="post"
+                                    as="button"
+                                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 transition cursor-pointer"
+                                >
+                                    خروج
+                                </Link>
+                            </div>
+                        )}
                     </div>
                 </div>
             </header>

@@ -24,6 +24,21 @@ $renderModule = function (string $title, string $href, string $category = '', st
 };
 
 // ==========================================
+// 0. مسارات الدخول (بدون middleware auth)
+// ==========================================
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [\App\Http\Controllers\Auth\LoginController::class, 'showLogin'])->name('login');
+    Route::post('/login', [\App\Http\Controllers\Auth\LoginController::class, 'login'])->name('login.submit');
+});
+Route::post('/logout', [\App\Http\Controllers\Auth\LoginController::class, 'logout'])->name('logout');
+Route::get('/change-password', [\App\Http\Controllers\Auth\LoginController::class, 'showChangePassword'])->name('change.password')->middleware('auth');
+Route::post('/change-password', [\App\Http\Controllers\Auth\LoginController::class, 'changePassword'])->name('change.password.submit')->middleware('auth');
+
+// رابط عام موقّع للفاتورة
+Route::get('/sales/public/{sale}', [\App\Http\Controllers\SaleController::class, 'publicShow'])->whereNumber('sale')->middleware('signed')->name('sales.public-show');
+
+Route::middleware('auth')->group(function () use ($renderModule) {
+// ==========================================
 // 1. الرئيسية
 // ==========================================
 Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
@@ -120,7 +135,6 @@ Route::get('/sales/{sale}/print-no-prices', [\App\Http\Controllers\SaleControlle
 Route::get('/sales/{sale}/delivery-note', [\App\Http\Controllers\SaleController::class, 'deliveryNote'])->whereNumber('sale')->name('sales.delivery-note');
 Route::get('/sales/{sale}/signed-url', [\App\Http\Controllers\SaleController::class, 'signedUrl'])->whereNumber('sale')->name('sales.signed-url');
 Route::get('/sales/{sale}/download-document', [\App\Http\Controllers\SaleController::class, 'downloadDocument'])->whereNumber('sale')->name('sales.download-document');
-Route::get('/sales/public/{sale}', [\App\Http\Controllers\SaleController::class, 'publicShow'])->whereNumber('sale')->middleware('signed')->name('sales.public-show');
 
 // ==========================================
 // 3. موديول المشتريات
@@ -181,6 +195,7 @@ Route::get('/inventory/reports/stocktaking-cost', [\App\Http\Controllers\Stockta
 Route::get('/inventory/reports/stocktaking-sale', [\App\Http\Controllers\StocktakingReportController::class, 'sale'])->name('inventory.reports.stocktaking_sale');
 Route::get('/inventory/reports/stocktaking-no-price', [\App\Http\Controllers\StocktakingReportController::class, 'noPrice'])->name('inventory.reports.stocktaking_no_price');
 Route::get('/inventory/reports/summary', [\App\Http\Controllers\StocktakingReportController::class, 'summary'])->name('inventory.reports.summary');
+Route::get('/inventory/reports/product-ledger/{product?}', [\App\Http\Controllers\StocktakingReportController::class, 'productLedger'])->name('inventory.reports.product_ledger');
 
 // أذونات الصرف
 Route::get('/inventory/vouchers/delivery', [\App\Http\Controllers\StockVoucherController::class, 'deliveryIndex'])->name('inventory.vouchers.delivery');
@@ -195,6 +210,8 @@ Route::get('/inventory/vouchers/receiving/create', [\App\Http\Controllers\StockV
 Route::post('/inventory/vouchers/receiving', [\App\Http\Controllers\StockVoucherController::class, 'receivingStore'])->name('inventory.vouchers.receiving.store');
 Route::get('/inventory/vouchers/receiving/{voucher}', [\App\Http\Controllers\StockVoucherController::class, 'receivingShow'])->name('inventory.vouchers.receiving.show');
 Route::post('/inventory/vouchers/receiving/{voucher}/post', [\App\Http\Controllers\StockVoucherController::class, 'post'])->name('inventory.vouchers.receiving.post');
+Route::delete('/inventory/vouchers/{voucher}', [\App\Http\Controllers\StockVoucherController::class, 'destroy'])->name('inventory.vouchers.destroy');
+Route::get('/inventory/vouchers/{voucher}/attachment', [\App\Http\Controllers\StockVoucherController::class, 'downloadAttachment'])->name('inventory.vouchers.attachment');
 
 // تحويلات المخزون
 Route::get('/inventory/transfers', [\App\Http\Controllers\InventoryTransferController::class, 'index'])->name('inventory.transfers.index');
@@ -203,6 +220,7 @@ Route::post('/inventory/transfers', [\App\Http\Controllers\InventoryTransferCont
 Route::get('/inventory/transfers/{transfer}', [\App\Http\Controllers\InventoryTransferController::class, 'show'])->name('inventory.transfers.show');
 Route::post('/inventory/transfers/{transfer}/send', [\App\Http\Controllers\InventoryTransferController::class, 'send'])->name('inventory.transfers.send');
 Route::post('/inventory/transfers/{transfer}/receive', [\App\Http\Controllers\InventoryTransferController::class, 'receive'])->name('inventory.transfers.receive');
+Route::delete('/inventory/transfers/{transfer}', [\App\Http\Controllers\InventoryTransferController::class, 'destroy'])->name('inventory.transfers.destroy');
 
 // المخزون التالف
 Route::get('/inventory/damaged', [\App\Http\Controllers\DamagedStockController::class, 'index'])->name('inventory.damaged.index');
@@ -210,6 +228,7 @@ Route::get('/inventory/damaged/create', [\App\Http\Controllers\DamagedStockContr
 Route::post('/inventory/damaged', [\App\Http\Controllers\DamagedStockController::class, 'store'])->name('inventory.damaged.store');
 Route::get('/inventory/damaged/{damagedStock}', [\App\Http\Controllers\DamagedStockController::class, 'show'])->name('inventory.damaged.show');
 Route::post('/inventory/damaged/{damagedStock}/post', [\App\Http\Controllers\DamagedStockController::class, 'post'])->name('inventory.damaged.post');
+Route::delete('/inventory/damaged/{damagedStock}', [\App\Http\Controllers\DamagedStockController::class, 'destroy'])->name('inventory.damaged.destroy');
 
 // ==========================================
 // 5. إدارة المستخدمين
@@ -217,14 +236,17 @@ Route::post('/inventory/damaged/{damagedStock}/post', [\App\Http\Controllers\Dam
 Route::get('/users', [\App\Http\Controllers\UserController::class, 'index'])->name('users');
 Route::get('/users/list', [\App\Http\Controllers\UserController::class, 'index'])->name('users.list');
 Route::post('/users', [\App\Http\Controllers\UserController::class, 'store'])->name('users.store');
-Route::put('/users/{user}', [\App\Http\Controllers\UserController::class, 'update'])->name('users.update');
-Route::post('/users/{user}/toggle-active', [\App\Http\Controllers\UserController::class, 'toggleActive'])->name('users.toggle_active');
-
 Route::get('/users/roles', [\App\Http\Controllers\UserController::class, 'rolesIndex'])->name('users.roles');
 Route::post('/users/roles', [\App\Http\Controllers\UserController::class, 'rolesStore'])->name('users.roles.store');
-
+Route::delete('/users/roles/{role}', [\App\Http\Controllers\UserController::class, 'rolesDestroy'])->name('users.roles.destroy');
 Route::get('/users/representatives', [\App\Http\Controllers\UserController::class, 'representativesIndex'])->name('users.representatives');
 Route::post('/users/representatives', [\App\Http\Controllers\UserController::class, 'representativesStore'])->name('users.representatives.store');
+Route::delete('/users/representatives/{representative}', [\App\Http\Controllers\UserController::class, 'representativesDestroy'])->name('users.representatives.destroy');
+Route::get('/users/{user}', [\App\Http\Controllers\UserController::class, 'show'])->name('users.show');
+Route::put('/users/{user}', [\App\Http\Controllers\UserController::class, 'update'])->name('users.update');
+Route::delete('/users/{user}', [\App\Http\Controllers\UserController::class, 'destroy'])->name('users.destroy');
+Route::post('/users/{user}/toggle-active', [\App\Http\Controllers\UserController::class, 'toggleActive'])->name('users.toggle_active');
+Route::post('/users/{user}/reset-password', [\App\Http\Controllers\UserController::class, 'resetPassword'])->name('users.reset_password');
 
 // ==========================================
 // 6. جهات الاتصال (الموردون والعملاء وكشف الحساب ومجموعات جهات التعامل)
@@ -372,15 +394,38 @@ Route::get('/cost-centers/stock-issue/account-linking', fn () => abort(404));
 Route::get('/accounts', [AccountController::class, 'index'])->name('accounts.index');
 Route::post('/accounts', [AccountController::class, 'store'])->name('accounts.store');
 Route::get('/accounts/list', [AccountController::class, 'index'])->name('accounts.list');
-Route::get('/accounts/budget', fn () => $renderModule('الميزانية', '/accounts/budget', 'الحسابات', 'accounts_budget'));
-Route::get('/accounts/trial-balance', fn () => $renderModule('ميزان المراجعة', '/accounts/trial-balance', 'الحسابات', 'accounts_trial_balance'));
-Route::get('/accounts/cash-flow', fn () => $renderModule('التدفق النقدي', '/accounts/cash-flow', 'الحسابات', 'accounts_cash_flow'));
-Route::get('/accounts/collected-invoices', fn () => $renderModule('الفواتير المحصلة', '/accounts/collected-invoices', 'الحسابات', 'accounts_collected_invoices'));
+Route::get('/accounts/budget', function () use ($renderModule) {
+    abort_unless(request()->user()?->can('accounts.budget.view') || request()->user()?->can('accounts.view'), 403);
+    return $renderModule('الميزانية', '/accounts/budget', 'الحسابات', 'accounts_budget');
+});
+Route::get('/accounts/trial-balance', function () use ($renderModule) {
+    abort_unless(request()->user()?->can('accounts.trial_balance.view') || request()->user()?->can('accounts.view'), 403);
+    return $renderModule('ميزان المراجعة', '/accounts/trial-balance', 'الحسابات', 'accounts_trial_balance');
+});
+Route::get('/accounts/cash-flow', function () use ($renderModule) {
+    abort_unless(request()->user()?->can('accounts.cash_flow.view') || request()->user()?->can('accounts.view'), 403);
+    return $renderModule('التدفق النقدي', '/accounts/cash-flow', 'الحسابات', 'accounts_cash_flow');
+});
+Route::get('/accounts/collected-invoices', function () use ($renderModule) {
+    abort_unless(request()->user()?->can('accounts.collected_invoices.view') || request()->user()?->can('accounts.view'), 403);
+    return $renderModule('الفواتير المحصلة', '/accounts/collected-invoices', 'الحسابات', 'accounts_collected_invoices');
+});
 
 // ==========================================
 // 14. المحاسبة
 // ==========================================
-Route::get('/accounting', fn () => $renderModule('المحاسبة', '/accounting', 'المحاسبة', 'accounting'))->name('accounting');
+Route::get('/accounting', function () use ($renderModule) {
+    abort_unless(request()->user()?->can('accounting.view'), 403, 'غير مصرح لك بالوصول للمحاسبة.');
+    return $renderModule('المحاسبة', '/accounting', 'المحاسبة', 'accounting');
+})->name('accounting');
+Route::get('/accounting/journals', function () use ($renderModule) {
+    abort_unless(request()->user()?->can('accounting.view') || request()->user()?->can('journal.create'), 403, 'غير مصرح لك بقيود اليومية.');
+    return $renderModule('قيود اليومية', '/accounting/journals', 'المحاسبة', 'accounting_journals');
+})->name('accounting.journals');
+Route::get('/journal', function () use ($renderModule) {
+    abort_unless(request()->user()?->can('accounting.view') || request()->user()?->can('journal.create'), 403, 'غير مصرح لك بقيود اليومية.');
+    return $renderModule('قيود اليومية', '/journal', 'المحاسبة', 'journal');
+})->name('journal');
 
 // ==========================================
 // 15. الزكاة
@@ -476,3 +521,4 @@ Route::get('/hr', fn () => abort(404));
 // 23. أساسيات
 // ==========================================
 Route::get('/basics', fn () => $renderModule('أساسيات', '/basics', 'أساسيات', 'basics'))->name('basics');
+});

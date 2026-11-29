@@ -324,8 +324,9 @@ class MenuNavigationTest extends TestCase
             '/settings/subscription'
         ];
 
+        $admin = $this->createAdminUser();
         foreach ($disabledPaths as $path) {
-            $response = $this->get($path);
+            $response = $this->actingAs($admin)->get($path);
             $response->assertStatus(404);
         }
     }

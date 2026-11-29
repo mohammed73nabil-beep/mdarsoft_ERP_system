@@ -1246,10 +1246,10 @@ class SaleScreensTest extends TestCase
             ->get("/sales/{$noDocOrder->id}/download-document")
             ->assertNotFound();
 
-        // 5. 403 for unauthenticated guest
+        // 5. Redirect to login for unauthenticated guest
         \Illuminate\Support\Facades\Auth::logout();
         $this->get("/sales/{$order->id}/download-document")
-            ->assertForbidden();
+            ->assertRedirect('/login');
 
         // 6. Path traversal blocked (404)
         $traversalOrder = SaleOrder::factory()->create([
@@ -1271,12 +1271,12 @@ class SaleScreensTest extends TestCase
             'staff_notes'  => 'ملاحظة سرية للموظفين',
         ]);
 
-        // Guest cannot access protected sales routes
-        $this->get('/sales/all')->assertForbidden();
-        $this->get('/sales/create')->assertForbidden();
-        $this->get("/sales/{$order->id}")->assertForbidden();
-        $this->get("/sales/{$order->id}/download-document")->assertForbidden();
-        $this->post('/sales', [])->assertForbidden();
+        // Guest cannot access protected sales routes (redirected to login)
+        $this->get('/sales/all')->assertRedirect('/login');
+        $this->get('/sales/create')->assertRedirect('/login');
+        $this->get("/sales/{$order->id}")->assertRedirect('/login');
+        $this->get("/sales/{$order->id}/download-document")->assertRedirect('/login');
+        $this->post('/sales', [])->assertRedirect('/login');
 
         // Guest CAN access public-show ONLY with valid signed URL
         $signedUrl = URL::temporarySignedRoute(

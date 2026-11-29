@@ -14,6 +14,8 @@ class AccountController extends Controller
 {
     public function index(): Response
     {
+        abort_unless(request()->user()?->can('accounts.view'), 403, 'غير مصرح لك بعرض دليل الحسابات.');
+
         $accountsTree = Account::whereNull('parent_id')
             ->with('children')
             ->orderBy('code')
@@ -29,6 +31,8 @@ class AccountController extends Controller
 
     public function store(StoreAccountRequest $request): RedirectResponse
     {
+        abort_unless($request->user()?->can('accounts.view') || $request->user()?->can('accounting.view'), 403, 'غير مصرح لك بإضافة حساب.');
+
         $validated = $request->validated();
 
         $level = 1;
