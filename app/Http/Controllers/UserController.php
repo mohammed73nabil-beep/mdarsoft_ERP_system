@@ -210,6 +210,9 @@ class UserController extends Controller
         ]);
 
         $user->assignRole($validated['role']);
+        // Invalidate ACL cache for the new user (defensive — new users have no cache,
+        // but ensures correctness if any middleware cached their state prematurely)
+        \App\Http\Middleware\HandleInertiaRequests::forgetUserAcl($user->id);
 
         $warnings = [];
         if (! $user->branch_id && ! $user->hasPermissionTo('branches.view_all')) {
