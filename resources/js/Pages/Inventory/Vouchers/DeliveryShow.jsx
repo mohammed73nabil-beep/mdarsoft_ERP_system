@@ -7,14 +7,19 @@ import {
     Send,
     Warehouse as WarehouseIcon,
     Calendar,
-    CheckCircle2,
-    Clock,
+    Printer,
     Smartphone,
-    FileText
+    FileText,
+    Truck,
+    CreditCard,
+    Hash,
+    Paperclip,
+    Download
 } from 'lucide-react';
+import { InventoryStatusBadge } from '@/Components/Inventory';
 
-export default function DeliveryShow({ voucher }) {
-    const { auth } = usePage().props;
+export default function DeliveryShow({ voucher, canViewCost = true }) {
+    const { auth, errors = {} } = usePage().props;
     const userPermissions = auth?.user?.permissions || [];
     const isAdmin = auth?.user?.roles?.includes('مدير النظام') || auth?.user?.roles?.includes('admin');
     const canPost = isAdmin || userPermissions.includes('inventory.delivery_voucher.view');
@@ -23,6 +28,10 @@ export default function DeliveryShow({ voucher }) {
         if (confirm('هل أنت متأكد من رغبتك في ترحيل أذن الصرف؟ سيتم خصم الكميات من المخزون.')) {
             router.post(`/inventory/vouchers/delivery/${voucher.id}/post`);
         }
+    };
+
+    const handlePrint = () => {
+        window.print();
     };
 
     const totalQty = (voucher.lines || []).reduce((acc, l) => acc + (parseFloat(l.adjusted_quantity) || 0), 0);
@@ -36,160 +45,265 @@ export default function DeliveryShow({ voucher }) {
         <AppLayout title={`تفاصيل أذن الصرف ${voucher.adjustment_number}`}>
             <Head title={`أذن صرف ${voucher.adjustment_number}`} />
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            {/* Breadcrumb & Action Header */}
+            {Object.keys(errors).length > 0 && (
+                <div className="mb-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold print:hidden">
+                    {Object.values(errors).map((err, i) => (
+                        <div key={i}>{err}</div>
+                    ))}
+                </div>
+            )}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4 print:hidden">
                 <div>
-                    <div className="flex items-center gap-2 text-sm text-slate-400 mb-1">
-                        <Link href="/inventory" className="hover:text-white transition">المخازن</Link>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#475467] mb-1">
+                        <Link href="/inventory" className="hover:text-[#2167B2] transition">المخازن</Link>
                         <span>/</span>
-                        <Link href="/inventory/vouchers/delivery" className="hover:text-white transition">أذونات الصرف</Link>
+                        <Link href="/inventory/vouchers/delivery" className="hover:text-[#2167B2] transition">أذونات الصرف</Link>
                         <span>/</span>
-                        <span className="text-white font-bold">{voucher.adjustment_number}</span>
+                        <span className="text-[#172033] font-bold">{voucher.adjustment_number}</span>
                     </div>
-                    <h2 className="text-2xl font-black text-white flex items-center gap-2">
-                        <FileOutput className="text-amber-500" size={26} />
+                    <h2 className="text-xl font-bold text-[#172033] flex items-center gap-2">
+                        <FileOutput size={20} className="text-[#2167B2]" />
                         <span>أذن صرف مخزني: {voucher.adjustment_number}</span>
                     </h2>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                        onClick={handlePrint}
+                        type="button"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#D5DEE8] hover:bg-[#F8FAFC] text-[#172033] font-bold text-xs shadow-2xs transition cursor-pointer"
+                    >
+                        <Printer size={14} className="text-slate-600" />
+                        <span>طباعة الإذن</span>
+                    </button>
+
                     {voucher.status === 'draft' && canPost && (
                         <button
                             onClick={handlePost}
-                            className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm shadow-lg shadow-amber-600/30 transition"
+                            type="button"
+                            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#2167B2] hover:bg-[#1A5290] text-white font-bold text-xs shadow transition cursor-pointer"
                         >
-                            <Send size={16} />
+                            <Send size={14} />
                             <span>ترحيل الإذن للمخزون</span>
                         </button>
                     )}
 
                     <Link
                         href="/inventory/vouchers/delivery"
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-sm transition border border-slate-700"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#344054] font-bold text-xs border border-[#D5DEE8] transition"
                     >
-                        <ArrowRight size={16} />
+                        <ArrowRight size={14} />
                         <span>العودة للقائمة</span>
                     </Link>
                 </div>
             </div>
 
-            {/* Header Box */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 mb-6 shadow-xl">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
-                    <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-                        <span className="text-slate-400 text-xs block mb-1">رقم الإذن:</span>
-                        <span className="font-mono font-bold text-amber-400 text-base">{voucher.adjustment_number}</span>
+            {/* Print Header */}
+            <div className="hidden print:block mb-6 text-center border-b pb-4">
+                <h1 className="text-2xl font-bold text-[#172033]">سند إذن صرف مخزني (Delivery Voucher)</h1>
+                <p className="text-sm font-mono text-[#475467] mt-1">{voucher.adjustment_number}</p>
+            </div>
+
+            {/* Header Info Card */}
+            <div className="bg-white border border-[#D5DEE8] rounded-xl p-4 mb-4 shadow-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-1 flex items-center gap-1">
+                            <Hash size={13} />
+                            <span>رقم الإذن:</span>
+                        </span>
+                        <span className="font-mono font-extrabold text-[#2167B2] text-sm">{voucher.adjustment_number}</span>
                     </div>
 
-                    <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-                        <span className="text-slate-400 text-xs block mb-1">المستودع:</span>
-                        <span className="font-bold text-white text-base">{voucher.warehouse?.name || '—'}</span>
+                    <div className="p-3 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-1 flex items-center gap-1">
+                            <WarehouseIcon size={13} />
+                            <span>المستودع / الفرع:</span>
+                        </span>
+                        <span className="font-bold text-[#172033] text-sm block">
+                            {voucher.warehouse?.name || '—'}
+                            {voucher.branch?.name && <span className="text-[11px] font-medium text-[#475467] block">({voucher.branch.name})</span>}
+                        </span>
                     </div>
 
-                    <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-                        <span className="text-slate-400 text-xs block mb-1">التاريخ:</span>
-                        <span className="font-mono font-bold text-slate-200 text-base">
+                    <div className="p-3 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-1 flex items-center gap-1">
+                            <Calendar size={13} />
+                            <span>تاريخ الصرف:</span>
+                        </span>
+                        <span className="font-mono font-bold text-[#172033] text-sm tabular-nums">
                             {voucher.date ? String(voucher.date).substring(0, 10) : '—'}
                         </span>
                     </div>
 
-                    <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-                        <span className="text-slate-400 text-xs block mb-1">الحالة:</span>
-                        {voucher.status === 'posted' ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 font-bold text-xs border border-emerald-500/20">
-                                <CheckCircle2 size={14} />
-                                <span>مرحل للمخزون</span>
-                            </span>
+                    <div className="p-3 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-1">حالة السند:</span>
+                        <div className="mt-0.5">
+                            <InventoryStatusBadge status={voucher.status} size="md" />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs mt-3">
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5">الجهة (العميل):</span>
+                        <span className="font-bold text-[#172033]">{voucher.contact?.name || '—'}</span>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5">رقم الاتصال:</span>
+                        <span className="font-mono text-[#475467]">{voucher.contact?.phone || '—'}</span>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5">مركز التكلفة:</span>
+                        <span className="font-bold text-[#172033]">{voucher.cost_center?.name || '—'}</span>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5">المرفق:</span>
+                        {voucher.attachment_path ? (
+                            <a
+                                href={`/inventory/vouchers/${voucher.id}/attachment`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[#2167B2] hover:underline font-bold flex items-center gap-1"
+                            >
+                                <Download size={12} />
+                                <span>تنزيل المرفق الآمن</span>
+                            </a>
                         ) : (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-400 font-bold text-xs border border-amber-500/20">
-                                <Clock size={14} />
-                                <span>مسودة (لم ترحل)</span>
-                            </span>
+                            <span className="text-[#64748B]">—</span>
                         )}
                     </div>
                 </div>
 
+                {/* Reference Commercial & Shipping Block */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs mt-3 pt-3 border-t border-[#D5DEE8]">
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5 flex items-center gap-1">
+                            <CreditCard size={12} />
+                            <span>طريقة الدفع:</span>
+                        </span>
+                        <span className="font-semibold text-[#172033]">{voucher.payment_method || '—'}</span>
+                    </div>
+
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5">حالة الدفع:</span>
+                        <span className="inline-block px-2 py-0.5 rounded-full bg-[#2563EB] text-white text-[10px] font-bold">
+                            {voucher.payment_status || 'إذن صرف'}
+                        </span>
+                    </div>
+
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5 flex items-center gap-1">
+                            <Truck size={12} />
+                            <span>حالة الشحن:</span>
+                        </span>
+                        <span className="font-semibold text-[#172033]">{voucher.shipping_status || '—'}</span>
+                    </div>
+
+                    <div className="p-2.5 bg-[#F8FAFC] rounded-lg border border-[#D5DEE8]">
+                        <span className="text-[#475467] text-[11px] font-bold block mb-0.5">شركة الشحن:</span>
+                        <span className="font-semibold text-[#172033]">{voucher.shipping_company || '—'}</span>
+                    </div>
+                </div>
+
                 {voucher.notes && (
-                    <div className="mt-4 p-3 bg-slate-950/60 rounded-xl border border-slate-800 text-sm">
-                        <span className="text-slate-400 block text-xs mb-1">ملاحظات:</span>
-                        <span className="text-slate-300">{voucher.notes}</span>
+                    <div className="mt-3 p-3 bg-amber-50/60 rounded-lg border border-amber-200/80 text-xs">
+                        <span className="text-amber-800 font-bold block text-[11px] mb-1 flex items-center gap-1">
+                            <FileText size={13} />
+                            <span>ملاحظات وبيان الصرف:</span>
+                        </span>
+                        <span className="text-[#344054] font-medium leading-relaxed">{voucher.notes}</span>
                     </div>
                 )}
             </div>
 
             {/* Line Items Table */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl mb-6">
-                <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-                    <h3 className="font-bold text-white text-base flex items-center gap-2">
-                        <FileText size={18} className="text-amber-400" />
-                        <span>البنود المصروفة</span>
+            <div className="bg-white border border-[#D5DEE8] rounded-xl overflow-hidden shadow-xs mb-4">
+                <div className="p-3 border-b border-[#D5DEE8] bg-[#F8FAFC] flex items-center justify-between">
+                    <h3 className="font-bold text-[#172033] text-xs flex items-center gap-2">
+                        <FileText size={15} className="text-[#2167B2]" />
+                        <span>البنود المصروفة من المستودع</span>
                     </h3>
-                    <span className="text-sm font-mono text-slate-400 font-bold">
+                    <span className="text-xs font-mono font-bold text-[#475467] bg-white border border-[#D5DEE8] px-2.5 py-0.5 rounded">
                         {voucher.lines?.length || 0} بنود
                     </span>
                 </div>
 
-                <div className="overflow-x-auto">
-                    <table className="w-full text-right border-collapse text-sm">
+                <div className="inv-table-scroll overflow-x-auto">
+                    <table className="w-full text-right border-collapse text-xs whitespace-nowrap">
                         <thead>
-                            <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 text-sm font-bold">
-                                <th className="p-4">#</th>
-                                <th className="p-4">المنتج / الصنف</th>
-                                <th className="p-4">النوع</th>
-                                <th className="p-4">الكمية المصروفة</th>
-                                <th className="p-4">تكلفة الوحدة</th>
-                                <th className="p-4">الإجمالي</th>
+                            <tr className="bg-inv-table-header-dark text-white font-bold">
+                                <th className="py-2.5 px-3 w-12 text-center border-l border-white/20">#</th>
+                                <th className="py-2.5 px-3 border-l border-white/20">رقم الصنف</th>
+                                <th className="py-2.5 px-3 border-l border-white/20">المنتج / الصنف</th>
+                                <th className="py-2.5 px-3 border-l border-white/20">كود المورد</th>
+                                <th className="py-2.5 px-3 border-l border-white/20">الوحدة</th>
+                                <th className="py-2.5 px-3 text-center border-l border-white/20">نوع التتبع</th>
+                                <th className="py-2.5 px-3 text-center border-l border-white/20">الكمية</th>
+                                {canViewCost && <th className="py-2.5 px-3 text-left border-l border-white/20">تكلفة الوحدة</th>}
+                                {canViewCost && <th className="py-2.5 px-3 text-left">إجمالي التكلفة</th>}
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-800/60">
+                        <tbody className="divide-y divide-[#D5DEE8] text-[#172033] font-semibold">
                             {voucher.lines?.map((line, idx) => {
                                 const qty = parseFloat(line.adjusted_quantity) || 0;
                                 const cost = parseFloat(line.unit_cost) || 0;
                                 const total = qty * cost;
 
                                 return (
-                                    <tr key={line.id} className="hover:bg-slate-800/40 transition">
-                                        <td className="p-4 font-mono text-slate-500">{idx + 1}</td>
-                                        <td className="p-4">
-                                            <span className="font-bold text-white block">{line.product?.name}</span>
-                                            <span className="text-xs font-mono text-blue-400">SKU: {line.product?.sku}</span>
+                                    <tr key={line.id || idx} className="even:bg-[#F8FAFC] hover:bg-[#EAF2FB] transition">
+                                        <td className="py-2.5 px-3 font-mono text-center text-[#475467] border-l border-[#D5DEE8]">{idx + 1}</td>
+                                        <td className="py-2.5 px-3 font-mono text-[#344054] border-l border-[#D5DEE8]">{line.item_no || line.product?.sku || '—'}</td>
+                                        <td className="py-2.5 px-3 border-l border-[#D5DEE8]">
+                                            <span className="font-bold text-[#172033] block">{line.product?.name}</span>
                                             {line.serial && (
-                                                <div className="mt-1 flex items-center gap-1.5 text-xs font-mono text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20 w-fit">
+                                                <div className="mt-1 flex items-center gap-1.5 text-[11px] font-mono text-[#059669] bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 w-fit">
                                                     <Smartphone size={12} />
                                                     <span>SN: {line.serial.serial_number}</span>
-                                                    {line.serial.imei1 && <span>| IMEI1: {line.serial.imei1}</span>}
                                                 </div>
                                             )}
                                         </td>
-                                        <td className="p-4">
+                                        <td className="py-2.5 px-3 font-mono text-[#475467] border-l border-[#D5DEE8]">{line.supplier_code || '—'}</td>
+                                        <td className="py-2.5 px-3 text-[#475467] border-l border-[#D5DEE8]">{line.product?.unit?.symbol || line.product?.unit?.name || 'حبة'}</td>
+                                        <td className="py-2.5 px-3 text-center border-l border-[#D5DEE8]">
                                             {line.product?.tracking_type === 'serial' ? (
-                                                <span className="text-xs px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
-                                                    سيريال / IMEI
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-[#2167B2] border border-blue-200 font-bold">
+                                                    سيريال
                                                 </span>
                                             ) : (
-                                                <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-bold">
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-[#475467] border border-slate-200 font-bold">
                                                     كمية
                                                 </span>
                                             )}
                                         </td>
-                                        <td className="p-4 font-mono font-bold text-white">
+                                        <td className="py-2.5 px-3 font-mono font-bold text-center tabular-nums border-l border-[#D5DEE8]">
                                             {qty.toFixed(2)}
                                         </td>
-                                        <td className="p-4 font-mono text-slate-200">
-                                            {cost.toFixed(2)} ر.س
-                                        </td>
-                                        <td className="p-4 font-mono font-bold text-amber-400">
-                                            {total.toFixed(2)} ر.س
-                                        </td>
+                                        {canViewCost && (
+                                            <td className="py-2.5 px-3 font-mono font-semibold text-left tabular-nums text-[#344054] border-l border-[#D5DEE8]">
+                                                {cost.toFixed(2)} SAR
+                                            </td>
+                                        )}
+                                        {canViewCost && (
+                                            <td className="py-2.5 px-3 font-mono font-extrabold text-left tabular-nums text-[#172033]">
+                                                {total.toFixed(2)} SAR
+                                            </td>
+                                        )}
                                     </tr>
                                 );
                             })}
                         </tbody>
                         <tfoot>
-                            <tr className="bg-slate-950 font-bold text-white border-t border-slate-800">
-                                <td colSpan="3" className="p-4 text-left">الإجمالي الكلي:</td>
-                                <td className="p-4 font-mono">{totalQty.toFixed(2)}</td>
-                                <td className="p-4"></td>
-                                <td className="p-4 font-mono text-amber-400 text-base">{totalCost.toFixed(2)} ر.س</td>
+                            <tr className="bg-[#EBF2FA] border-t-2 border-[#D5DEE8] text-xs font-bold text-[#172033]">
+                                <td colSpan="6" className="py-3 px-3 text-center font-bold border-l border-[#D5DEE8]">الإجمالي:</td>
+                                <td className="py-3 px-3 font-mono font-extrabold text-center tabular-nums border-l border-[#D5DEE8]">{totalQty.toFixed(2)}</td>
+                                {canViewCost && <td className="py-3 px-3 text-left border-l border-[#D5DEE8]">—</td>}
+                                {canViewCost && (
+                                    <td className="py-3 px-3 font-mono font-extrabold text-left tabular-nums text-[#2167B2]">
+                                        {totalCost.toFixed(2)} SAR
+                                    </td>
+                                )}
                             </tr>
                         </tfoot>
                     </table>
