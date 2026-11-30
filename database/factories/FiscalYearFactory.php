@@ -15,7 +15,7 @@ class FiscalYearFactory extends Factory
 
     public function definition(): array
     {
-        $year = fake()->unique()->numberBetween(2020, 2035);
+        $year = (int) now()->format('Y');
 
         return [
             'business_id' => Business::factory(),

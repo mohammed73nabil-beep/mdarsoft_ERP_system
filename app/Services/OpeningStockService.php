@@ -12,7 +12,8 @@ class OpeningStockService
 {
     public function __construct(
         protected StockService $stockService,
-        protected SerialStateMachine $serialStateMachine
+        protected SerialStateMachine $serialStateMachine,
+        protected AccountingService $accountingService,
     ) {}
 
     /**
@@ -77,6 +78,9 @@ class OpeningStockService
 
             $locked->status = 'posted';
             $locked->save();
+
+            // Phase D2: post opening stock journal entry
+            $this->accountingService->postOpeningStock($locked->fresh(['lines.product']));
 
             return $locked;
         });

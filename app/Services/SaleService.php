@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\MissingAccountException;
 use App\Models\ContactLedgerEntry;
 use App\Models\Discount;
 use App\Models\FiscalYear;
@@ -28,6 +29,7 @@ class SaleService
         private readonly StockService $stockService,
         private readonly SerialStateMachine $serialStateMachine,
         private readonly DocumentSequenceService $sequenceService,
+        private readonly AccountingService $accountingService,
     ) {}
 
     /**
@@ -387,6 +389,9 @@ class SaleService
                 }
             }
 
+            // Phase D2: post journal entries (must be inside same transaction)
+            $this->accountingService->postSaleInvoice($order->fresh(['lines']));
+
             return $order->fresh(['lines.serials', 'payments']);
         });
     }
@@ -450,13 +455,24 @@ class SaleService
                 ]);
             }
 
+            // Phase D2: post customer payment journal entry
+            $this->accountingService->postCustomerPayment($payment);
+
             return $payment;
         });
     }
 
     public function deletePayment(SalePayment $payment): bool
     {
-        return DB::transaction(fn () => $payment->delete());
+        return DB::transaction(function () use ($payment) {
+            $this->accountingService->reverseForDocument(
+                'SalePayment',
+                $payment->id,
+                "عكس قيد دفعة عميل محذوفة #{$payment->id}"
+            );
+
+            return $payment->delete();
+        });
     }
 
     // ──────────────────────────────────────────────────────────────
@@ -645,6 +661,9 @@ class SaleService
                     'description'    => "مرتجع مبيعات رقم {$return->return_number} لفاتورة المبيعات رقم {$originalOrder->order_number}",
                 ]);
             }
+
+            // Phase D2: post sale return journal entries
+            $this->accountingService->postSaleReturn($return->fresh(['lines.product']));
 
             return $return->fresh('lines.serials');
         });

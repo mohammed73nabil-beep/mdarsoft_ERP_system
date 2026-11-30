@@ -12,7 +12,8 @@ class StockAdjustmentService
 {
     public function __construct(
         protected StockService $stockService,
-        protected SerialStateMachine $serialStateMachine
+        protected SerialStateMachine $serialStateMachine,
+        protected AccountingService $accountingService,
     ) {}
 
     /**
@@ -133,6 +134,9 @@ class StockAdjustmentService
 
             $lockedAdjustment->status = 'posted';
             $lockedAdjustment->save();
+
+            // Phase D2: post stock adjustment journal entry
+            $this->accountingService->postStockAdjustment($lockedAdjustment->fresh(['lines.product']));
 
             return $lockedAdjustment;
         });

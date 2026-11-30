@@ -21,6 +21,7 @@ class JournalEntry extends Model
         'description',
         'journalable_type',
         'journalable_id',
+        'entry_subtype',
         'status',
         'posted_at',
         'posted_by',

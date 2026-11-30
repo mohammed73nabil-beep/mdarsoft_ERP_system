@@ -12,7 +12,8 @@ class DamagedStockService
 {
     public function __construct(
         protected StockService $stockService,
-        protected SerialStateMachine $serialStateMachine
+        protected SerialStateMachine $serialStateMachine,
+        protected AccountingService $accountingService,
     ) {}
 
     /**
@@ -100,6 +101,9 @@ class DamagedStockService
             $locked->total_cost = round($totalCost, 4);
             $locked->status = 'posted';
             $locked->save();
+
+            // Phase D2: post damaged stock journal entry
+            $this->accountingService->postDamagedStock($locked->fresh(['lines.product']));
 
             return $locked;
         });

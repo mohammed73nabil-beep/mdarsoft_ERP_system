@@ -55,6 +55,7 @@ class JournalService
                 'description'      => $entryData['description'] ?? null,
                 'journalable_type' => $entryData['journalable_type'] ?? null,
                 'journalable_id'   => $entryData['journalable_id'] ?? null,
+                'entry_subtype'    => $entryData['entry_subtype'] ?? null,
                 'status'           => 'draft',
                 'created_by'       => Auth::id() ?? $entryData['created_by'] ?? 1,
             ]);
@@ -138,7 +139,7 @@ class JournalService
             $entry->update([
                 'status'    => 'posted',
                 'posted_at' => now(),
-                'posted_by' => Auth::id() ?? 1,
+                'posted_by' => Auth::id() ?? $entry->created_by,
             ]);
 
             return $entry->fresh(['lines']);

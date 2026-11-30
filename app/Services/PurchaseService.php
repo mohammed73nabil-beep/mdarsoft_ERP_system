@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\MissingAccountException;
 use App\Models\ContactLedgerEntry;
 use App\Models\FiscalYear;
 use App\Models\PurchaseLineSerial;
@@ -22,6 +23,7 @@ class PurchaseService
         private readonly StockService $stockService,
         private readonly SerialStateMachine $serialStateMachine,
         private readonly DocumentSequenceService $sequenceService,
+        private readonly AccountingService $accountingService,
     ) {}
 
     // ──────────────────────────────────────────────────────────────
@@ -355,6 +357,9 @@ class PurchaseService
                 ]);
             }
 
+            // Phase D2: post purchase invoice journal entry
+            $this->accountingService->postPurchaseInvoice($order->fresh(['lines']));
+
             return $order->fresh();
         });
     }
@@ -409,6 +414,9 @@ class PurchaseService
                 ]);
             }
 
+            // Phase D2: post supplier payment journal entry
+            $this->accountingService->postSupplierPayment($payment);
+
             return $payment;
         });
     }
@@ -418,7 +426,15 @@ class PurchaseService
      */
     public function deletePayment(PurchasePayment $payment): bool
     {
-        return DB::transaction(fn () => $payment->delete());
+        return DB::transaction(function () use ($payment) {
+            $this->accountingService->reverseForDocument(
+                'PurchasePayment',
+                $payment->id,
+                "عكس قيد دفعة مورد محذوفة #{$payment->id}"
+            );
+
+            return $payment->delete();
+        });
     }
 
     // ──────────────────────────────────────────────────────────────
@@ -578,6 +594,9 @@ class PurchaseService
                     'description'    => "مرتجع مشتريات رقم {$return->return_number} لفاتورة الشراء رقم {$originalOrder->order_number}",
                 ]);
             }
+
+            // Phase D2: post purchase return journal entry
+            $this->accountingService->postPurchaseReturn($return->fresh(['lines.product']));
 
             return $return->fresh('lines');
         });

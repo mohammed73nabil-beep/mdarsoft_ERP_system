@@ -264,12 +264,19 @@ class StockService
     }
 
     /**
-     * Deferred journal entry call point (Phase D).
+     * Deferred journal entry call point (Phase D2).
+     *
+     * Document-level journal entries (sale_cogs, purchase_inventory,
+     * opening_stock, stock_adjustment, damaged_stock, returns) are
+     * posted atomically at the document service layer via AccountingService
+     * so that taxes, discounts, AR/AP, and idempotency keys stay unified.
      */
     protected function dispatchDeferredJournalEntry(StockMovement $movement): void
     {
-        // Placeholder for Phase D:
-        // When accounting module (journal_entries) is implemented, dispatch event here:
-        // event(new StockMovementRecordedForAccounting($movement));
+        // Document-level entries are handled by AccountingService inside each
+        // operational service transaction (SaleService, PurchaseService,
+        // StockAdjustmentService, OpeningStockService, DamagedStockService).
+        // Internal warehouse transfers (transfer_in/transfer_out) are net-zero
+        // on the Inventory account (1140).
     }
 }
