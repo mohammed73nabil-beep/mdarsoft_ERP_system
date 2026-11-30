@@ -119,9 +119,10 @@ class ReturnJournalTest extends TestCase
             ->get()
             ->keyBy('entry_subtype');
 
-        $this->assertCount(2, $entries);
+        $this->assertCount(3, $entries);
         $this->assertTrue($entries->has('sale_return_revenue'));
         $this->assertTrue($entries->has('sale_return_cogs'));
+        $this->assertTrue($entries->has('sale_return_refund'));
 
         $revEntry = $entries['sale_return_revenue'];
         $this->assertEquals(230.0, round((float) $revEntry->lines->sum('debit'), 4));
@@ -188,5 +189,155 @@ class ReturnJournalTest extends TestCase
         $this->assertEquals('posted', $entry->status);
         $this->assertEquals(345.0, round((float) $entry->lines->sum('debit'), 4));
         $this->assertEquals(345.0, round((float) $entry->lines->sum('credit'), 4));
+    }
+
+    public function test_purchase_with_shipping_and_header_discount_then_partial_return_keeps_1140_matching_stock_balances(): void
+    {
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+        ]);
+
+        // Purchase 10 units @ 100 = 1000, shipping = 120, header discount = 20 => net overhead = +100 => landed_unit_cost = 110
+        $po = $this->purchaseService->create([
+            'contact_id'       => $this->supplier->id,
+            'branch_id'        => $this->branch->id,
+            'warehouse_id'     => $this->warehouse->id,
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'shipping_charges' => 120,
+            'discount_type'    => 'fixed',
+            'discount_rate'    => 20,
+            'lines'            => [
+                [
+                    'product_id'   => $product->id,
+                    'quantity'     => 10,
+                    'unit_id'      => $this->unit->id,
+                    'unit_cost'    => 100,
+                    'tax_amount'   => 150,
+                    'total_amount' => 1150,
+                ],
+            ],
+        ]);
+        $this->purchaseService->receive($po);
+        $poLine = $po->lines->first();
+
+        // Partial return: 3 units (returned at landed_unit_cost = 110)
+        $this->purchaseService->createReturn([
+            'original_purchase_id' => $po->id,
+            'contact_id'           => $this->supplier->id,
+            'branch_id'            => $this->branch->id,
+            'warehouse_id'         => $this->warehouse->id,
+            'fiscal_year_id'       => $this->fiscalYear->id,
+            'date'                 => now()->toDateString(),
+            'lines'                => [
+                [
+                    'original_line_id' => $poLine->id,
+                    'product_id'       => $product->id,
+                    'quantity'         => 3,
+                    'unit_cost'        => 100,
+                    'tax_amount'       => 45,
+                    'total_amount'     => 345,
+                ],
+            ],
+        ]);
+
+        $invAcc    = \App\Models\Account::where('code', \App\Support\AccountCodes::INVENTORY)->firstOrFail();
+        $glInv     = app(\App\Services\JournalService::class)->accountBalance($invAcc);
+        $stockVal  = (float) \App\Models\StockBalance::all()->sum(
+            fn ($b) => round((float) $b->quantity * (float) $b->avg_cost, 4)
+        );
+
+        $this->assertEquals(770.0, round($stockVal, 2)); // 7 units * 110
+        $this->assertEquals(round($stockVal, 2), round($glInv, 2));
+    }
+
+    public function test_cash_sale_217_then_full_cash_return_results_in_zero_ar_and_zero_cash(): void
+    {
+        $cashAccount = \App\Models\Account::where('code', \App\Support\AccountCodes::CASH)->firstOrFail();
+        $arAccount   = \App\Models\Account::where('code', \App\Support\AccountCodes::AR)->firstOrFail();
+        $cashMethod  = \App\Models\PaymentMethod::create([
+            'name'       => 'نقدي',
+            'type'       => 'cash',
+            'account_id' => $cashAccount->id,
+            'is_active'  => true,
+        ]);
+
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+            'cost_price'    => 60,
+            'selling_price' => 100,
+        ]);
+
+        $this->stockService->recordIn(
+            productId:     $product->id,
+            variationId:   null,
+            warehouseId:   $this->warehouse->id,
+            quantity:      10,
+            unitCost:      60,
+            movementType:  'opening_stock',
+            referenceType: 'OpeningStock',
+            referenceId:   1,
+            fiscalYearId:  $this->fiscalYear->id,
+            createdBy:     $this->user->id,
+        );
+
+        // Cash sale: 200 - 20 discount + 10 shipping + 27 tax = 217
+        $sale = $this->saleService->create([
+            'contact_id'      => $this->customer->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'date'            => now()->toDateString(),
+            'discount_type'   => 'fixed',
+            'discount_value'  => 20,
+            'shipping_amount' => 10,
+            'lines'           => [
+                [
+                    'product_id'   => $product->id,
+                    'quantity'     => 2,
+                    'unit_id'      => $this->unit->id,
+                    'unit_price'   => 100,
+                    'tax_amount'   => 27,
+                    'total_amount' => 227,
+                ],
+            ],
+            'payments' => [
+                [
+                    'date'              => now()->toDateString(),
+                    'amount'            => 217,
+                    'payment_method_id' => $cashMethod->id,
+                ],
+            ],
+        ]);
+
+        $saleLine = $sale->lines->first();
+
+        // Full cash return = 217
+        $this->saleService->createReturn([
+            'original_sale_id' => $sale->id,
+            'contact_id'       => $this->customer->id,
+            'branch_id'        => $this->branch->id,
+            'warehouse_id'     => $this->warehouse->id,
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'refund_method'    => 'cash',
+            'lines'            => [
+                [
+                    'original_line_id' => $saleLine->id,
+                    'product_id'       => $product->id,
+                    'quantity'         => 2,
+                    'unit_id'          => $this->unit->id,
+                    'unit_price'       => 100,
+                    'tax_amount'       => 27,
+                    'total_amount'     => 217,
+                ],
+            ],
+        ]);
+
+        $journalService = app(\App\Services\JournalService::class);
+        $this->assertEquals(0.0, round($journalService->accountBalance($arAccount), 4));
+        $this->assertEquals(0.0, round($journalService->accountBalance($cashAccount), 4));
     }
 }

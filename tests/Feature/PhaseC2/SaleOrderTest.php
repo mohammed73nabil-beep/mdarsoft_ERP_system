@@ -392,6 +392,7 @@ class SaleOrderTest extends TestCase
             'contact_id'       => $this->customer->id,
             'branch_id'        => $this->branch->id,
             'warehouse_id'     => $this->warehouse->id,
+            'refund_method'    => 'credit',
             'lines'            => [
                 [
                     'original_line_id' => $line->id,
@@ -452,6 +453,7 @@ class SaleOrderTest extends TestCase
             'contact_id'       => $this->customer->id,
             'branch_id'        => $this->branch->id,
             'warehouse_id'     => $this->warehouse->id,
+            'refund_method'    => 'credit',
             'lines'            => [
                 [
                     'original_line_id' => $line->id,

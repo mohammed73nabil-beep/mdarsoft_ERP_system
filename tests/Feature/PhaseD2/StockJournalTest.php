@@ -199,4 +199,48 @@ class StockJournalTest extends TestCase
         $this->assertEquals(150.0, round((float) $entry->lines->sum('debit'), 4));
         $this->assertEquals(150.0, round((float) $entry->lines->sum('credit'), 4));
     }
+
+    public function test_receiving_and_delivery_vouchers_do_not_post_journal_entries_when_disabled(): void
+    {
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+        ]);
+
+        $voucher = StockAdjustment::create([
+            'adjustment_number' => 'RCV-001',
+            'branch_id'         => $this->branch->id,
+            'warehouse_id'      => $this->warehouse->id,
+            'fiscal_year_id'    => $this->fiscalYear->id,
+            'date'              => now()->toDateString(),
+            'type'              => 'receiving_voucher',
+            'status'            => 'draft',
+            'created_by'        => $this->user->id,
+        ]);
+
+        StockAdjustmentLine::create([
+            'stock_adjustment_id' => $voucher->id,
+            'product_id'          => $product->id,
+            'system_quantity'     => 0,
+            'physical_quantity'   => 5,
+            'adjusted_quantity'   => 5,
+            'direction'           => 'in',
+            'unit_cost'           => 40,
+        ]);
+
+        app(StockAdjustmentService::class)->post($voucher);
+
+        $this->assertEquals(
+            0,
+            JournalEntry::where('journalable_type', 'StockAdjustment')
+                ->where('journalable_id', $voucher->id)
+                ->count()
+        );
+    }
+
+    public function test_inventory_count_gain_and_loss_accounts_are_seeded(): void
+    {
+        $this->assertDatabaseHas('accounts', ['code' => '4210', 'type' => 'revenue', 'is_header' => false]);
+        $this->assertDatabaseHas('accounts', ['code' => '5310', 'type' => 'expense', 'is_header' => false]);
+    }
 }

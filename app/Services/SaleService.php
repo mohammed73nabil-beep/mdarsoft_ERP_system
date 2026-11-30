@@ -660,6 +660,19 @@ class SaleService
                     'reference_id'   => $return->id,
                     'description'    => "مرتجع مبيعات رقم {$return->return_number} لفاتورة المبيعات رقم {$originalOrder->order_number}",
                 ]);
+
+                if ($return->refund_method === 'cash' && (float) $return->total_amount > 0) {
+                    ContactLedgerEntry::create([
+                        'contact_id'     => $return->contact_id,
+                        'fiscal_year_id' => $return->fiscal_year_id,
+                        'date'           => $return->date,
+                        'debit'          => $return->total_amount,
+                        'credit'         => 0,
+                        'reference_type' => 'SaleReturnRefund',
+                        'reference_id'   => $return->id,
+                        'description'    => "استرداد نقدي لمرتجع مبيعات رقم {$return->return_number}",
+                    ]);
+                }
             }
 
             // Phase D2: post sale return journal entries

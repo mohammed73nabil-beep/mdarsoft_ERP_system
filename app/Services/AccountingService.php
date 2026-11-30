@@ -388,6 +388,39 @@ class AccountingService
                 lines:           $cogsLines,
             );
         }
+
+        // ── Entry 3: Cash Refund (when refund_method === 'cash') ──────
+        $refundAmount = round((float) $return->total_amount, 4);
+        if ($return->refund_method === 'cash' && $refundAmount > 0) {
+            $cashAcc = $this->resolveAccount(AccountCodes::CASH);
+            $refundLines = [
+                [
+                    'account_id'  => $arAccount->id,
+                    'debit'       => $refundAmount,
+                    'credit'      => 0,
+                    'description' => "استرداد نقدي لمرتجع – {$return->return_number}",
+                    'contact_id'  => $contactId,
+                ],
+                [
+                    'account_id'  => $cashAcc->id,
+                    'debit'       => 0,
+                    'credit'      => $refundAmount,
+                    'description' => "صرف نقدي لمرتجع مبيعات – {$return->return_number}",
+                    'contact_id'  => $contactId,
+                ],
+            ];
+
+            $this->findOrCreateAndPost(
+                journalableType: 'SaleReturn',
+                journalableId:   $return->id,
+                subtype:         'sale_return_refund',
+                branchId:        $branchId,
+                fiscalYearId:    $fiscalYearId,
+                date:            $date,
+                description:     "استرداد نقدي مرتجع مبيعات – {$return->return_number}",
+                lines:           $refundLines,
+            );
+        }
     }
 
     // ──────────────────────────────────────────────────────────────
@@ -400,7 +433,7 @@ class AccountingService
      */
     public function postPurchaseReturn(PurchaseReturn $return): void
     {
-        $return->loadMissing(['lines.product']);
+        $return->loadMissing(['lines.product', 'lines.originalLine']);
 
         $branchId     = $return->branch_id;
         $fiscalYearId = $return->fiscal_year_id;
@@ -408,12 +441,13 @@ class AccountingService
         $contactId    = $return->contact_id ?? null;
 
         $apAccount = $this->resolveAccount(AccountCodes::AP);
+        $apDebit   = round((float) $return->total_amount, 4);
         $lines     = [];
 
         // AP debit = total return amount
         $lines[] = [
             'account_id' => $apAccount->id,
-            'debit'      => round((float) $return->total_amount, 4),
+            'debit'      => $apDebit,
             'credit'     => 0,
             'description' => "مرتجع مشتريات – {$return->return_number}",
             'contact_id' => $contactId,
@@ -430,8 +464,28 @@ class AccountingService
             ];
         }
 
+        // Use exact stock movement cost (landed_unit_cost / serial cost) so 1140 matches stock_balances
+        $movementsByProduct = \App\Models\StockMovement::where('reference_type', 'PurchaseReturn')
+            ->where('reference_id', $return->id)
+            ->get()
+            ->groupBy('product_id');
+
+        $totalInvCredit = 0.0;
+        $seenProducts   = [];
+
         foreach ($return->lines as $line) {
-            $cost = round((float) $line->unit_cost * (float) $line->quantity, 4);
+            if (isset($movementsByProduct[$line->product_id]) && !isset($seenProducts[$line->product_id])) {
+                $seenProducts[$line->product_id] = true;
+                $cost = round((float) $movementsByProduct[$line->product_id]->sum(
+                    fn ($m) => (float) $m->quantity * (float) $m->unit_cost
+                ), 4);
+            } elseif (isset($movementsByProduct[$line->product_id])) {
+                $cost = 0.0; // Already summed for this product
+            } else {
+                $unitCost = (float) ($line->originalLine?->landed_unit_cost ?? $line->unit_cost);
+                $cost = round($unitCost * (float) $line->quantity, 4);
+            }
+
             if ($cost <= 0) {
                 continue;
             }
@@ -446,6 +500,32 @@ class AccountingService
                 'credit'     => $cost,
                 'description' => "تخفيض مخزون – مرتجع مشتريات {$return->return_number}",
             ];
+            $totalInvCredit += $cost;
+        }
+
+        // If AP debit differs from (Inventory landed cost + Input VAT) due to shipping/discount allocation,
+        // record the variance so the entry stays balanced and 1140 remains exact.
+        $variance = round($apDebit - ($totalInvCredit + $taxAmount), 4);
+        if (abs($variance) >= 0.0001) {
+            if ($variance < 0) {
+                // Inventory credit > AP debit (e.g. shipping absorbed into landed cost): debit COGS
+                $cogsAcc = $this->resolveAccount(AccountCodes::COGS);
+                $lines[] = [
+                    'account_id'  => $cogsAcc->id,
+                    'debit'       => abs($variance),
+                    'credit'      => 0,
+                    'description' => "فرق تكلفة شحن/خصم مرتجع مشتريات – {$return->return_number}",
+                ];
+            } else {
+                // AP debit > Inventory credit: credit Other Revenue
+                $otherRevAcc = $this->resolveAccount(AccountCodes::OTHER_REVENUE);
+                $lines[] = [
+                    'account_id'  => $otherRevAcc->id,
+                    'debit'       => 0,
+                    'credit'      => $variance,
+                    'description' => "فرق تكلفة مرتجع مشتريات – {$return->return_number}",
+                ];
+            }
         }
 
         $this->findOrCreateAndPost(
@@ -471,6 +551,13 @@ class AccountingService
      */
     public function postStockAdjustment(StockAdjustment $adjustment): void
     {
+        // Explicitly disable journal posting for receiving_voucher and delivery_voucher
+        // until offsetting accounts are approved (see config/accounting.php).
+        if (in_array($adjustment->type, ['receiving_voucher', 'delivery_voucher'], true)
+            && !config('accounting.post_voucher_adjustments', false)) {
+            return;
+        }
+
         $adjustment->loadMissing(['lines.product']);
 
         $branchId     = $adjustment->branch_id;
@@ -781,7 +868,8 @@ class AccountingService
 
     /**
      * Resolve the cash/bank/network account for a payment record.
-     * Priority: treasury.account_id → bank_account.account_id → payment_method.account_id → CASH fallback
+     * Priority: treasury.account_id → bank_account.account_id → payment_method.account_id
+     * Throws MissingAccountException if none is linked (no silent 1111 fallback).
      */
     private function resolveCashBankAccount(object $payment): int
     {
@@ -794,8 +882,10 @@ class AccountingService
         if ($payment->payment_method_id && $payment->paymentMethod?->account_id) {
             return (int) $payment->paymentMethod->account_id;
         }
-        // Final fallback: system cash account
-        return $this->resolveAccount(AccountCodes::CASH)->id;
+
+        throw new MissingAccountException(
+            'وسيلة الدفع / الخزينة / البنك غير مربوطة بحساب محاسبي. يرجى ربطها بحساب في دليل الحسابات قبل تسجيل الدفعة.'
+        );
     }
 
     /**
