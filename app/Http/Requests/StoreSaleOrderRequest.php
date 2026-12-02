@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreSaleOrderRequest extends FormRequest
 {
@@ -14,7 +15,13 @@ class StoreSaleOrderRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'contact_id'          => ['nullable', 'exists:contacts,id'],
+            'contact_id'          => [
+                'nullable',
+                Rule::exists('contacts', 'id')
+                    ->whereNull('deleted_at')
+                    ->where('is_active', true)
+                    ->whereIn('type', ['customer', 'both']),
+            ],
             'branch_id'           => ['required', 'exists:branches,id'],
             'warehouse_id'        => ['required', 'exists:warehouses,id'],
             'date'                => ['required', 'date'],

@@ -223,6 +223,35 @@ class SaleService
                 throw new InvalidArgumentException('خصم الفاتورة لا يمكن أن يكون سالباً.');
             }
 
+            // Recalculate line taxes on net AFTER header discount (proportional allocation)
+            if ($headerDiscountAmount > 0 && $subtotal > 0) {
+                $allocatedDisc = 0.0;
+                $lineCount = $processedLines->count();
+                $processedLines = $processedLines->values()->map(function ($line, $idx) use ($headerDiscountAmount, $subtotal, &$allocatedDisc, $lineCount) {
+                    $lineSub = (float) $line['subtotal'];
+                    if ($idx === $lineCount - 1) {
+                        $share = round($headerDiscountAmount - $allocatedDisc, 4);
+                    } else {
+                        $share = round($headerDiscountAmount * ($lineSub / $subtotal), 4);
+                        $allocatedDisc += $share;
+                    }
+                    $taxableNet = max(0, $lineSub - $share);
+                    $productForTax = Product::with('tax')->find($line['product_id']);
+                    $taxRate = (float) ($productForTax?->tax?->rate ?? 0);
+                    if ($productForTax && $productForTax->tax_id && $taxRate > 0) {
+                        $newTax = round($taxableNet * $taxRate / 100, 2, PHP_ROUND_HALF_UP);
+                    } elseif ($lineSub > 0 && (float) $line['tax_amount'] > 0) {
+                        $newTax = round((float) $line['tax_amount'] * ($taxableNet / $lineSub), 2, PHP_ROUND_HALF_UP);
+                    } else {
+                        $newTax = 0.0;
+                    }
+                    $line['tax_amount']   = $newTax;
+                    $line['total_amount'] = round($lineSub + $newTax, 4);
+                    return $line;
+                });
+                $linesTaxAmount = $processedLines->sum('tax_amount');
+            }
+
             $shippingAmt = (float) ($data['shipping_amount'] ?? 0);
             if ($shippingAmt < 0) {
                 throw new InvalidArgumentException('قيمة الشحن لا يمكن أن تكون سالبة.');

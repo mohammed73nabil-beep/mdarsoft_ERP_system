@@ -1020,7 +1020,7 @@ export default function PosScreen({
                 name: quickCustomerForm.name?.trim(),
                 phone: quickCustomerForm.phone?.trim() || null,
                 tax_number: quickCustomerForm.tax_number?.trim() || null,
-                credit_limit: quickCustomerForm.credit_limit ? Number(quickCustomerForm.credit_limit) : null,
+                credit_limit: quickCustomerForm.credit_limit ? Number(quickCustomerForm.credit_limit) : 0,
             };
 
             const res = await fetch('/contacts/customers', {

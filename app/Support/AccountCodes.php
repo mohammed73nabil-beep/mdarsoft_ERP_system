@@ -29,12 +29,17 @@ final class AccountCodes
     // Revenue (الإيرادات)
     public const SALES_REVENUE    = '4100'; // إيرادات المبيعات
     public const OTHER_REVENUE    = '4200'; // إيرادات أخرى
+    public const INVENTORY_GAIN   = '4210'; // مكاسب جرد المخزون
+    public const CASH_OVERAGE     = '4220'; // زيادة الصندوق
 
     // Expenses (المصروفات)
-    public const COGS             = '5100'; // تكلفة البضاعة المباعة
-    public const DAMAGED_LOSS     = '5300'; // خسارة مخزون تالف/جرد
-    public const BOUNCED_CHECK    = '5400'; // مصروف شيكات مرتجعة
-    public const ROUNDING_DIFF    = '5500'; // فروق التقريب
+    public const COGS                  = '5100'; // تكلفة البضاعة المباعة
+    public const PURCHASE_COST_VARIANCE= '5120'; // فروقات تكلفة المشتريات
+    public const DAMAGED_LOSS          = '5300'; // خسارة مخزون تالف/جرد
+    public const INVENTORY_LOSS        = '5310'; // خسائر جرد المخزون
+    public const CASH_SHORTAGE         = '5320'; // عجز الصندوق
+    public const BOUNCED_CHECK         = '5400'; // مصروف شيكات مرتجعة
+    public const ROUNDING_DIFF         = '5500'; // فروق التقريب
 
     private function __construct()
     {

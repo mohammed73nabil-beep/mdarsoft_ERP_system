@@ -64,9 +64,38 @@ class HandleInertiaRequests extends Middleware
             );
         }
 
+        $company = null;
+        $activeFiscalYear = null;
+        $userBranch = null;
+
+        if ($user) {
+            $company = \App\Models\Business::query()->first(['id', 'name', 'name_en']);
+            $activeFiscalYear = \App\Models\FiscalYear::query()
+                ->where('status', 'open')
+                ->latest('id')
+                ->first(['id', 'name', 'start_date', 'end_date']);
+            if ($user->branch_id) {
+                $userBranch = \App\Models\Branch::query()->find($user->branch_id, ['id', 'name']);
+            }
+        }
+
         return [
             ...parent::share($request),
             'csrf_token' => csrf_token(),
+            'company' => $company ? [
+                'id'   => $company->id,
+                'name' => $company->name,
+            ] : null,
+            'activeFiscalYear' => $activeFiscalYear ? [
+                'id'         => $activeFiscalYear->id,
+                'name'       => $activeFiscalYear->name,
+                'start_date' => $activeFiscalYear->start_date?->format('Y-m-d'),
+                'end_date'   => $activeFiscalYear->end_date?->format('Y-m-d'),
+            ] : null,
+            'activeBranch' => $userBranch ? [
+                'id'   => $userBranch->id,
+                'name' => $userBranch->name,
+            ] : null,
             'auth' => [
                 'user' => $user ? [
                     'id' => $user->id,

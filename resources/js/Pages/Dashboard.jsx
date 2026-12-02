@@ -1,273 +1,186 @@
-import React from 'react';
-import { Head, Link } from '@inertiajs/react';
+import React, { useState } from 'react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import AppLayout from '../Layouts/AppLayout';
-import {
-    TrendingUp,
-    TrendingDown,
-    DollarSign,
-    Wallet,
-    ArrowUpRight,
-    ArrowDownLeft,
-    Clock,
-    FileText,
-    Users,
-    ShoppingCart,
-    ShoppingBag,
-    Warehouse,
-    Package,
-    BookOpen,
-    Calculator,
-    AlertCircle,
-    ChevronLeft,
-    PlusCircle
-} from 'lucide-react';
+import ContextFilterBar from '@/Components/Dashboard/ContextFilterBar';
+import QuickActionsStrip from '@/Components/Dashboard/QuickActionsStrip';
+import KpiCardsGrid from '@/Components/Dashboard/KpiCardsGrid';
+import SalesPurchasesChart from '@/Components/Dashboard/SalesPurchasesChart';
+import BranchSalesChart from '@/Components/Dashboard/BranchSalesChart';
+import DuesTabsCard from '@/Components/Dashboard/DuesTabsCard';
+import AlertsTabsCard from '@/Components/Dashboard/AlertsTabsCard';
+import PendingOperationsSection from '@/Components/Dashboard/PendingOperationsSection';
+import DashboardSkeleton from '@/Components/Dashboard/DashboardSkeleton';
+import DashboardErrorBoundary from '@/Components/Dashboard/DashboardErrorBoundary';
+import { Warehouse, Wallet } from 'lucide-react';
 
-export default function Dashboard({ stats = null, recentAccounts = null, modules = [], abilities = {} }) {
-    const iconMap = {
-        sales: ShoppingCart,
-        purchases: ShoppingBag,
-        inventory: Warehouse,
-        accounts: BookOpen,
-        accounting: Calculator,
-        products: Package,
+export default function Dashboard({
+    stats = null,
+    operationalStats = null,
+    recentAccounts = null,
+    charts = null,
+    dues = {},
+    alerts = {},
+    pending = {},
+    modules = [],
+    quickActions = [],
+    branches = [],
+    filters = {},
+    meta = {},
+    abilities = {},
+}) {
+    const { auth, company } = usePage().props;
+    const [isRefreshing, setIsRefreshing] = useState(false);
+
+    const handleFilterChange = (patch) => {
+        const nextFilters = {
+            period: patch.period ?? filters?.period ?? 'month',
+            branch_id: patch.branch_id !== undefined ? patch.branch_id : (filters?.branch_id ?? ''),
+        };
+
+        if (nextFilters.period === 'custom') {
+            nextFilters.date_from = patch.date_from ?? filters?.date_from;
+            nextFilters.date_to = patch.date_to ?? filters?.date_to;
+        }
+
+        setIsRefreshing(true);
+        router.get('/', nextFilters, {
+            preserveState: true,
+            preserveScroll: true,
+            onFinish: () => setIsRefreshing(false),
+        });
     };
 
-    const kpis = stats;
+    const handleRefresh = () => {
+        setIsRefreshing(true);
+        router.get(
+            '/',
+            { ...filters, refresh: 1 },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                onFinish: () => setIsRefreshing(false),
+            }
+        );
+    };
+
+    const showAnalytics = Boolean(charts && (abilities?.view_sales || abilities?.view_purchases));
+    const showDuesCard = Boolean(abilities?.view_sales || abilities?.view_purchases);
+    const showAlertsCard = Boolean(abilities?.view_inventory || abilities?.view_visits);
 
     return (
         <AppLayout title="لوحة التحكم الرئيسية">
             <Head title="الرئيسية" />
 
-            {/* ترويسة الصفحة مع التاريخ وأزرار الإجراءات السريعة */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-                <div>
-                    <h2 className="text-xl font-black text-slate-800 flex items-center gap-2">
-                        <span>لوحة التحكم ومؤشرات الأداء المحاسبي</span>
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-1">
-                        نظرة شاملة ومباشرة على الوضع المالي، الحسابات، والعمليات التشغيلية للنظام
-                    </p>
-                </div>
+            {/* 1. شريط السياق والفلاتر التنفيذية */}
+            <ContextFilterBar
+                user={auth?.user}
+                company={company}
+                meta={meta}
+                branches={branches}
+                filters={filters}
+                abilities={abilities}
+                isRefreshing={isRefreshing}
+                onFilterChange={handleFilterChange}
+                onRefresh={handleRefresh}
+            />
 
-                <div className="flex items-center gap-2.5 flex-wrap">
-                    {abilities?.create_journal && (
-                        <Link
-                            href="/accounting"
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-bold text-xs shadow-sm hover:shadow transition"
-                        >
-                            <PlusCircle size={16} />
-                            <span>إضافة قيد يومي</span>
-                        </Link>
-                    )}
-                    {abilities?.view_accounts && (
-                        <Link
-                            href="/accounts"
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs shadow-2xs transition"
-                        >
-                            <BookOpen size={16} className="text-[#1E6CB6]" />
-                            <span>دليل الحسابات</span>
-                        </Link>
-                    )}
-                </div>
-            </div>
+            {/* 2. الاختصارات السريعة المرشحة بالصلاحيات */}
+            <QuickActionsStrip actions={quickActions} />
 
-            {/* بطاقات المؤشرات المالية الرئيسية (Financial KPI Cards) */}
-            {abilities?.view_finance && kpis && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                {/* الإيرادات */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition group">
-                    <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-bold text-slate-500">إجمالي الإيرادات</span>
-                        <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
-                            <TrendingUp size={18} />
-                        </div>
-                    </div>
-                    <div className="text-2xl font-black text-slate-800 tracking-tight">
-                        {kpis.totalRevenue} <span className="text-xs font-bold text-slate-400">ر.س</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-2.5 text-xs font-semibold text-emerald-600">
-                        <span>إجمالي المبيعات المرحلة</span>
-                    </div>
-                </div>
+            {/* 3. المؤشرات والأقسام التحليلية */}
+            {isRefreshing ? (
+                <DashboardSkeleton />
+            ) : (
+                <>
+                    <DashboardErrorBoundary fallbackMessage="تعذر تحميل بطاقات المؤشرات الرئيسية.">
+                        <KpiCardsGrid
+                            stats={stats}
+                            operationalStats={operationalStats}
+                            abilities={abilities}
+                        />
+                    </DashboardErrorBoundary>
 
-                {/* المصروفات */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition group">
-                    <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-bold text-slate-500">إجمالي المصروفات</span>
-                        <div className="p-2.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
-                            <TrendingDown size={18} />
-                        </div>
-                    </div>
-                    <div className="text-2xl font-black text-slate-800 tracking-tight">
-                        {kpis.totalExpenses} <span className="text-xs font-bold text-slate-400">ر.س</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-2.5 text-xs font-semibold text-rose-600">
-                        <span>إجمالي المصروفات التشغيلية</span>
-                    </div>
-                </div>
-
-                {/* صافي الربح */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition group">
-                    <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-bold text-slate-500">صافي الربح التقديري</span>
-                        <div className="p-2.5 rounded-xl bg-blue-50 text-[#1E6CB6] border border-blue-100">
-                            <DollarSign size={18} />
-                        </div>
-                    </div>
-                    <div className="text-2xl font-black text-slate-800 tracking-tight">
-                        {kpis.netProfit} <span className="text-xs font-bold text-slate-400">ر.س</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-2.5 text-xs font-semibold text-[#1E6CB6]">
-                        <span>الإيرادات - المصروفات</span>
-                    </div>
-                </div>
-
-                {/* النقدية وما في حكمها */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition group">
-                    <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-bold text-slate-500">رصيد النقدية والبنوك</span>
-                        <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
-                            <Wallet size={18} />
-                        </div>
-                    </div>
-                    <div className="text-2xl font-black text-slate-800 tracking-tight">
-                        {kpis.cashBankBalance} <span className="text-xs font-bold text-slate-400">ر.س</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-2.5 text-xs font-semibold text-amber-600">
-                        <span>الخزينة + الحسابات البنكية</span>
-                    </div>
-                </div>
-            </div>
-            )}
-
-            {/* شبكة أقسام النظام للوصول السريع */}
-            {modules.length > 0 && (
-            <div className="mb-6">
-                <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                        <div className="w-2.5 h-2.5 rounded-full bg-[#1E6CB6]"></div>
-                        <span>الموديولات التشغيلية (الوصول السريع)</span>
-                    </h3>
-                    <span className="text-xs text-slate-500 font-semibold">{modules.length} موديول متاح</span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                    {modules.map((mod) => {
-                        const Icon = iconMap[mod.key] || Package;
-                        return (
-                            <Link
-                                key={mod.key}
-                                href={mod.link}
-                                className="group p-4 rounded-2xl bg-white border border-slate-200/80 hover:border-[#1E6CB6]/50 hover:shadow-md transition flex flex-col items-center text-center shadow-2xs"
-                            >
-                                <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${mod.color} flex items-center justify-center text-white mb-2.5 shadow-sm group-hover:scale-105 transition duration-200`}>
-                                    <Icon size={20} />
-                                </div>
-                                <span className="text-xs font-bold text-slate-700 group-hover:text-[#1E6CB6] transition">{mod.title}</span>
-                            </Link>
-                        );
-                    })}
-                </div>
-            </div>
-            )}
-
-            {/* قسم تفاصيل الحسابات وحالة النظام */}
-            {abilities?.view_accounts && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* بطاقة الحسابات */}
-                <div className="lg:col-span-2 bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-2xs">
-                    <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
-                        <div>
-                            <h3 className="text-sm font-bold text-slate-800">دليل الحسابات النشطة</h3>
-                            <p className="text-xs text-slate-500 mt-0.5">الحسابات المعرفة في شجرة الحسابات</p>
-                        </div>
-                        <Link href="/accounts" className="text-xs font-bold text-[#1E6CB6] hover:text-[#15528A] flex items-center gap-1 transition">
-                            <span>عرض الدليل كاملاً</span>
-                            <ChevronLeft size={14} />
-                        </Link>
-                    </div>
-
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-right text-xs">
-                            <thead className="bg-slate-50 text-slate-600 uppercase font-bold border-y border-slate-200">
-                                <tr>
-                                    <th className="py-3 px-4">كود الحساب</th>
-                                    <th className="py-3 px-4">اسم الحساب</th>
-                                    <th className="py-3 px-4">النوع</th>
-                                    <th className="py-3 px-4">طبيعة الحساب</th>
-                                    <th className="py-3 px-4 text-left">الحالة</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                                {(recentAccounts || []).map((acc) => (
-                                    <tr key={acc.id} className="hover:bg-slate-50/80 transition">
-                                        <td className="py-3 px-4 font-mono font-bold text-[#1E6CB6]">{acc.code}</td>
-                                        <td className="py-3 px-4 font-bold text-slate-800">{acc.name || acc.name_ar}</td>
-                                        <td className="py-3 px-4">
-                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                                                {acc.type === 'asset' && 'أصول'}
-                                                {acc.type === 'liability' && 'خصوم'}
-                                                {acc.type === 'equity' && 'حقوق ملكية'}
-                                                {acc.type === 'revenue' && 'إيرادات'}
-                                                {acc.type === 'expense' && 'مصروفات'}
-                                            </span>
-                                        </td>
-                                        <td className="py-3 px-4">
-                                            <span className={`text-xs font-bold ${acc.nature === 'debit' ? 'text-emerald-600' : 'text-[#1E6CB6]'}`}>
-                                                {acc.nature === 'debit' ? 'مدين' : 'دائن'}
-                                            </span>
-                                        </td>
-                                        <td className="py-3 px-4 text-left">
-                                            <span className="px-2 py-0.5 rounded-md text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 font-bold">نشط</span>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                {/* بطاقة التنبيهات وإرشادات العمل المحاسبي */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-2xs flex flex-col justify-between">
-                    <div>
-                        <h3 className="text-sm font-bold text-slate-800 mb-1 flex items-center gap-2">
-                            <AlertCircle size={18} className="text-amber-500" />
-                            <span>تنبيهات وتوجيهات محاسبية</span>
-                        </h3>
-                        <p className="text-xs text-slate-500 mb-4">
-                            متابعة دقة البيانات وسلامة القيود المحاسبية
-                        </p>
-
-                        <div className="space-y-3">
-                            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
-                                <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0"></div>
-                                <div>
-                                    <h4 className="text-xs font-bold text-slate-800">دليل الحسابات المعتمد</h4>
-                                    <p className="text-xs text-slate-500 mt-0.5">تم تهيئة شجرة الحسابات الخماسية المعتمدة وفق وثيقة التصميم v3.</p>
-                                </div>
+                    {/* شريط المركز المالي للمخزون والذمم المفتوحة (للمصرح لهم بالتمويل والتكلفة فقط) */}
+                    {abilities?.view_finance && stats && (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6 text-sm" dir="rtl">
+                            <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between shadow-2xs">
+                                <span className="font-bold text-slate-600">فواتير عملاء مفتوحة (شامل الضريبة):</span>
+                                <span className="font-black text-amber-700 tabular-nums">{stats.totalSalesDue} ر.س</span>
                             </div>
-
-                            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
-                                <div className="w-2.5 h-2.5 rounded-full bg-[#1E6CB6] mt-1 shrink-0"></div>
-                                <div>
-                                    <h4 className="text-xs font-bold text-slate-800">الضريبة المضافة والزكاة</h4>
-                                    <p className="text-xs text-slate-500 mt-0.5">تم تجهيز ضريبة القيمة المضافة 15% وحسابات المدخلات والمخرجات.</p>
+                            <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between shadow-2xs">
+                                <span className="font-bold text-slate-600">فواتير موردين مستحقة (المستلمة):</span>
+                                <span className="font-black text-rose-700 tabular-nums">{stats.totalPurchasesDue} ر.س</span>
+                            </div>
+                            {abilities?.view_cost && stats.stockValuation !== null ? (
+                                <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between shadow-2xs">
+                                    <span className="font-bold text-slate-600 inline-flex items-center gap-1.5">
+                                        <Warehouse size={16} className="text-[#1E6CB6]" />
+                                        قيمة المخزون بالتكلفة:
+                                    </span>
+                                    <Link href="/inventory/reports/stocktaking-cost" className="font-black text-[#0B1F3A] hover:underline tabular-nums">
+                                        {stats.stockValuation} ر.س
+                                    </Link>
                                 </div>
+                            ) : (
+                                <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between shadow-2xs">
+                                    <span className="font-bold text-slate-600 inline-flex items-center gap-1.5">
+                                        <Wallet size={16} className="text-[#1E6CB6]" />
+                                        القيود المحاسبية المرحلة:
+                                    </span>
+                                    <span className="font-black text-[#0B1F3A] tabular-nums">{stats.totalJournalsCount} قيد</span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* 4. قسم الرسوم البيانية */}
+                    {showAnalytics && (
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-6">
+                            <div className="lg:col-span-8">
+                                <DashboardErrorBoundary fallbackMessage="تعذر تحميل الرسم البياني للمبيعات والمشتريات.">
+                                    <SalesPurchasesChart
+                                        dailySeries={charts?.dailySeries || []}
+                                        monthlySeries={charts?.monthlySeries || []}
+                                        abilities={abilities}
+                                    />
+                                </DashboardErrorBoundary>
+                            </div>
+                            <div className="lg:col-span-4">
+                                <DashboardErrorBoundary fallbackMessage="تعذر تحميل رسم التوزيع.">
+                                    <BranchSalesChart
+                                        distributionType={charts?.distributionType || 'branches'}
+                                        rows={charts?.distribution || []}
+                                    />
+                                </DashboardErrorBoundary>
                             </div>
                         </div>
-                    </div>
+                    )}
 
-                    <div className="mt-6 pt-4 border-t border-slate-100">
-                        <Link
-                            href="/accounts"
-                            className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition"
-                        >
-                            <span>استعراض شجرة الحسابات</span>
-                            <ChevronLeft size={16} />
-                        </Link>
-                    </div>
-                </div>
-            </div>
+                    {/* 5. المستحقات وتنبيهات المخزون والمتابعات */}
+                    {(showDuesCard || showAlertsCard) && (
+                        <div className={`grid grid-cols-1 ${showDuesCard && showAlertsCard ? 'lg:grid-cols-2' : ''} gap-6 mb-6`}>
+                            {showDuesCard && (
+                                <DashboardErrorBoundary fallbackMessage="تعذر تحميل جدول المستحقات.">
+                                    <DuesTabsCard dues={dues} abilities={abilities} />
+                                </DashboardErrorBoundary>
+                            )}
+                            {showAlertsCard && (
+                                <DashboardErrorBoundary fallbackMessage="تعذر تحميل جدول التنبيهات.">
+                                    <AlertsTabsCard alerts={alerts} abilities={abilities} />
+                                </DashboardErrorBoundary>
+                            )}
+                        </div>
+                    )}
+
+                    {/* 6. قائمة العمليات المنتظرة ودليل الحسابات للمصرح لهم */}
+                    <DashboardErrorBoundary fallbackMessage="تعذر تحميل العمليات المنتظرة.">
+                        <PendingOperationsSection
+                            pending={pending}
+                            recentAccounts={recentAccounts}
+                            abilities={abilities}
+                        />
+                    </DashboardErrorBoundary>
+                </>
             )}
         </AppLayout>
     );

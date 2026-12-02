@@ -88,6 +88,7 @@ class ChartOfAccountsSeeder extends Seeder
                     ['code' => '4100', 'name' => 'إيرادات المبيعات', 'name_ar' => 'إيرادات المبيعات', 'name_en' => 'Sales Revenue', 'type' => 'revenue', 'nature' => 'credit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
                     ['code' => '4200', 'name' => 'إيرادات أخرى', 'name_ar' => 'إيرادات أخرى', 'name_en' => 'Other Revenue', 'type' => 'revenue', 'nature' => 'credit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
                     ['code' => '4210', 'name' => 'مكاسب جرد المخزون', 'name_ar' => 'مكاسب جرد المخزون', 'name_en' => 'Inventory Count Gain', 'type' => 'revenue', 'nature' => 'credit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
+                    ['code' => '4220', 'name' => 'زيادة الصندوق', 'name_ar' => 'زيادة الصندوق', 'name_en' => 'Cash Overage', 'type' => 'revenue', 'nature' => 'credit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
                 ]
             ],
 
@@ -97,6 +98,7 @@ class ChartOfAccountsSeeder extends Seeder
                 'type' => 'expense', 'nature' => 'debit', 'level' => 1, 'is_parent' => true, 'is_header' => true, 'is_system' => true,
                 'children' => [
                     ['code' => '5100', 'name' => 'تكلفة البضاعة المباعة (COGS)', 'name_ar' => 'تكلفة البضاعة المباعة', 'name_en' => 'Cost of Goods Sold', 'type' => 'expense', 'nature' => 'debit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
+                    ['code' => '5120', 'name' => 'فروقات تكلفة المشتريات', 'name_ar' => 'فروقات تكلفة المشتريات', 'name_en' => 'Purchase Cost Variance', 'type' => 'expense', 'nature' => 'debit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
                     [
                         'code' => '5200', 'name' => 'مصاريف تشغيلية', 'name_ar' => 'مصاريف تشغيلية', 'name_en' => 'Operating Expenses',
                         'type' => 'expense', 'nature' => 'debit', 'level' => 2, 'is_parent' => true, 'is_header' => true, 'is_system' => false,
@@ -108,6 +110,7 @@ class ChartOfAccountsSeeder extends Seeder
                     ],
                     ['code' => '5300', 'name' => 'خسارة مخزون تالف/جرد', 'name_ar' => 'خسارة مخزون تالف/جرد', 'name_en' => 'Damaged Inventory Loss', 'type' => 'expense', 'nature' => 'debit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
                     ['code' => '5310', 'name' => 'خسائر جرد المخزون', 'name_ar' => 'خسائر جرد المخزون', 'name_en' => 'Inventory Count Loss', 'type' => 'expense', 'nature' => 'debit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
+                    ['code' => '5320', 'name' => 'عجز الصندوق', 'name_ar' => 'عجز الصندوق', 'name_en' => 'Cash Shortage', 'type' => 'expense', 'nature' => 'debit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
                     ['code' => '5400', 'name' => 'مصروف شيكات مرتجعة', 'name_ar' => 'مصروف شيكات مرتجعة', 'name_en' => 'Bounced Checks Expense', 'type' => 'expense', 'nature' => 'debit', 'level' => 2, 'is_parent' => false, 'is_header' => false, 'is_system' => true],
                 ]
             ],

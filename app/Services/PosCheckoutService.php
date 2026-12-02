@@ -95,6 +95,7 @@ class PosCheckoutService
 
         $calculatedSubtotal = 0.0;
         $calculatedTax      = 0.0;
+        $lineTaxMeta        = [];
 
         foreach ($data['lines'] as $line) {
             $product = Product::findOrFail($line['product_id']);
@@ -188,11 +189,19 @@ class PosCheckoutService
             }
 
             if ($taxType === 'inclusive') {
-                $calculatedSubtotal += ($netAfterDisc - $lineTax);
+                $lineSub = $netAfterDisc - $lineTax;
+                $calculatedSubtotal += $lineSub;
             } else {
-                $calculatedSubtotal += $netAfterDisc;
+                $lineSub = $netAfterDisc;
+                $calculatedSubtotal += $lineSub;
             }
             $calculatedTax += $lineTax;
+            $lineTaxMeta[] = [
+                'subtotal' => $lineSub,
+                'tax_id'   => $product->tax_id,
+                'tax_rate' => $taxRate,
+                'tax'      => $lineTax,
+            ];
         }
 
         // احتساب الخصم العام
@@ -227,7 +236,28 @@ class PosCheckoutService
             $headerDiscAmount = (float) $data['discount_amount'];
         }
 
-        $shippingAmt      = (float) ($data['shipping_amount'] ?? 0);
+        $shippingAmt = (float) ($data['shipping_amount'] ?? 0);
+
+        // Recalculate tax on net AFTER header discount (matching SaleService)
+        if ($headerDiscAmount > 0 && $calculatedSubtotal > 0) {
+            $calculatedTax = 0.0;
+            $allocatedDisc = 0.0;
+            $metaCount = count($lineTaxMeta);
+            foreach ($lineTaxMeta as $idx => $meta) {
+                $lineSub = (float) $meta['subtotal'];
+                if ($idx === $metaCount - 1) {
+                    $share = round($headerDiscAmount - $allocatedDisc, 4);
+                } else {
+                    $share = round($headerDiscAmount * ($lineSub / $calculatedSubtotal), 4);
+                    $allocatedDisc += $share;
+                }
+                $taxableNet = max(0, $lineSub - $share);
+                if ($meta['tax_id'] && $meta['tax_rate'] > 0) {
+                    $calculatedTax += round($taxableNet * $meta['tax_rate'] / 100, 2, PHP_ROUND_HALF_UP);
+                }
+            }
+        }
+
         $totalOrderAmount = max(0, $calculatedSubtotal - $headerDiscAmount) + $calculatedTax + $shippingAmt;
 
         // 5. التحقق من المدفوعات والبيع الآجل وحد الائتمان
@@ -272,6 +302,13 @@ class PosCheckoutService
         $unpaidDifference = round($totalOrderAmount - $totalPaidExpected, 4);
         $isCredit         = $unpaidDifference > 0.0001 || !empty($data['is_credit']);
         $contactId        = $data['contact_id'] ?? null;
+
+        if ($contactId) {
+            $selectedContact = Contact::find($contactId);
+            if (! $selectedContact || ! $selectedContact->is_active || ! $selectedContact->isCustomer()) {
+                throw new InvalidArgumentException('العميل المحدد غير نشط أو غير صالح لعمليات البيع.');
+            }
+        }
 
         if ($isCredit) {
             if (! $contactId) {

@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StorePurchaseOrderRequest extends FormRequest
 {
@@ -18,7 +19,13 @@ class StorePurchaseOrderRequest extends FormRequest
             'purchase_request_id'  => ['nullable', 'exists:purchase_requests,id'],
 
             // ── بيانات الرأس ──
-            'contact_id'           => ['required', 'exists:contacts,id'],
+            'contact_id'           => [
+                'required',
+                Rule::exists('contacts', 'id')
+                    ->whereNull('deleted_at')
+                    ->where('is_active', true)
+                    ->whereIn('type', ['supplier', 'both']),
+            ],
             'branch_id'            => ['required', 'exists:branches,id'],
             'warehouse_id'         => ['required', 'exists:warehouses,id'],
             'date'                 => ['required', 'date'],

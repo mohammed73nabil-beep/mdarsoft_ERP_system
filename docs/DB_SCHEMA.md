@@ -351,6 +351,33 @@ contacts
 ├── created_at, updated_at TIMESTAMPS
 ├── deleted_at             TIMESTAMP NULL
 -- INDEX(type, contact_group_id)
+-- INDEX(type, is_active, deleted_at)
+-- INDEX(next_visit_date)
+```
+
+> **حقول إضافية في `contacts` (ADR-53 — مرجعية للاستيراد والمتابعة):** `title`, `middle_name`, `last_name`, `business_name`, `landline`, `address_line_2`, `city`, `state`, `country`, `zip_code`, `dob`, `pay_term_number`, `pay_term_type`, `custom_field1..4`, `next_visit_date`, `next_visit_notes`, `last_visit_date`, `last_visit_branch_id`.
+
+### 3.2.1 جدول `contact_visits` (ADR-53)
+
+```
+contact_visits
+├── id                  BIGINT UNSIGNED PK
+├── contact_id          BIGINT UNSIGNED FK→contacts.id CASCADE DELETE
+├── branch_id           BIGINT UNSIGNED FK→branches.id NULL ON DELETE
+├── representative_id   BIGINT UNSIGNED FK→representatives.id NULL ON DELETE
+├── user_id             BIGINT UNSIGNED FK→users.id NULL ON DELETE
+├── visited             BOOLEAN DEFAULT false
+├── visit_date          DATE NULL
+├── visit_notes         TEXT NULL
+├── next_visit_date     DATE NULL
+├── next_visit_notes    TEXT NULL
+├── follow_up_interval  INT UNSIGNED NULL
+├── follow_up_unit      VARCHAR(20) NULL    -- day|week|month
+├── created_at, updated_at TIMESTAMPS
+-- INDEX(contact_id, visit_date)
+-- INDEX(next_visit_date)
+-- INDEX(branch_id, next_visit_date)
+```
 ```
 
 **الرصيد الافتتاحي (ADR-18):**

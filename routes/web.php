@@ -280,9 +280,15 @@ Route::post('/contacts/customer-groups', [\App\Http\Controllers\ContactGroupCont
 Route::put('/contacts/customer-groups/{group}', [\App\Http\Controllers\ContactGroupController::class, 'update'])->name('contacts.customer_groups.update');
 Route::delete('/contacts/customer-groups/{group}', [\App\Http\Controllers\ContactGroupController::class, 'destroy'])->name('contacts.customer_groups.destroy');
 
-// تقارير واستيراد
-Route::get('/contacts/reports/upcoming-visits', fn () => $renderModule('تقرير الزيارات القادمة', '/contacts/reports/upcoming-visits', 'جهات الاتصال', 'contacts_upcoming_visits_report'));
-Route::get('/contacts/import', fn () => $renderModule('استيراد جهات الاتصال', '/contacts/import', 'جهات الاتصال', 'contacts_import'));
+// تقارير واستيراد جهات التعامل
+Route::get('/contacts/reports/upcoming-visits', [\App\Http\Controllers\ContactVisitController::class, 'index'])->name('contacts.reports.upcoming_visits');
+Route::post('/contacts/{contact}/visits', [\App\Http\Controllers\ContactVisitController::class, 'store'])->name('contacts.visits.store');
+Route::get('/contacts/{contact}/visits', [\App\Http\Controllers\ContactVisitController::class, 'history'])->name('contacts.visits.history');
+
+Route::get('/contacts/import', [\App\Http\Controllers\ContactImportController::class, 'index'])->name('contacts.import.index');
+Route::get('/contacts/import/template', [\App\Http\Controllers\ContactImportController::class, 'downloadTemplate'])->name('contacts.import.template');
+Route::post('/contacts/import/dry-run', [\App\Http\Controllers\ContactImportController::class, 'dryRun'])->name('contacts.import.dry_run');
+Route::post('/contacts/import', [\App\Http\Controllers\ContactImportController::class, 'import'])->name('contacts.import.store');
 
 // ==========================================
 // 7. المنتجات

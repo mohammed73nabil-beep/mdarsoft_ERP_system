@@ -2,17 +2,32 @@
 
 namespace Tests\Feature\PhaseC1;
 
+use App\Models\Account;
+use App\Models\Branch;
 use App\Models\Business;
 use App\Models\Contact;
 use App\Models\ContactGroup;
 use App\Models\ContactLedgerEntry;
 use App\Models\FiscalYear;
+use App\Models\JournalEntry;
+use App\Models\JournalLine;
+use App\Models\PosSession;
+use App\Models\Product;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseRequest;
+use App\Models\Quotation;
 use App\Models\Representative;
+use App\Models\SaleDraft;
+use App\Models\SaleOrder;
+use App\Models\SalePayment;
 use App\Models\SellingPriceGroup;
+use App\Models\StockAdjustment;
 use App\Models\User;
+use App\Models\Warehouse;
+use App\Services\PosCheckoutService;
 use Database\Seeders\PhaseASeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 use Tests\Traits\CreatesAdminUser;
@@ -363,5 +378,463 @@ class ContactScreensTest extends TestCase
             ->assertSessionHas('success');
 
         $this->assertDatabaseMissing('contact_groups', ['id' => $group->id]);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 5. اختبارات الأمان، الصلاحيات، منع التلاعب، وحماية العلاقات والحذف
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public function test_toggle_active_enforces_strict_type_permissions(): void
+    {
+        $noPermUser = $this->createNoPermUser();
+
+        Permission::firstOrCreate(['name' => 'contacts.view', 'guard_name' => 'web']);
+        Permission::firstOrCreate(['name' => 'contacts.customers.view', 'guard_name' => 'web']);
+        Permission::firstOrCreate(['name' => 'contacts.suppliers.view', 'guard_name' => 'web']);
+
+        $viewOnlyUser = User::factory()->create();
+        $viewOnlyUser->givePermissionTo('contacts.view');
+
+        $customerOnlyUser = User::factory()->create();
+        $customerOnlyUser->givePermissionTo('contacts.customers.view');
+
+        $supplierUser = User::factory()->create();
+        $supplierUser->givePermissionTo('contacts.suppliers.view');
+
+        $supplier = Contact::factory()->supplier()->create(['is_active' => true]);
+
+        $this->actingAs($noPermUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
+        $this->actingAs($viewOnlyUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
+        $this->actingAs($customerOnlyUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
+        $this->assertTrue($supplier->fresh()->is_active);
+
+        $this->actingAs($supplierUser)->post("/contacts/{$supplier->id}/toggle-active")->assertSessionHas('success');
+        $this->assertFalse($supplier->fresh()->is_active);
+    }
+
+    public function test_destroy_blocks_view_only_permissions_for_contacts_and_groups(): void
+    {
+        Permission::firstOrCreate(['name' => 'contacts.customers.view', 'guard_name' => 'web']);
+        Permission::firstOrCreate(['name' => 'contacts.customer_groups.view', 'guard_name' => 'web']);
+
+        $customerUser = User::factory()->create();
+        $customerUser->givePermissionTo('contacts.customers.view');
+
+        $groupViewUser = User::factory()->create();
+        $groupViewUser->givePermissionTo('contacts.customer_groups.view');
+
+        $customer = Contact::factory()->customer()->create();
+        $group = ContactGroup::factory()->create(['type' => 'customer']);
+
+        $this->actingAs($customerUser)->delete("/contacts/{$customer->id}")->assertForbidden();
+        $this->assertNull($customer->fresh()->deleted_at);
+
+        $this->actingAs($groupViewUser)->delete("/contacts/customer-groups/{$group->id}")->assertForbidden();
+        $this->assertDatabaseHas('contact_groups', ['id' => $group->id]);
+    }
+
+    public function test_update_contact_prevents_opening_balance_tampering_and_type_narrowing(): void
+    {
+        $admin = $this->createAdminUser();
+
+        $supplier = Contact::factory()->supplier()->create([
+            'opening_balance'      => 1000,
+            'opening_balance_type' => 'credit',
+            'credit_limit'         => 5000,
+        ]);
+
+        // Attempt to tamper with opening_balance on update
+        $this->actingAs($admin)->put("/contacts/suppliers/{$supplier->id}", [
+            'type'                 => 'supplier',
+            'name'                 => $supplier->name,
+            'opening_balance'      => 99999,
+            'opening_balance_type' => 'credit',
+            'credit_limit'         => 5000,
+        ])->assertSessionHasErrors(['opening_balance']);
+
+        $this->assertEquals('1000.0000', $supplier->fresh()->opening_balance);
+
+        // Add a ledger entry and attempt to switch type from supplier to customer
+        ContactLedgerEntry::create([
+            'contact_id'     => $supplier->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => '2026-01-10',
+            'debit'          => 0,
+            'credit'         => 500,
+            'reference_type' => 'purchase_order',
+            'reference_id'   => 10,
+            'description'    => 'فاتورة شراء',
+        ]);
+
+        $this->actingAs($admin)->put("/contacts/suppliers/{$supplier->id}", [
+            'type'         => 'customer',
+            'name'         => $supplier->name,
+            'credit_limit' => 5000,
+        ])->assertSessionHasErrors(['type']);
+
+        $this->assertEquals('supplier', $supplier->fresh()->type);
+
+        // Passing null credit_limit coalesces cleanly to 0
+        $this->actingAs($admin)->put("/contacts/suppliers/{$supplier->id}", [
+            'type'         => 'supplier',
+            'name'         => 'مورد محدث',
+            'credit_limit' => null,
+        ])->assertSessionHas('success');
+
+        $this->assertEquals('مورد محدث', $supplier->fresh()->name);
+        $this->assertEquals('0.0000', $supplier->fresh()->credit_limit);
+    }
+
+    public function test_store_contact_validation_and_soft_delete_code_uniqueness(): void
+    {
+        $admin = $this->createAdminUser();
+
+        // credit_limit: null (as from POS quick-add) is coalesced to 0.0000
+        $this->actingAs($admin)->post('/contacts/customers', [
+            'type'         => 'customer',
+            'name'         => 'عميل سريع POS',
+            'credit_limit' => null,
+        ])->assertSessionHas('success');
+
+        $quickCustomer = Contact::where('name', 'عميل سريع POS')->first();
+        $this->assertNotNull($quickCustomer);
+        $this->assertEquals('0.0000', $quickCustomer->credit_limit);
+        $firstCode = $quickCustomer->code;
+
+        // Incompatible group type is rejected
+        $this->actingAs($admin)->post('/contacts/customers', [
+            'type'             => 'customer',
+            'name'             => 'عميل بمجموعة موردين',
+            'contact_group_id' => $this->supplierGroup->id,
+        ])->assertSessionHasErrors(['contact_group_id']);
+
+        // contacts.view alone cannot create type='both'
+        Permission::firstOrCreate(['name' => 'contacts.view', 'guard_name' => 'web']);
+        $viewOnlyUser = User::factory()->create();
+        $viewOnlyUser->givePermissionTo('contacts.view');
+
+        $this->actingAs($viewOnlyUser)->post('/contacts/customers', [
+            'type' => 'both',
+            'name' => 'جهة مزدوجة غير مصرح بها',
+        ])->assertForbidden();
+
+        // Soft-deleting the first customer and creating another must not collide on auto code
+        $quickCustomer->delete();
+
+        $this->actingAs($admin)->post('/contacts/customers', [
+            'type' => 'customer',
+            'name' => 'عميل جديد بعد الحذف',
+        ])->assertSessionHas('success');
+
+        $secondCustomer = Contact::where('name', 'عميل جديد بعد الحذف')->first();
+        $this->assertNotNull($secondCustomer);
+        $this->assertNotEquals($firstCode, $secondCustomer->code);
+    }
+
+    public function test_delete_protection_covers_all_related_documents_ledger_and_cross_branch_records(): void
+    {
+        $branch1 = Branch::factory()->create();
+        $branch2 = Branch::factory()->create();
+        $admin = $this->createAdminUser(['branch_id' => $branch1->id]);
+
+        // 1. Cross-branch SaleOrder (in branch2 while user is bound to branch1)
+        $customerWithOtherBranchSale = Contact::factory()->customer()->create();
+        SaleOrder::factory()->create([
+            'contact_id'     => $customerWithOtherBranchSale->id,
+            'branch_id'      => $branch2->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
+        $this->actingAs($admin)->delete("/contacts/{$customerWithOtherBranchSale->id}")
+            ->assertSessionHasErrors(['contact']);
+        $this->assertNull($customerWithOtherBranchSale->fresh()->deleted_at);
+
+        // 2. Quotation
+        $customerWithQuotation = Contact::factory()->customer()->create();
+        Quotation::factory()->create([
+            'contact_id'     => $customerWithQuotation->id,
+            'branch_id'      => $branch1->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
+        $this->actingAs($admin)->delete("/contacts/{$customerWithQuotation->id}")
+            ->assertSessionHasErrors(['contact']);
+
+        // 3. SaleDraft
+        $customerWithDraft = Contact::factory()->customer()->create();
+        SaleDraft::factory()->create([
+            'contact_id'     => $customerWithDraft->id,
+            'branch_id'      => $branch1->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
+        $this->actingAs($admin)->delete("/contacts/{$customerWithDraft->id}")
+            ->assertSessionHasErrors(['contact']);
+
+        // 4. PurchaseRequest
+        $supplierWithPR = Contact::factory()->supplier()->create();
+        $warehouse = Warehouse::factory()->create(['branch_id' => $branch1->id]);
+        PurchaseRequest::create([
+            'request_number' => 'PR-TEST-001',
+            'date'           => '2026-01-10',
+            'supplier_id'    => $supplierWithPR->id,
+            'branch_id'      => $branch1->id,
+            'warehouse_id'   => $warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'status'         => 'ordered',
+            'created_by'     => $admin->id,
+        ]);
+        $this->actingAs($admin)->delete("/contacts/{$supplierWithPR->id}")
+            ->assertSessionHasErrors(['contact']);
+
+        // 5. StockAdjustment
+        $contactWithAdj = Contact::factory()->supplier()->create();
+        StockAdjustment::factory()->create([
+            'contact_id'     => $contactWithAdj->id,
+            'branch_id'      => $branch1->id,
+            'warehouse_id'   => $warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'created_by'     => $admin->id,
+        ]);
+        $this->actingAs($admin)->delete("/contacts/{$contactWithAdj->id}")
+            ->assertSessionHasErrors(['contact']);
+
+        // 6. JournalLine
+        $contactWithJournal = Contact::factory()->customer()->create();
+        $account = Account::factory()->create();
+        $entry = JournalEntry::create([
+            'entry_number'   => 'JE-TEST-001',
+            'date'           => '2026-01-15',
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id'      => $branch1->id,
+            'description'    => 'قيد مرتبط بعميل',
+            'status'         => 'posted',
+            'created_by'     => $admin->id,
+        ]);
+        JournalLine::create([
+            'journal_entry_id' => $entry->id,
+            'account_id'       => $account->id,
+            'debit'            => 100,
+            'credit'           => 0,
+            'contact_id'       => $contactWithJournal->id,
+        ]);
+        $this->actingAs($admin)->delete("/contacts/{$contactWithJournal->id}")
+            ->assertSessionHasErrors(['contact']);
+
+        // 7. Opening balance ContactLedgerEntry
+        $contactWithOpening = Contact::factory()->customer()->create(['opening_balance' => 250]);
+        ContactLedgerEntry::create([
+            'contact_id'     => $contactWithOpening->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => '2026-01-01',
+            'debit'          => 250,
+            'credit'         => 0,
+            'reference_type' => 'opening_balance',
+            'reference_id'   => $contactWithOpening->id,
+            'description'    => 'رصيد افتتاحي',
+        ]);
+        $this->actingAs($admin)->delete("/contacts/{$contactWithOpening->id}")
+            ->assertSessionHasErrors(['contact']);
+    }
+
+    public function test_inactive_and_wrong_type_contacts_are_blocked_in_sales_purchases_and_pos(): void
+    {
+        $admin = $this->createAdminUser();
+        $branch = Branch::factory()->create();
+        $warehouse = Warehouse::factory()->create(['branch_id' => $branch->id]);
+        $product = Product::factory()->create(['selling_price' => 100]);
+
+        $inactiveCustomer = Contact::factory()->customer()->create(['is_active' => false]);
+        $supplierOnly = Contact::factory()->supplier()->create(['is_active' => true]);
+        $inactiveSupplier = Contact::factory()->supplier()->create(['is_active' => false]);
+        $customerOnly = Contact::factory()->customer()->create(['is_active' => true]);
+
+        // Sales order blocks inactive customer & supplier-only contact
+        foreach ([$inactiveCustomer->id, $supplierOnly->id] as $badCustomerId) {
+            $this->actingAs($admin)->post('/sales', [
+                'contact_id'   => $badCustomerId,
+                'branch_id'    => $branch->id,
+                'warehouse_id' => $warehouse->id,
+                'date'         => '2026-01-15',
+                'lines'        => [
+                    ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 100],
+                ],
+            ])->assertSessionHasErrors(['contact_id']);
+        }
+
+        // Purchase order blocks inactive supplier & customer-only contact
+        foreach ([$inactiveSupplier->id, $customerOnly->id] as $badSupplierId) {
+            $this->actingAs($admin)->post('/purchases', [
+                'contact_id'   => $badSupplierId,
+                'branch_id'    => $branch->id,
+                'warehouse_id' => $warehouse->id,
+                'date'         => '2026-01-15',
+                'lines'        => [
+                    ['product_id' => $product->id, 'quantity' => 1, 'unit_cost' => 50],
+                ],
+            ])->assertSessionHasErrors(['contact_id']);
+        }
+
+        // PosCheckoutService blocks inactive customer & supplier-only contact
+        \App\Models\StockBalance::create([
+            'product_id'   => $product->id,
+            'warehouse_id' => $warehouse->id,
+            'quantity'     => 10,
+            'avg_cost'     => 50,
+        ]);
+        $posService = app(PosCheckoutService::class);
+        $session = PosSession::factory()->create([
+            'branch_id'      => $branch->id,
+            'warehouse_id'   => $warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'user_id'        => $admin->id,
+            'status'         => 'open',
+        ]);
+
+        foreach ([$inactiveCustomer->id, $supplierOnly->id] as $badPosCustomerId) {
+            $caught = false;
+            try {
+                $posService->checkout([
+                    'pos_session_id' => $session->id,
+                    'contact_id'     => $badPosCustomerId,
+                    'is_credit'      => true,
+                    'lines'          => [
+                        ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 100],
+                    ],
+                ], $admin);
+            } catch (\InvalidArgumentException $e) {
+                $caught = str_contains($e->getMessage(), 'غير نشط أو غير صالح');
+            }
+            $this->assertTrue($caught, "POS should reject contact_id={$badPosCustomerId}");
+        }
+    }
+
+    public function test_ledger_permissions_document_links_and_csv_export(): void
+    {
+        $admin = $this->createAdminUser();
+        Permission::firstOrCreate(['name' => 'contacts.customers.view', 'guard_name' => 'web']);
+        $customerOnlyUser = User::factory()->create();
+        $customerOnlyUser->givePermissionTo('contacts.customers.view');
+
+        $supplier = Contact::factory()->supplier()->create();
+        $this->actingAs($customerOnlyUser)->get("/contacts/{$supplier->id}/ledger")->assertForbidden();
+
+        $customer = Contact::factory()->customer()->create(['name' => '=cmd|calc']);
+        $saleOrder = SaleOrder::factory()->create([
+            'contact_id'     => $customer->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
+        $salePayment = SalePayment::factory()->create([
+            'sale_order_id' => $saleOrder->id,
+            'created_by'    => $admin->id,
+        ]);
+
+        ContactLedgerEntry::create([
+            'contact_id'     => $customer->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => '2026-01-10',
+            'debit'          => 500,
+            'credit'         => 0,
+            'reference_type' => 'SaleOrder',
+            'reference_id'   => $saleOrder->id,
+            'description'    => '=SUM(A1:A2)',
+        ]);
+        ContactLedgerEntry::create([
+            'contact_id'     => $customer->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => '2026-01-12',
+            'debit'          => 0,
+            'credit'         => 200,
+            'reference_type' => 'SalePayment',
+            'reference_id'   => $salePayment->id,
+            'description'    => 'دفعة عميل',
+        ]);
+
+        $response = $this->actingAs($admin)->get("/contacts/{$customer->id}/ledger");
+        $response->assertOk();
+        $entries = collect($response->viewData('page')['props']['entries']);
+
+        $this->assertEquals("/sales/{$saleOrder->id}", $entries[0]['document_url']);
+        $this->assertEquals('فاتورة مبيعات', $entries[0]['reference_label']);
+        $this->assertEquals("/sales/{$saleOrder->id}", $entries[1]['document_url']);
+        $this->assertEquals('تحصيل مبيعات', $entries[1]['reference_label']);
+
+        // CSV Export with UTF-8 BOM and formula sanitization
+        $csvResponse = $this->actingAs($admin)->get("/contacts/{$customer->id}/ledger?export=csv");
+        $csvResponse->assertOk();
+        $this->assertStringContainsString('text/csv', (string) $csvResponse->headers->get('Content-Type'));
+        $csvContent = $csvResponse->streamedContent();
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $csvContent);
+        $this->assertStringContainsString("'=SUM(A1:A2)", $csvContent);
+    }
+
+    public function test_customers_and_suppliers_index_metrics_filters_csv_and_show_stats(): void
+    {
+        $admin = $this->createAdminUser();
+        $rep2 = Representative::factory()->create(['name' => 'مندوب خاص']);
+
+        $s1 = Contact::factory()->supplier()->create([
+            'name'            => 'مورد مميز',
+            'representative_id' => $rep2->id,
+        ]);
+        ContactLedgerEntry::create([
+            'contact_id'     => $s1->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => '2026-01-05',
+            'debit'          => 0,
+            'credit'         => 4000,
+            'reference_type' => 'opening_balance',
+            'reference_id'   => $s1->id,
+        ]);
+        Contact::factory()->supplier()->count(12)->create();
+
+        // Supplier index respects per_page, representative_id filter, and global metrics
+        $supIndex = $this->actingAs($admin)->get('/contacts/suppliers?per_page=10&representative_id=' . $rep2->id);
+        $supIndex->assertOk();
+        $supProps = $supIndex->viewData('page')['props'];
+        $this->assertCount(1, $supProps['suppliers']['data']);
+        $this->assertEquals(10, $supProps['filters']['per_page']);
+        $this->assertEquals(4000.0, (float) $supProps['metrics']['total_payable']);
+
+        // Suppliers CSV export
+        $supCsv = $this->actingAs($admin)->get('/contacts/suppliers?export=csv');
+        $supCsv->assertOk();
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $supCsv->streamedContent());
+        $this->assertStringContainsString('مورد مميز', $supCsv->streamedContent());
+
+        // Customer show returns saleOrders, payments, is_unlimited_credit when credit_limit=0
+        $customer = Contact::factory()->customer()->create(['credit_limit' => 0]);
+        $sale = SaleOrder::factory()->create([
+            'contact_id'     => $customer->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'total_amount'   => 1200,
+            'paid_amount'    => 300,
+            'status'         => 'confirmed',
+        ]);
+        SalePayment::factory()->create([
+            'sale_order_id' => $sale->id,
+            'amount'        => 300,
+            'created_by'    => $admin->id,
+        ]);
+
+        $showResp = $this->actingAs($admin)->get("/contacts/customers/{$customer->id}");
+        $showResp->assertOk();
+        $showProps = $showResp->viewData('page')['props'];
+        $this->assertTrue($showProps['stats']['is_unlimited_credit']);
+        $this->assertNull($showProps['stats']['credit_balance']);
+        $this->assertEquals(1200.0, (float) $showProps['stats']['total_sales']);
+        $this->assertEquals(300.0, (float) $showProps['stats']['total_paid']);
+        $this->assertEquals(900.0, (float) $showProps['stats']['unpaid_amount']);
+        $this->assertCount(1, $showProps['payments']);
+        $this->assertCount(1, $showProps['contact']['sale_orders']);
+
+        // ContactGroup duplicate name rejected & search filter works
+        ContactGroup::factory()->create(['name' => 'مجموعة التميز', 'type' => 'customer']);
+        $this->actingAs($admin)->post('/contacts/customer-groups', [
+            'name' => 'مجموعة التميز',
+            'type' => 'customer',
+        ])->assertSessionHasErrors(['name']);
+
+        $grpResp = $this->actingAs($admin)->get('/contacts/customer-groups?search=التميز');
+        $grpResp->assertOk();
+        $grpProps = $grpResp->viewData('page')['props'];
+        $this->assertCount(1, $grpProps['groups']['data']);
     }
 }

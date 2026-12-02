@@ -14,27 +14,52 @@ class Contact extends Model
 
     protected $fillable = [
         'type',
+        'title',
         'name',
+        'middle_name',
+        'last_name',
+        'business_name',
         'code',
         'phone',
         'phone_alt',
+        'landline',
         'email',
         'address',
+        'address_line_2',
+        'city',
+        'state',
+        'country',
+        'zip_code',
+        'dob',
         'tax_number',
         'contact_group_id',
         'representative_id',
         'selling_price_group_id',
+        'pay_term_number',
+        'pay_term_type',
         'credit_limit',
         'opening_balance',
         'opening_balance_type',
+        'custom_field1',
+        'custom_field2',
+        'custom_field3',
+        'custom_field4',
+        'next_visit_date',
+        'next_visit_notes',
+        'last_visit_date',
+        'last_visit_branch_id',
         'is_active',
         'notes',
     ];
 
     protected $casts = [
-        'credit_limit' => 'decimal:4',
+        'credit_limit'    => 'decimal:4',
         'opening_balance' => 'decimal:4',
-        'is_active' => 'boolean',
+        'is_active'       => 'boolean',
+        'pay_term_number' => 'integer',
+        'dob'             => 'date',
+        'next_visit_date' => 'date',
+        'last_visit_date' => 'date',
     ];
 
     public function group(): BelongsTo
@@ -65,6 +90,51 @@ class Contact extends Model
     public function purchaseReturns(): HasMany
     {
         return $this->hasMany(PurchaseReturn::class);
+    }
+
+    public function saleOrders(): HasMany
+    {
+        return $this->hasMany(SaleOrder::class);
+    }
+
+    public function saleReturns(): HasMany
+    {
+        return $this->hasMany(SaleReturn::class);
+    }
+
+    public function quotations(): HasMany
+    {
+        return $this->hasMany(Quotation::class);
+    }
+
+    public function saleDrafts(): HasMany
+    {
+        return $this->hasMany(SaleDraft::class);
+    }
+
+    public function purchaseRequests(): HasMany
+    {
+        return $this->hasMany(PurchaseRequest::class, 'supplier_id');
+    }
+
+    public function stockAdjustments(): HasMany
+    {
+        return $this->hasMany(StockAdjustment::class);
+    }
+
+    public function journalLines(): HasMany
+    {
+        return $this->hasMany(JournalLine::class);
+    }
+
+    public function visits(): HasMany
+    {
+        return $this->hasMany(ContactVisit::class);
+    }
+
+    public function lastVisitBranch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class, 'last_visit_branch_id');
     }
 
     public function isCustomer(): bool

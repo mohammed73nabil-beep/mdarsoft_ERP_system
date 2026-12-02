@@ -28,7 +28,11 @@ import {
     ChevronLeft,
     Search,
     Menu,
-    FileDown
+    FileDown,
+    Plus,
+    Monitor,
+    Calendar,
+    Building2,
 } from 'lucide-react';
 import { menuConfig, filterMenuByPermissions } from '../config/menu.config';
 
@@ -71,12 +75,45 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
     const [mobileOpen, setMobileOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [openSubmenus, setOpenSubmenus] = useState({});
+    const [quickAddOpen, setQuickAddOpen] = useState(false);
+    const quickAddRef = React.useRef(null);
+
+    React.useEffect(() => {
+        const handleOutside = (e) => {
+            if (quickAddRef.current && !quickAddRef.current.contains(e.target)) {
+                setQuickAddOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutside);
+        return () => document.removeEventListener('mousedown', handleOutside);
+    }, []);
 
     // صلاحيات المستخدم من الجلسة
     const userPermissions = props?.auth?.user
         ? (props?.auth?.user?.permissions || props?.auth?.permissions || [])
         : [];
     const currentUser = props?.auth?.user || null;
+    const isAdminUser = Boolean(
+        currentUser?.roles?.includes('admin') || currentUser?.roles?.includes('مدير النظام')
+    );
+    const canPerm = (perm) => isAdminUser || userPermissions.includes(perm);
+
+    const companyName = props?.company?.name || 'نظام ERP المحاسبي';
+    const activeBranchName = props?.activeBranch?.name || (canPerm('branches.view_all') ? 'جميع الفروع' : 'فرع غير محدد');
+    const activeFiscalYearName = props?.activeFiscalYear?.name || null;
+    const todayDateStr = new Date().toISOString().slice(0, 10);
+
+    const quickCreateItems = useMemo(() => {
+        const candidates = [
+            { label: 'نقطة البيع (POS)', href: '/sales/pos', perm: 'sales.pos.view' },
+            { label: 'إضافة فاتورة بيع', href: '/sales/create', perm: 'sales.create.view' },
+            { label: 'إضافة فاتورة شراء', href: '/purchases/create', perm: 'purchases.create.view' },
+            { label: 'إضافة منتج جديد', href: '/products/create', perm: 'products.create' },
+            { label: 'إضافة عميل جديد', href: '/contacts/customers/create', perm: 'contacts.customers.view' },
+            { label: 'إضافة مورد جديد', href: '/contacts/suppliers/create', perm: 'contacts.suppliers.view' },
+        ];
+        return candidates.filter((c) => canPerm(c.perm));
+    }, [userPermissions, isAdminUser]);
 
     // تصفية القائمة بالصلاحيات والوحدات المفعّلة
     const activeMenuItems = useMemo(() => {
@@ -197,36 +234,91 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                         <Menu size={20} />
                     </button>
 
-                    <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#1E6CB6] to-[#0A4580] flex items-center justify-center shadow-sm font-black text-white text-base">
+                    <Link href="/" className="flex items-center gap-3 group">
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0B1F3A] to-[#1E6CB6] flex items-center justify-center shadow-sm font-black text-white text-base">
                             E
                         </div>
                         <div className="hidden sm:block">
-                            <h1 className="text-sm font-bold text-slate-800 tracking-wide">نظام ERP المحاسبي المتكامل</h1>
-                            <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                                <span className="text-slate-600 font-semibold">شركة المستقبل للتجارة</span>
+                            <h1 className="text-sm font-bold text-slate-900 tracking-wide group-hover:text-[#1E6CB6] transition">
+                                {companyName}
+                            </h1>
+                            <div className="flex items-center gap-2 text-sm text-slate-600 font-medium">
+                                <span className="inline-flex items-center gap-1">
+                                    <Building2 size={13} className="text-[#1E6CB6]" />
+                                    {activeBranchName}
+                                </span>
+                                {activeFiscalYearName && (
+                                    <span className="text-slate-400">• السنة {activeFiscalYearName}</span>
+                                )}
                             </div>
                         </div>
-                    </div>
+                    </Link>
                 </div>
 
-                {/* المستخدم */}
+                {/* اختصارات الشريط العلوي + المستخدم */}
                 <div className="flex items-center gap-2 sm:gap-3">
+                    {currentUser && (
+                        <div className="hidden md:flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-sm font-bold border border-slate-200">
+                                <Calendar size={14} className="text-[#1E6CB6]" />
+                                <span className="tabular-nums">{todayDateStr}</span>
+                            </span>
+
+                            {quickCreateItems.length > 0 && (
+                                <div className="relative" ref={quickAddRef}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setQuickAddOpen((v) => !v)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#10243E] text-white text-sm font-bold transition shadow-xs cursor-pointer"
+                                        title="إضافة سريعة"
+                                    >
+                                        <Plus size={16} />
+                                        <span>إضافة سريعة</span>
+                                    </button>
+                                    {quickAddOpen && (
+                                        <div className="absolute left-0 mt-2 w-52 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-50">
+                                            {quickCreateItems.map((item) => (
+                                                <Link
+                                                    key={item.href}
+                                                    href={item.href}
+                                                    onClick={() => setQuickAddOpen(false)}
+                                                    className="block px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#1E6CB6] transition"
+                                                >
+                                                    {item.label}
+                                                </Link>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {canPerm('sales.pos.view') && (
+                                <Link
+                                    href="/sales/pos"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FF6A00] hover:bg-[#EA580C] text-white text-sm font-bold transition shadow-xs"
+                                >
+                                    <Monitor size={15} />
+                                    <span>POS</span>
+                                </Link>
+                            )}
+                        </div>
+                    )}
+
                     <div className="flex items-center gap-3">
                         <div className="flex items-center gap-2.5 pr-2">
-                            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1E6CB6] to-[#0D4478] flex items-center justify-center font-bold text-xs text-white shadow-2xs ring-2 ring-blue-100">
+                            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#0B1F3A] to-[#1E6CB6] flex items-center justify-center font-bold text-sm text-white shadow-2xs ring-2 ring-blue-100">
                                 {(currentUser?.name || 'م').substring(0, 2)}
                             </div>
                             <div className="hidden lg:block text-right">
-                                <p className="text-xs font-bold text-slate-800 leading-tight">{currentUser?.name || 'مستخدم'}</p>
-                                <p className="text-[11px] font-semibold text-emerald-600">{currentUser?.roles?.[0] || 'السنة المالية 2026'}</p>
+                                <p className="text-sm font-bold text-slate-800 leading-tight">{currentUser?.name || 'مستخدم'}</p>
+                                <p className="text-sm font-semibold text-emerald-600">{currentUser?.roles?.[0] || 'مستخدم النظام'}</p>
                             </div>
                         </div>
                         {currentUser && (
                             <div className="flex items-center gap-1.5">
                                 <Link
                                     href="/change-password"
-                                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 transition"
+                                    className="px-2.5 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 transition"
                                 >
                                     كلمة المرور
                                 </Link>
@@ -234,7 +326,7 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                                     href="/logout"
                                     method="post"
                                     as="button"
-                                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 transition cursor-pointer"
+                                    className="px-2.5 py-1.5 rounded-lg text-sm font-semibold text-red-600 hover:bg-red-50 border border-red-200 transition cursor-pointer"
                                 >
                                     خروج
                                 </Link>
