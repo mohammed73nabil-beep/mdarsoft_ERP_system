@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\MissingAccountException;
 use App\Models\Account;
+use App\Models\Contact;
 use App\Models\DamagedStock;
 use App\Models\JournalEntry;
 use App\Models\OpeningStock;
@@ -13,6 +14,7 @@ use App\Models\PurchaseReturn;
 use App\Models\SaleOrder;
 use App\Models\SalePayment;
 use App\Models\SaleReturn;
+use App\Models\SaleReturnPayment;
 use App\Models\StockAdjustment;
 use App\Support\AccountCodes;
 use Illuminate\Support\Facades\Auth;
@@ -814,6 +816,128 @@ class AccountingService
         );
     }
 
+    /**
+     * One entry per refund installment on a sale return:
+     *   sale_return_refund_payment → AR (1130) debit / Cash or Bank credit
+     */
+    public function postSaleReturnRefundPayment(SaleReturnPayment $payment): JournalEntry
+    {
+        $payment->loadMissing(['paymentMethod', 'saleReturn']);
+
+        $return       = $payment->saleReturn;
+        $branchId     = $return->branch_id;
+        $fiscalYearId = $return->fiscal_year_id;
+        $date         = is_string($payment->date) ? $payment->date : $payment->date->format('Y-m-d');
+
+        $cashBankAccId = $this->resolveCashBankAccount($payment);
+        $arAccount     = $this->resolveAccount(AccountCodes::AR);
+        $amount        = round((float) $payment->amount, 4);
+
+        $lines = [
+            [
+                'account_id'  => $arAccount->id,
+                'debit'       => $amount,
+                'credit'      => 0,
+                'description' => "تسوية ذمم عميل (استرداد مرتجع) – {$return->return_number}",
+                'contact_id'  => $return->contact_id,
+            ],
+            [
+                'account_id'  => $cashBankAccId,
+                'debit'       => 0,
+                'credit'      => $amount,
+                'description' => "دفع قسط استرداد مرتجع مبيعات – {$return->return_number}",
+                'contact_id'  => $return->contact_id,
+            ],
+        ];
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'SaleReturnPayment',
+            journalableId:   $payment->id,
+            subtype:         'sale_return_refund_payment',
+            branchId:        $branchId,
+            fiscalYearId:    $fiscalYearId,
+            date:            $date,
+            description:     "قسط استرداد مرتجع مبيعات – {$return->return_number}",
+            lines:           $lines,
+        );
+    }
+
+    /**
+     * ADR-18: Opening balance for a new customer or supplier contact.
+     *   debit  → Control account (1130 AR / 2100 AP) debit / 3500 credit
+     *   credit → 3500 debit / Control account (1130 AR / 2100 AP) credit
+     */
+    public function postContactOpeningBalance(
+        Contact $contact,
+        float $amount,
+        string $balanceType,
+        int $branchId,
+        int $fiscalYearId,
+        ?string $date = null
+    ): JournalEntry {
+        $amount = round($amount, 4);
+        if ($amount <= 0) {
+            throw new \InvalidArgumentException('قيمة الرصيد الافتتاحي يجب أن تكون أكبر من الصفر.');
+        }
+
+        $controlCode = match ($contact->type) {
+            'supplier' => AccountCodes::AP,
+            'customer' => AccountCodes::AR,
+            default    => $balanceType === 'credit' ? AccountCodes::AP : AccountCodes::AR,
+        };
+
+        $controlAccount        = $this->resolveAccount($controlCode);
+        $openingBalancesAcc    = $this->resolveAccount(AccountCodes::OPENING_BALANCES);
+        $entryDate             = $date ?? now()->toDateString();
+
+        if ($balanceType === 'debit') {
+            $lines = [
+                [
+                    'account_id'  => $controlAccount->id,
+                    'debit'       => $amount,
+                    'credit'      => 0,
+                    'description' => "رصيد افتتاحي مدين – {$contact->name}",
+                    'contact_id'  => $contact->id,
+                ],
+                [
+                    'account_id'  => $openingBalancesAcc->id,
+                    'debit'       => 0,
+                    'credit'      => $amount,
+                    'description' => "مقابل الأرصدة الافتتاحية – {$contact->name}",
+                    'contact_id'  => $contact->id,
+                ],
+            ];
+        } else {
+            $lines = [
+                [
+                    'account_id'  => $openingBalancesAcc->id,
+                    'debit'       => $amount,
+                    'credit'      => 0,
+                    'description' => "مقابل الأرصدة الافتتاحية – {$contact->name}",
+                    'contact_id'  => $contact->id,
+                ],
+                [
+                    'account_id'  => $controlAccount->id,
+                    'debit'       => 0,
+                    'credit'      => $amount,
+                    'description' => "رصيد افتتاحي دائن – {$contact->name}",
+                    'contact_id'  => $contact->id,
+                ],
+            ];
+        }
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'Contact',
+            journalableId:   $contact->id,
+            subtype:         'contact_opening_balance',
+            branchId:        $branchId,
+            fiscalYearId:    $fiscalYearId,
+            date:            $entryDate,
+            description:     "رصيد افتتاحي لجهة التعامل – {$contact->name}",
+            lines:           $lines,
+        );
+    }
+
     // ──────────────────────────────────────────────────────────────
     // 10. REVERSAL ON DOCUMENT CANCELLATION / DELETION
     // ──────────────────────────────────────────────────────────────
@@ -824,7 +948,8 @@ class AccountingService
      */
     public function reverseForDocument(string $journalableType, int $journalableId, ?string $reason = null): void
     {
-        $entries = JournalEntry::where('journalable_type', $journalableType)
+        $entries = JournalEntry::withoutGlobalScope(\App\Models\Scopes\BranchScope::class)
+            ->where('journalable_type', $journalableType)
             ->where('journalable_id', $journalableId)
             ->where('status', 'posted')
             ->get();
@@ -906,7 +1031,8 @@ class AccountingService
         array  $lines,
     ): JournalEntry {
         // Check idempotency BEFORE inserting
-        $existing = JournalEntry::where('journalable_type', $journalableType)
+        $existing = JournalEntry::withoutGlobalScope(\App\Models\Scopes\BranchScope::class)
+            ->where('journalable_type', $journalableType)
             ->where('journalable_id', $journalableId)
             ->where('entry_subtype', $subtype)
             ->first();

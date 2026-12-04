@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreContactRequest;
 use App\Http\Requests\UpdateContactRequest;
+use App\Models\Branch;
 use App\Models\Contact;
 use App\Models\ContactGroup;
 use App\Models\ContactLedgerEntry;
@@ -13,9 +14,11 @@ use App\Models\Representative;
 use App\Models\SalePayment;
 use App\Models\Scopes\BranchScope;
 use App\Models\SellingPriceGroup;
+use App\Services\AccountingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -24,6 +27,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ContactController extends Controller
 {
+    public function __construct(
+        private readonly AccountingService $accountingService,
+    ) {}
     // ─────────────────────────────────────────────────────────────────────────
     // الموردين (Suppliers)
     // ─────────────────────────────────────────────────────────────────────────
@@ -173,29 +179,16 @@ class ContactController extends Controller
 
             $contact = Contact::create($data);
 
-            // Record initial ledger entry if opening balance exists
+            // Record initial ledger entry and GL entry if opening balance exists
             $openingBalance = (float) ($data['opening_balance'] ?? 0);
             if ($openingBalance > 0) {
-                $fiscalYear = FiscalYear::where('status', 'open')->first();
-                if (! $fiscalYear) {
-                    throw ValidationException::withMessages([
-                        'opening_balance' => 'لا توجد سنة مالية مفتوحة لتسجيل الرصيد الافتتاحي.',
-                    ]);
-                }
-
-                $isDebit = ($data['opening_balance_type'] ?? 'credit') === 'debit';
-
-                ContactLedgerEntry::create([
-                    'contact_id'     => $contact->id,
-                    'fiscal_year_id' => $fiscalYear->id,
-                    'date'           => now()->toDateString(),
-                    'debit'          => $isDebit ? $openingBalance : 0,
-                    'credit'         => $isDebit ? 0 : $openingBalance,
-                    'reference_type' => 'opening_balance',
-                    'reference_id'   => $contact->id,
-                    'description'    => 'رصيد افتتاحي عند إنشاء جهة التعامل',
-                    'created_at'     => now(),
-                ]);
+                $balanceType = ($data['opening_balance_type'] ?? 'credit') === 'debit' ? 'debit' : 'credit';
+                $this->recordOpeningBalance(
+                    contact:        $contact,
+                    openingBalance: $openingBalance,
+                    balanceType:    $balanceType,
+                    description:    'رصيد افتتاحي عند إنشاء جهة التعامل',
+                );
             }
 
             return $contact;
@@ -470,29 +463,16 @@ class ContactController extends Controller
 
             $contact = Contact::create($data);
 
-            // Record initial ledger entry if opening balance exists
+            // Record initial ledger entry and GL entry if opening balance exists
             $openingBalance = (float) ($data['opening_balance'] ?? 0);
             if ($openingBalance > 0) {
-                $fiscalYear = FiscalYear::where('status', 'open')->first();
-                if (! $fiscalYear) {
-                    throw ValidationException::withMessages([
-                        'opening_balance' => 'لا توجد سنة مالية مفتوحة لتسجيل الرصيد الافتتاحي.',
-                    ]);
-                }
-
-                $isCredit = ($data['opening_balance_type'] ?? 'debit') === 'credit';
-
-                ContactLedgerEntry::create([
-                    'contact_id'     => $contact->id,
-                    'fiscal_year_id' => $fiscalYear->id,
-                    'date'           => now()->toDateString(),
-                    'debit'          => $isCredit ? 0 : $openingBalance,
-                    'credit'         => $isCredit ? $openingBalance : 0,
-                    'reference_type' => 'opening_balance',
-                    'reference_id'   => $contact->id,
-                    'description'    => 'رصيد افتتاحي عند إنشاء جهة التعامل',
-                    'created_at'     => now(),
-                ]);
+                $balanceType = ($data['opening_balance_type'] ?? 'debit') === 'credit' ? 'credit' : 'debit';
+                $this->recordOpeningBalance(
+                    contact:        $contact,
+                    openingBalance: $openingBalance,
+                    balanceType:    $balanceType,
+                    description:    'رصيد افتتاحي عند إنشاء جهة التعامل',
+                );
             }
 
             return $contact;
@@ -803,6 +783,50 @@ class ContactController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     // دوال مساعدة خاصة (Helpers)
     // ─────────────────────────────────────────────────────────────────────────
+
+    private function recordOpeningBalance(
+        Contact $contact,
+        float $openingBalance,
+        string $balanceType,
+        string $description
+    ): void {
+        $fiscalYear = FiscalYear::where('status', 'open')->first();
+        if (! $fiscalYear) {
+            throw ValidationException::withMessages([
+                'opening_balance' => 'لا توجد سنة مالية مفتوحة لتسجيل الرصيد الافتتاحي.',
+            ]);
+        }
+
+        $branchId = Auth::user()?->branch_id ?? Branch::query()->orderBy('id')->value('id');
+        if (! $branchId) {
+            throw ValidationException::withMessages([
+                'opening_balance' => 'يجب وجود فرع واحد على الأقل لتسجيل قيد الرصيد الافتتاحي.',
+            ]);
+        }
+
+        $date = now()->toDateString();
+        $journalEntry = $this->accountingService->postContactOpeningBalance(
+            contact:      $contact,
+            amount:       $openingBalance,
+            balanceType:  $balanceType,
+            branchId:     (int) $branchId,
+            fiscalYearId: $fiscalYear->id,
+            date:         $date,
+        );
+
+        ContactLedgerEntry::create([
+            'contact_id'       => $contact->id,
+            'journal_entry_id' => $journalEntry->id,
+            'fiscal_year_id'   => $fiscalYear->id,
+            'date'             => $date,
+            'debit'            => $balanceType === 'debit' ? $openingBalance : 0,
+            'credit'           => $balanceType === 'credit' ? $openingBalance : 0,
+            'reference_type'   => 'opening_balance',
+            'reference_id'     => $contact->id,
+            'description'      => $description,
+            'created_at'       => now(),
+        ]);
+    }
 
     private function generateUniqueCode(string $prefix): string
     {

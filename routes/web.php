@@ -399,6 +399,9 @@ Route::get('/cost-centers/stock-issue/account-linking', fn () => abort(404));
 // ==========================================
 Route::get('/accounts', [AccountController::class, 'index'])->name('accounts.index');
 Route::post('/accounts', [AccountController::class, 'store'])->name('accounts.store');
+Route::put('/accounts/{account}', [AccountController::class, 'update'])->name('accounts.update');
+Route::delete('/accounts/{account}', [AccountController::class, 'destroy'])->name('accounts.destroy');
+Route::post('/accounts/{account}/toggle-active', [AccountController::class, 'toggleActive'])->name('accounts.toggle_active');
 Route::get('/accounts/list', [AccountController::class, 'index'])->name('accounts.list');
 Route::get('/accounts/budget', function () use ($renderModule) {
     abort_unless(request()->user()?->can('accounts.budget.view') || request()->user()?->can('accounts.view'), 403);

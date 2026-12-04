@@ -4,13 +4,14 @@ namespace App\Http\Requests;
 
 use App\Models\Account;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 class StoreAccountRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return (bool) ($this->user()?->can('accounts.view') || $this->user()?->can('accounting.view'));
     }
 
     public function rules(): array
@@ -36,6 +37,19 @@ class StoreAccountRequest extends FormRequest
             // Must have either name or name_ar
             if (empty($this->name) && empty($this->name_ar)) {
                 $validator->errors()->add('name', 'اسم الحساب مطلوب.');
+            }
+
+            // Prevent adding a child under an account that already has journal lines or exceeds 5 levels
+            if ($this->filled('parent_id')) {
+                $parent = Account::find($this->parent_id);
+                if ($parent) {
+                    if ($parent->level >= 5) {
+                        $validator->errors()->add('parent_id', 'الحد الأقصى لمستويات دليل الحسابات هو 5 مستويات.');
+                    }
+                    if (Schema::hasTable('journal_lines') && $parent->journalLines()->exists()) {
+                        $validator->errors()->add('parent_id', 'لا يمكن إضافة حساب فرعي تحت حساب مرتبط بقيود يومية.');
+                    }
+                }
             }
         });
     }

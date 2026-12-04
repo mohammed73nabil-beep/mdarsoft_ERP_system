@@ -355,4 +355,42 @@ class DashboardTest extends TestCase
         $this->assertNull($skProps['stats']);
         $this->assertArrayHasKey('storekeeper', $skProps['operationalStats']);
     }
+
+    public function test_dashboard_nets_reversed_and_reversal_journal_entries_to_zero(): void
+    {
+        $admin = $this->createAdminUser();
+        $this->actingAs($admin);
+        $branch = Branch::first() ?? Branch::factory()->create(['business_id' => $this->business->id]);
+        $cashAcc = Account::where('code', AccountCodes::CASH)->firstOrFail();
+        $revAcc = Account::where('code', AccountCodes::SALES_REVENUE)->firstOrFail();
+        $cogsAcc = Account::where('code', AccountCodes::COGS)->firstOrFail();
+        $invAcc = Account::where('code', AccountCodes::INVENTORY)->firstOrFail();
+
+        $journalService = app(\App\Services\JournalService::class);
+        $today = now()->toDateString();
+
+        $entry = $journalService->create([
+            'date' => $today,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id' => $branch->id,
+            'created_by' => $admin->id,
+            'description' => 'قيد إيراد وتكلفة سيتم عكسه',
+        ], [
+            ['account_id' => $cashAcc->id, 'debit' => 1000.00, 'credit' => 0],
+            ['account_id' => $revAcc->id, 'debit' => 0, 'credit' => 1000.00],
+            ['account_id' => $cogsAcc->id, 'debit' => 400.00, 'credit' => 0],
+            ['account_id' => $invAcc->id, 'debit' => 0, 'credit' => 400.00],
+        ]);
+        $journalService->post($entry);
+        $journalService->reverse($entry->fresh());
+
+        $response = $this->actingAs($admin)->get('/');
+        $response->assertOk();
+        $props = $response->viewData('page')['props'];
+
+        $this->assertEquals('0.00', $props['stats']['cashBankBalance']);
+        $this->assertEquals(0.0, $props['stats']['glRevenue4100']);
+        $this->assertEquals(0.0, $props['stats']['glCogs5100']);
+        $this->assertEquals('0.00', $props['stats']['grossProfit']);
+    }
 }

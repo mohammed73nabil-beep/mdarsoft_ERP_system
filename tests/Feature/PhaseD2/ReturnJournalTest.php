@@ -340,4 +340,239 @@ class ReturnJournalTest extends TestCase
         $this->assertEquals(0.0, round($journalService->accountBalance($arAccount), 4));
         $this->assertEquals(0.0, round($journalService->accountBalance($cashAccount), 4));
     }
+
+    public function test_sale_with_header_discount_and_tax_id_recalculates_tax_and_balances_ar(): void
+    {
+        $vat15 = \App\Models\Tax::factory()->create([
+            'name'      => 'VAT 15%',
+            'rate'      => 15.00,
+            'type'      => 'percentage',
+            'is_active' => true,
+        ]);
+
+        $product = Product::factory()->create([
+            'unit_id' => $this->unit->id,
+            'tax_id'  => $vat15->id,
+            'tax_type' => 'exclusive',
+        ]);
+
+        $this->stockService->recordIn(
+            productId: $product->id,
+            variationId: null,
+            warehouseId: $this->warehouse->id,
+            quantity: 10,
+            unitCost: 50,
+            movementType: 'opening_stock',
+        );
+
+        $cashAccount = \App\Models\Account::where('code', \App\Support\AccountCodes::CASH)->firstOrFail();
+        $arAccount = \App\Models\Account::where('code', \App\Support\AccountCodes::AR)->firstOrFail();
+        $cashMethod = \App\Models\PaymentMethod::factory()->create([
+            'name'       => 'نقدي ضريبة',
+            'type'       => 'cash',
+            'account_id' => $cashAccount->id,
+        ]);
+
+        // Subtotal = 200, Header discount = 20 => taxable net = 180 => 15% tax = 27 => total = 207
+        $sale = $this->saleService->create([
+            'contact_id'      => $this->customer->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'date'            => now()->toDateString(),
+            'discount_amount' => 20,
+            'lines'           => [
+                [
+                    'product_id' => $product->id,
+                    'quantity'   => 2,
+                    'unit_id'    => $this->unit->id,
+                    'unit_price' => 100,
+                ],
+            ],
+            'payments' => [
+                [
+                    'date'              => now()->toDateString(),
+                    'amount'            => 207,
+                    'payment_method_id' => $cashMethod->id,
+                ],
+            ],
+        ]);
+
+        $this->assertEquals(27.0, (float) $sale->tax_amount);
+        $this->assertEquals(207.0, (float) $sale->total_amount);
+        $this->assertEquals(207.0, (float) $sale->paid_amount);
+
+        $journalService = app(\App\Services\JournalService::class);
+        $this->assertEquals(0.0, round($journalService->accountBalance($arAccount), 4));
+        $this->assertEquals(207.0, round($journalService->accountBalance($cashAccount), 4));
+    }
+
+    public function test_credit_sale_return_installment_posts_and_reverses_gl_and_blocks_cash_return_installments(): void
+    {
+        $product = Product::factory()->create(['unit_id' => $this->unit->id]);
+        $this->stockService->recordIn(
+            productId: $product->id,
+            variationId: null,
+            warehouseId: $this->warehouse->id,
+            quantity: 10,
+            unitCost: 40,
+            movementType: 'opening_stock',
+        );
+
+        $cashAccount = \App\Models\Account::where('code', \App\Support\AccountCodes::CASH)->firstOrFail();
+        $arAccount = \App\Models\Account::where('code', \App\Support\AccountCodes::AR)->firstOrFail();
+        $cashMethod = \App\Models\PaymentMethod::factory()->create([
+            'name'       => 'نقدي استرداد',
+            'type'       => 'cash',
+            'account_id' => $cashAccount->id,
+        ]);
+
+        // Credit sale = 100 (paid)
+        $sale = $this->saleService->create([
+            'contact_id'     => $this->customer->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => now()->toDateString(),
+            'lines'          => [
+                [
+                    'product_id' => $product->id,
+                    'quantity'   => 1,
+                    'unit_id'    => $this->unit->id,
+                    'unit_price' => 100,
+                ],
+            ],
+            'payments' => [
+                [
+                    'date'              => now()->toDateString(),
+                    'amount'            => 100,
+                    'payment_method_id' => $cashMethod->id,
+                ],
+            ],
+        ]);
+
+        $saleLine = $sale->lines->first();
+
+        // Credit sale return = 100 => AR has credit -100 (we owe customer 100), Cash has +100
+        $creditReturn = $this->saleService->createReturn([
+            'original_sale_id' => $sale->id,
+            'contact_id'       => $this->customer->id,
+            'branch_id'        => $this->branch->id,
+            'warehouse_id'     => $this->warehouse->id,
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'refund_method'    => 'credit',
+            'lines'            => [
+                [
+                    'original_line_id' => $saleLine->id,
+                    'product_id'       => $product->id,
+                    'quantity'         => 1,
+                    'unit_id'          => $this->unit->id,
+                    'unit_price'       => 100,
+                    'total_amount'     => 100,
+                ],
+            ],
+        ]);
+
+        $journalService = app(\App\Services\JournalService::class);
+        $this->assertEquals(-100.0, round($journalService->accountBalance($arAccount), 4));
+        $this->assertEquals(100.0, round($journalService->accountBalance($cashAccount), 4));
+
+        // Pay 40 installment => AR becomes -60, Cash becomes +60
+        $pay1 = $this->saleService->recordReturnPayment($creditReturn, [
+            'amount'            => 40,
+            'payment_method_id' => $cashMethod->id,
+            'date'              => now()->toDateString(),
+        ]);
+
+        $this->assertEquals(-60.0, round($journalService->accountBalance($arAccount), 4));
+        $this->assertEquals(60.0, round($journalService->accountBalance($cashAccount), 4));
+
+        // Deleting installment reverses GL & deletes sub-ledger entry
+        $this->saleService->deleteReturnPayment($pay1);
+        $this->assertEquals(-100.0, round($journalService->accountBalance($arAccount), 4));
+        $this->assertEquals(100.0, round($journalService->accountBalance($cashAccount), 4));
+        $this->assertDatabaseMissing('contact_ledger_entries', [
+            'reference_type' => 'SaleReturnPayment',
+            'reference_id'   => $pay1->id,
+        ]);
+
+        // Overpayment (>100) must throw InvalidArgumentException
+        $this->expectException(\InvalidArgumentException::class);
+        $this->saleService->recordReturnPayment($creditReturn, [
+            'amount'            => 101,
+            'payment_method_id' => $cashMethod->id,
+            'date'              => now()->toDateString(),
+        ]);
+    }
+
+    public function test_installment_on_cash_refund_sale_return_is_rejected(): void
+    {
+        $product = Product::factory()->create(['unit_id' => $this->unit->id]);
+        $this->stockService->recordIn(
+            productId: $product->id,
+            variationId: null,
+            warehouseId: $this->warehouse->id,
+            quantity: 5,
+            unitCost: 40,
+            movementType: 'opening_stock',
+        );
+
+        $cashAccount = \App\Models\Account::where('code', \App\Support\AccountCodes::CASH)->firstOrFail();
+        $cashMethod = \App\Models\PaymentMethod::factory()->create([
+            'name'       => 'نقدي منع قسط',
+            'type'       => 'cash',
+            'account_id' => $cashAccount->id,
+        ]);
+
+        $sale = $this->saleService->create([
+            'contact_id'     => $this->customer->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => now()->toDateString(),
+            'lines'          => [
+                [
+                    'product_id' => $product->id,
+                    'quantity'   => 1,
+                    'unit_id'    => $this->unit->id,
+                    'unit_price' => 100,
+                ],
+            ],
+            'payments' => [
+                [
+                    'date'              => now()->toDateString(),
+                    'amount'            => 100,
+                    'payment_method_id' => $cashMethod->id,
+                ],
+            ],
+        ]);
+
+        $cashReturn = $this->saleService->createReturn([
+            'original_sale_id' => $sale->id,
+            'contact_id'       => $this->customer->id,
+            'branch_id'        => $this->branch->id,
+            'warehouse_id'     => $this->warehouse->id,
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'refund_method'    => 'cash',
+            'lines'            => [
+                [
+                    'original_line_id' => $sale->lines->first()->id,
+                    'product_id'       => $product->id,
+                    'quantity'         => 1,
+                    'unit_id'          => $this->unit->id,
+                    'unit_price'       => 100,
+                    'total_amount'     => 100,
+                ],
+            ],
+        ]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->saleService->recordReturnPayment($cashReturn, [
+            'amount'            => 50,
+            'payment_method_id' => $cashMethod->id,
+            'date'              => now()->toDateString(),
+        ]);
+    }
 }

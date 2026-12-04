@@ -1966,9 +1966,13 @@ class SaleScreensTest extends TestCase
 
         $cardMethod = PaymentMethod::factory()->create(['name' => 'شبكة مدى', 'type' => 'network']);
 
+        $tax15 = \App\Models\Tax::factory()->create(['rate' => 15.00, 'type' => 'percentage', 'is_active' => true]);
+
         // منتج بالسيريال
         $serialProduct = Product::factory()->create([
             'unit_id'           => $this->unit->id,
+            'tax_id'            => $tax15->id,
+            'tax_type'          => 'exclusive',
             'selling_price'     => 1200,
             'tracking_type'     => 'serial',
             'name'              => 'هاتف ذكي X',

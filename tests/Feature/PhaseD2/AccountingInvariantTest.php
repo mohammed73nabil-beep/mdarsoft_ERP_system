@@ -453,4 +453,67 @@ class AccountingInvariantTest extends TestCase
 
         $this->assertEquals($netMovementCogs, $glCogs, '5100 COGS must match net sale_out minus sale_return_in movement cost.');
     }
+
+    public function test_contact_opening_balance_posts_balanced_gl_matching_subledger(): void
+    {
+        Business::factory()->create();
+        $branch     = Branch::factory()->create();
+        $fiscalYear = FiscalYear::factory()->create(['status' => 'open']);
+        $user       = User::factory()->create(['branch_id' => $branch->id]);
+        $customer   = Contact::factory()->customer()->create();
+        $supplier   = Contact::factory()->supplier()->create();
+
+        $this->actingAs($user);
+
+        $accountingService = app(\App\Services\AccountingService::class);
+        $journalService = app(JournalService::class);
+
+        $custEntry = $accountingService->postContactOpeningBalance(
+            contact:      $customer,
+            amount:       1500.25,
+            balanceType:  'debit',
+            branchId:     $branch->id,
+            fiscalYearId: $fiscalYear->id,
+        );
+        \App\Models\ContactLedgerEntry::create([
+            'contact_id'       => $customer->id,
+            'journal_entry_id' => $custEntry->id,
+            'fiscal_year_id'   => $fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'debit'            => 1500.25,
+            'credit'           => 0,
+            'reference_type'   => 'opening_balance',
+            'reference_id'     => $customer->id,
+        ]);
+
+        $supEntry = $accountingService->postContactOpeningBalance(
+            contact:      $supplier,
+            amount:       2250.75,
+            balanceType:  'credit',
+            branchId:     $branch->id,
+            fiscalYearId: $fiscalYear->id,
+        );
+        \App\Models\ContactLedgerEntry::create([
+            'contact_id'       => $supplier->id,
+            'journal_entry_id' => $supEntry->id,
+            'fiscal_year_id'   => $fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'debit'            => 0,
+            'credit'           => 2250.75,
+            'reference_type'   => 'opening_balance',
+            'reference_id'     => $supplier->id,
+        ]);
+
+        $arAcc = Account::where('code', AccountCodes::AR)->firstOrFail();
+        $apAcc = Account::where('code', AccountCodes::AP)->firstOrFail();
+
+        $this->assertEquals(1500.25, round($journalService->accountBalance($arAcc), 4));
+        $this->assertEquals(-2250.75, round($journalService->accountBalance($apAcc), 4));
+
+        $tb = collect($journalService->trialBalance());
+        $totalDr = round($tb->sum('debit'), 4);
+        $totalCr = round($tb->sum('credit'), 4);
+        $this->assertEquals($totalDr, $totalCr);
+        $this->assertEquals(3751.0, $totalDr);
+    }
 }

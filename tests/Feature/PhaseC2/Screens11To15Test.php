@@ -54,10 +54,16 @@ class Screens11To15Test extends TestCase
         $this->warehouse2 = Warehouse::factory()->create(['branch_id' => $this->branch2->id, 'name' => 'مستودع 2']);
 
         $this->fiscalYear = FiscalYear::factory()->create(['status' => 'open']);
+        $this->seed(\Database\Seeders\ChartOfAccountsSeeder::class);
         $this->customer   = Contact::factory()->customer()->create(['name' => 'شركة الرواد', 'phone' => '0551234567']);
         $this->unit       = Unit::factory()->create(['name' => 'قطعة']);
 
-        $this->paymentMethod = PaymentMethod::factory()->create(['name' => 'نقدي']);
+        $cashAccountId = \App\Models\Account::where('code', \App\Support\AccountCodes::CASH)->value('id');
+        $this->paymentMethod = PaymentMethod::factory()->create([
+            'name'       => 'نقدي',
+            'type'       => 'cash',
+            'account_id' => $cashAccountId,
+        ]);
 
         // Create essential permissions
         $permissions = [
@@ -417,27 +423,64 @@ class Screens11To15Test extends TestCase
             'notes'            => 'ملاحظة أولية',
         ]);
 
-        // 1. تعديل المرتجع (Edit)
+        $draftReturn = SaleReturn::create([
+            'return_number'    => 'RET-DRAFT-001',
+            'original_sale_id' => $sale->id,
+            'branch_id'        => $this->branch1->id,
+            'warehouse_id'     => $this->warehouse1->id,
+            'contact_id'       => $this->customer->id,
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'total_amount'     => 250,
+            'tax_amount'       => 25,
+            'status'           => 'draft',
+            'refund_method'    => 'credit',
+            'notes'            => 'مسودة مرتجع قابلة للتعديل',
+        ]);
+
+        // 1. تعديل مرتجع مسودة (Edit draft return)
+        $this->actingAs($this->branch1User)
+            ->put("/sales/returns/{$draftReturn->id}", [
+                'date'          => '2026-05-15',
+                'refund_method' => 'cash',
+                'status'        => 'draft',
+                'notes'         => 'تم التعديل على المسودة',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $draftReturn->refresh();
+        $this->assertEquals('cash', $draftReturn->refund_method);
+        $this->assertEquals('تم التعديل على المسودة', $draftReturn->notes);
+
+        // 1.0 منع تعديل الحقول المالية أو الحالة لمرتجع مؤكد (422) مع السماح بتحديث الملاحظات فقط
         $this->actingAs($this->branch1User)
             ->put("/sales/returns/{$return->id}", [
                 'date'          => '2026-05-15',
                 'refund_method' => 'cash',
                 'status'        => 'confirmed',
-                'notes'         => 'تم التعديل بالنافذة المنبثقة',
+                'notes'         => 'محاولة تعديل مالي',
+            ])
+            ->assertStatus(422);
+
+        $return->refresh();
+        $this->assertEquals('credit', $return->refund_method);
+
+        $this->actingAs($this->branch1User)
+            ->put("/sales/returns/{$return->id}", [
+                'notes' => 'تحديث الملاحظات فقط للمرتجع المؤكد',
             ])
             ->assertRedirect()
             ->assertSessionHas('success');
 
-        $return->refresh();
-        $this->assertEquals('cash', $return->refund_method);
-        $this->assertEquals('تم التعديل بالنافذة المنبثقة', $return->notes);
+        $this->assertEquals('تحديث الملاحظات فقط للمرتجع المؤكد', $return->fresh()->notes);
 
         // 1.1 حظر تعديل مرتجع فرع آخر (403 أو 404 عبر BranchScope)
         $res1 = $this->actingAs($this->branch2User)
             ->put("/sales/returns/{$return->id}", ['notes' => 'محاولة اختراق']);
         $this->assertTrue(in_array($res1->status(), [403, 404]));
 
-        // 2. إضافة قسط للمرتجع (Add Installment)
+        // 2. إضافة قسط للمرتجع المؤكد الآجل (Add Installment on credit return)
         $this->actingAs($this->branch1User)
             ->post("/sales/returns/{$return->id}/payments", [
                 'amount'            => 200,
@@ -454,6 +497,22 @@ class Screens11To15Test extends TestCase
             'amount'         => 200,
             'reference'      => 'PAY-RET-01',
         ]);
+
+        $payment = $return->payments()->firstOrFail();
+
+        $this->assertDatabaseHas('contact_ledger_entries', [
+            'contact_id'     => $this->customer->id,
+            'reference_type' => 'SaleReturnPayment',
+            'reference_id'   => $payment->id,
+            'debit'          => 200.0000,
+            'credit'         => 0,
+        ]);
+
+        $paymentEntry = \App\Models\JournalEntry::where('journalable_type', 'SaleReturnPayment')
+            ->where('journalable_id', $payment->id)
+            ->where('entry_subtype', 'sale_return_refund_payment')
+            ->firstOrFail();
+        $this->assertEquals('posted', $paymentEntry->status);
 
         $return->refresh();
         $this->assertEquals(200.0, (float) $return->paid_amount);
@@ -488,21 +547,31 @@ class Screens11To15Test extends TestCase
             ->getJson("/sales/returns/{$return->id}/payments");
         $this->assertTrue(in_array($res3->status(), [403, 404]));
 
-        // 4. حذف قسط من أقساط المرتجع (Delete Payment)
-        $payment = $return->payments()->first();
+        // 4. حذف قسط من أقساط المرتجع مع عكس القيد وحذف أثر الأستاذ المساعد (Delete Payment)
         $this->actingAs($this->branch1User)
             ->delete("/sales/returns/payments/{$payment->id}")
             ->assertRedirect()
             ->assertSessionHas('success');
 
         $this->assertDatabaseMissing('sale_return_payments', ['id' => $payment->id]);
+        $this->assertDatabaseMissing('contact_ledger_entries', [
+            'reference_type' => 'SaleReturnPayment',
+            'reference_id'   => $payment->id,
+        ]);
+        $this->assertEquals('reversed', $paymentEntry->fresh()->status);
 
-        // 5. حذف المرتجع (Delete Return)
+        // 5. منع حذف المرتجع المؤكد (422) مع السماح بحذف المرتجع المسودة
         $this->actingAs($this->branch1User)
             ->delete("/sales/returns/{$return->id}")
+            ->assertStatus(422);
+
+        $this->assertDatabaseHas('sale_returns', ['id' => $return->id]);
+
+        $this->actingAs($this->branch1User)
+            ->delete("/sales/returns/{$draftReturn->id}")
             ->assertRedirect()
             ->assertSessionHas('success');
 
-        $this->assertDatabaseMissing('sale_returns', ['id' => $return->id]);
+        $this->assertDatabaseMissing('sale_returns', ['id' => $draftReturn->id]);
     }
 }

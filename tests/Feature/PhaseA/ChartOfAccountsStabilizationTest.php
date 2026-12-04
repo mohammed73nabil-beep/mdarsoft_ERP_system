@@ -3,10 +3,17 @@
 namespace Tests\Feature\PhaseA;
 
 use App\Models\Account;
+use App\Models\Branch;
+use App\Models\Business;
+use App\Models\FiscalYear;
+use App\Models\JournalEntry;
+use App\Models\JournalLine;
+use App\Models\User;
 use Database\Seeders\ChartOfAccountsSeeder;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 class ChartOfAccountsStabilizationTest extends TestCase
@@ -181,5 +188,95 @@ class ChartOfAccountsStabilizationTest extends TestCase
 
         $this->expectException(DomainException::class);
         $systemAccount->update(['code' => '8401']);
+    }
+
+    public function test_header_and_parent_flags_stay_synchronized_on_store_and_child_creation(): void
+    {
+        $summary = Account::create([
+            'code' => '8500',
+            'name' => 'حساب رئيسي بالعلم',
+            'type' => 'asset',
+            'nature' => 'debit',
+            'is_parent' => true,
+        ]);
+
+        $this->assertTrue($summary->is_parent);
+        $this->assertTrue($summary->is_header);
+
+        $business = Business::factory()->create();
+        $branch = Branch::factory()->create(['business_id' => $business->id]);
+        $user = User::factory()->create(['branch_id' => $branch->id]);
+        $user->givePermissionTo(Permission::findOrCreate('accounts.view', 'web'));
+
+        $leafParent = Account::create([
+            'code' => '8510',
+            'name' => 'حساب قابل للتفريع',
+            'type' => 'asset',
+            'nature' => 'debit',
+        ]);
+        $this->assertFalse($leafParent->is_header);
+        $this->assertFalse($leafParent->is_parent);
+
+        $this->actingAs($user)
+            ->post('/accounts', [
+                'code' => '8511',
+                'name_ar' => 'حساب فرعي جديد',
+                'type' => 'asset',
+                'nature' => 'debit',
+                'parent_id' => $leafParent->id,
+                'is_parent' => false,
+            ])
+            ->assertRedirect();
+
+        $leafParent->refresh();
+        $this->assertTrue($leafParent->is_parent);
+        $this->assertTrue($leafParent->is_header);
+    }
+
+    public function test_prevent_attaching_child_or_marking_header_when_account_has_journal_lines(): void
+    {
+        $business = Business::factory()->create();
+        $branch = Branch::factory()->create(['business_id' => $business->id]);
+        $fy = FiscalYear::factory()->create(['business_id' => $business->id, 'status' => 'open']);
+        $user = User::factory()->create(['branch_id' => $branch->id]);
+
+        $postedAccount = Account::create([
+            'code' => '8600',
+            'name' => 'حساب عليه قيود',
+            'type' => 'asset',
+            'nature' => 'debit',
+        ]);
+
+        $entry = JournalEntry::create([
+            'entry_number' => 'JE-TEST-8600',
+            'date' => $fy->start_date,
+            'fiscal_year_id' => $fy->id,
+            'branch_id' => $branch->id,
+            'status' => 'draft',
+            'created_by' => $user->id,
+        ]);
+
+        JournalLine::create([
+            'journal_entry_id' => $entry->id,
+            'account_id' => $postedAccount->id,
+            'debit' => 100.0000,
+            'credit' => 0,
+        ]);
+
+        try {
+            Account::create([
+                'code' => '8601',
+                'name' => 'ابن غير مسموح',
+                'type' => 'asset',
+                'nature' => 'debit',
+                'parent_id' => $postedAccount->id,
+            ]);
+            $this->fail('Expected DomainException when adding child to posted account.');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('قيود يومية', $e->getMessage());
+        }
+
+        $this->expectException(DomainException::class);
+        $postedAccount->update(['is_header' => true]);
     }
 }

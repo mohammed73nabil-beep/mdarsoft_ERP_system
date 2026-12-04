@@ -32,7 +32,7 @@ class JournalService
         return DB::transaction(function () use ($entryData, $lines) {
             $this->validateLines($lines);
 
-            $fiscalYear = FiscalYear::findOrFail($entryData['fiscal_year_id']);
+            $fiscalYear = FiscalYear::whereKey($entryData['fiscal_year_id'])->lockForUpdate()->firstOrFail();
             if ($fiscalYear->status === 'closed') {
                 throw new ClosedFiscalYearException();
             }
@@ -81,6 +81,11 @@ class JournalService
     public function post(JournalEntry $entry): JournalEntry
     {
         return DB::transaction(function () use ($entry) {
+            $entry = JournalEntry::withoutGlobalScope(\App\Models\Scopes\BranchScope::class)
+                ->whereKey($entry->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
             if ($entry->status !== 'draft') {
                 throw new ImmutableJournalException('يمكن ترحيل القيود في وضع المسودة فقط.');
             }
@@ -89,7 +94,7 @@ class JournalService
                 throw new DomainException('يجب تحديد الفرع لترحيل القيد اليومي.');
             }
 
-            $fiscalYear = FiscalYear::findOrFail($entry->fiscal_year_id);
+            $fiscalYear = FiscalYear::whereKey($entry->fiscal_year_id)->lockForUpdate()->firstOrFail();
             if ($fiscalYear->status === 'closed') {
                 throw new ClosedFiscalYearException();
             }
@@ -108,13 +113,16 @@ class JournalService
                 throw new UnbalancedJournalException('يجب أن يحتوي القيد على سطرين على الأقل للترحيل.');
             }
 
+            $totalDebitUnits = 0;
+            $totalCreditUnits = 0;
+
             foreach ($lines as $line) {
                 $account = $line->account;
                 if (!$account) {
                     throw new DomainException("الحساب المحدد في السطر غير موجود.");
                 }
 
-                if ($account->is_header) {
+                if ($account->is_header || $account->is_parent || $account->children()->exists()) {
                     throw new HeaderAccountPostingException(
                         "لا يمكن الترحيل على حساب رئيسي: [{$account->code}] {$account->name}"
                     );
@@ -125,12 +133,15 @@ class JournalService
                         "لا يمكن الترحيل على حساب غير نشط: [{$account->code}] {$account->name}"
                     );
                 }
+
+                $totalDebitUnits += $this->decimalToScaledUnits((string) $line->debit);
+                $totalCreditUnits += $this->decimalToScaledUnits((string) $line->credit);
             }
 
-            $totalDebit = round($lines->sum('debit'), 2);
-            $totalCredit = round($lines->sum('credit'), 2);
+            if ($totalDebitUnits !== $totalCreditUnits) {
+                $totalDebit = $this->scaledUnitsToDecimal($totalDebitUnits);
+                $totalCredit = $this->scaledUnitsToDecimal($totalCreditUnits);
 
-            if ($totalDebit !== $totalCredit) {
                 throw new UnbalancedJournalException(
                     "القيد غير متوازن — مجموع المدين ({$totalDebit}) لا يساوي مجموع الدائن ({$totalCredit})."
                 );
@@ -152,6 +163,11 @@ class JournalService
     public function reverse(JournalEntry $entry, ?string $description = null): JournalEntry
     {
         return DB::transaction(function () use ($entry, $description) {
+            $entry = JournalEntry::withoutGlobalScope(\App\Models\Scopes\BranchScope::class)
+                ->whereKey($entry->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
             if ($entry->status !== 'posted') {
                 throw new ImmutableJournalException('يمكن عكس القيود المرحَّلة فقط.');
             }
@@ -160,7 +176,7 @@ class JournalService
                 throw new ImmutableJournalException('تم عكس هذا القيد مسبقاً — لا يمكن عكسه مرة أخرى.');
             }
 
-            $fiscalYear = FiscalYear::findOrFail($entry->fiscal_year_id);
+            $fiscalYear = FiscalYear::whereKey($entry->fiscal_year_id)->lockForUpdate()->firstOrFail();
             if ($fiscalYear->status === 'closed') {
                 throw new ClosedFiscalYearException();
             }
@@ -203,11 +219,15 @@ class JournalService
     }
 
     /**
-     * Calculate account balance from posted journal_lines.
+     * Calculate account balance from posted/reversed journal_lines.
      * Balance = Sum(Debit) - Sum(Credit).
      */
-    public function accountBalance(Account|int $account, ?string $asOf = null): float
+    public function accountBalance(Account|int $account, ?string $asOf = null, ?int $branchId = null): float
     {
+        if ($branchId === -1) {
+            return 0.0;
+        }
+
         $accountId = $account instanceof Account ? $account->id : $account;
 
         $query = DB::table('journal_lines')
@@ -219,9 +239,100 @@ class JournalService
             $query->where('journal_entries.date', '<=', $asOf);
         }
 
-        $result = $query->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as balance')->first();
+        if ($branchId !== null && $branchId > 0) {
+            $query->where('journal_entries.branch_id', $branchId);
+        }
 
-        return round((float) ($result->balance ?? 0), 4);
+        $result = $query->selectRaw('COALESCE(SUM(debit), 0) as sum_debit, COALESCE(SUM(credit), 0) as sum_credit')->first();
+        $netUnits = $this->decimalToScaledUnits((string) ($result->sum_debit ?? '0'))
+            - $this->decimalToScaledUnits((string) ($result->sum_credit ?? '0'));
+
+        return (float) $this->scaledUnitsToDecimal($netUnits);
+    }
+
+    /**
+     * إرجاع مجاميع المدين والدائن لكل حساب بوحدات صحيحة (10000 = 1.0000) دون تقريب float غير دقيق.
+     *
+     * @return array<int, array{debit_units: int, credit_units: int}>
+     */
+    public function accountBalancesSummary(?int $branchId = null, ?string $asOf = null): array
+    {
+        if ($branchId === -1) {
+            return [];
+        }
+
+        $query = DB::table('journal_lines as jl')
+            ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
+            ->whereIn('je.status', ['posted', 'reversed']);
+
+        if ($branchId !== null && $branchId > 0) {
+            $query->where('je.branch_id', $branchId);
+        }
+
+        if ($asOf) {
+            $query->where('je.date', '<=', $asOf);
+        }
+
+        $rows = $query
+            ->selectRaw('jl.account_id, COALESCE(SUM(jl.debit), 0) as total_debit, COALESCE(SUM(jl.credit), 0) as total_credit')
+            ->groupBy('jl.account_id')
+            ->get();
+
+        $summary = [];
+        foreach ($rows as $row) {
+            $summary[(int) $row->account_id] = [
+                'debit_units'  => $this->decimalToScaledUnits((string) $row->total_debit),
+                'credit_units' => $this->decimalToScaledUnits((string) $row->total_credit),
+            ];
+        }
+
+        return $summary;
+    }
+
+    /**
+     * تحويل سلسلة رقمية إلى وحدات صحيحة بمقياس 4 خانات عشرية دون فقدان الدقة عبر float.
+     */
+    public function decimalToScaledUnits(string|int|float $value): int
+    {
+        $raw = trim((string) $value);
+        if ($raw === '' || $raw === '0') {
+            return 0;
+        }
+
+        $negative = false;
+        if (str_starts_with($raw, '-')) {
+            $negative = true;
+            $raw = substr($raw, 1);
+        } elseif (str_starts_with($raw, '+')) {
+            $raw = substr($raw, 1);
+        }
+
+        $parts = explode('.', $raw, 2);
+        $whole = preg_replace('/\D/', '', $parts[0] ?? '0') ?: '0';
+        $fracRaw = preg_replace('/\D/', '', $parts[1] ?? '');
+        $fracPadded = str_pad(substr($fracRaw, 0, 4), 4, '0', STR_PAD_RIGHT);
+
+        $units = ((int) $whole * 10000) + (int) $fracPadded;
+
+        // تقريب النصف للأعلى إذا وُجدت خانة خامسة >= 5
+        if (strlen($fracRaw) > 4 && (int) $fracRaw[4] >= 5) {
+            $units += 1;
+        }
+
+        return $negative ? -$units : $units;
+    }
+
+    /**
+     * تنسيق وحدات المقياس (10000) إلى نص عشري مضبوط بأربع خانات.
+     */
+    public function scaledUnitsToDecimal(int $units): string
+    {
+        $sign = $units < 0 ? '-' : '';
+        $abs = abs($units);
+        $whole = intdiv($abs, 10000);
+        $frac = str_pad((string) ($abs % 10000), 4, '0', STR_PAD_LEFT);
+
+        return "{$sign}{$whole}.{$frac}";
     }
 
     /**
@@ -277,6 +388,10 @@ class JournalService
 
             if ($debit > 0 && $credit > 0) {
                 throw new DomainException("السطر [" . ($index + 1) . "]: لا يمكن تسجيل مدين ودائن معاً في سطر واحد.");
+            }
+
+            if ($debit <= 0 && $credit <= 0) {
+                throw new DomainException("السطر [" . ($index + 1) . "]: يجب أن يحتوي السطر على مبلغ مدين أو دائن أكبر من الصفر.");
             }
         }
     }

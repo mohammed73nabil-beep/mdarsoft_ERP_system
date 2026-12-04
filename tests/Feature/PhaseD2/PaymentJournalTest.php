@@ -384,4 +384,49 @@ class PaymentJournalTest extends TestCase
         $this->expectException(\App\Exceptions\ClosedFiscalYearException::class);
         $journalService->reverse($saleEntry);
     }
+
+    public function test_overpayment_beyond_remaining_invoice_balance_is_rejected(): void
+    {
+        $product = Product::factory()->create(['unit_id' => $this->unit->id]);
+        app(\App\Services\StockService::class)->recordIn(
+            productId: $product->id,
+            variationId: null,
+            warehouseId: $this->warehouse->id,
+            quantity: 5,
+            unitCost: 40,
+            movementType: 'opening_stock',
+        );
+
+        $saleService = app(SaleService::class);
+        $sale = $saleService->create([
+            'contact_id'     => $this->customer->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => now()->toDateString(),
+            'lines'          => [
+                [
+                    'product_id' => $product->id,
+                    'quantity'   => 1,
+                    'unit_id'    => $this->unit->id,
+                    'unit_price' => 100,
+                ],
+            ],
+        ]);
+
+        $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 60,
+            'payment_method_id' => $this->paymentMethod->id,
+        ]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('مبلغ الدفعة يتجاوز الرصيد المتبقي على الفاتورة.');
+
+        $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 41,
+            'payment_method_id' => $this->paymentMethod->id,
+        ]);
+    }
 }

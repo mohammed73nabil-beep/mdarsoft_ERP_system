@@ -49,6 +49,8 @@ class ContactScreensTest extends TestCase
         $this->setUpAdminGate();
 
         $this->business = Business::factory()->create();
+        Branch::first() ?? Branch::factory()->create(['business_id' => $this->business->id]);
+        $this->seed(\Database\Seeders\ChartOfAccountsSeeder::class);
         $this->fiscalYear = FiscalYear::factory()->create(['status' => 'open']);
 
         $this->supplierGroup = ContactGroup::factory()->create([
@@ -836,5 +838,77 @@ class ContactScreensTest extends TestCase
         $grpResp->assertOk();
         $grpProps = $grpResp->viewData('page')['props'];
         $this->assertCount(1, $grpProps['groups']['data']);
+    }
+
+    public function test_new_contact_opening_balances_post_gl_entries_and_link_ledger(): void
+    {
+        $admin = $this->createAdminUser();
+
+        // 1. Supplier with credit opening balance (5000): Debit 3500, Credit 2100
+        $this->actingAs($admin)->post('/contacts/suppliers', [
+            'type'                 => 'supplier',
+            'name'                 => 'مورد افتتاحي دائن',
+            'opening_balance'      => 5000,
+            'opening_balance_type' => 'credit',
+            'is_active'            => true,
+        ])->assertRedirect();
+
+        $supCredit = Contact::where('name', 'مورد افتتاحي دائن')->firstOrFail();
+        $supCreditEntry = \App\Models\JournalEntry::where('journalable_type', 'Contact')
+            ->where('journalable_id', $supCredit->id)
+            ->where('entry_subtype', 'contact_opening_balance')
+            ->firstOrFail();
+        $this->assertEquals('posted', $supCreditEntry->status);
+
+        $supCreditLedger = ContactLedgerEntry::where('contact_id', $supCredit->id)
+            ->where('reference_type', 'opening_balance')
+            ->firstOrFail();
+        $this->assertEquals($supCreditEntry->id, $supCreditLedger->journal_entry_id);
+
+        // 2. Customer with debit opening balance (1200): Debit 1130, Credit 3500
+        $this->actingAs($admin)->post('/contacts/customers', [
+            'type'                 => 'customer',
+            'name'                 => 'عميل افتتاحي مدين',
+            'opening_balance'      => 1200,
+            'opening_balance_type' => 'debit',
+            'is_active'            => true,
+        ])->assertRedirect();
+
+        $custDebit = Contact::where('name', 'عميل افتتاحي مدين')->firstOrFail();
+        $custDebitEntry = \App\Models\JournalEntry::where('journalable_type', 'Contact')
+            ->where('journalable_id', $custDebit->id)
+            ->where('entry_subtype', 'contact_opening_balance')
+            ->firstOrFail();
+
+        // 3. Customer with credit advance (300): Debit 3500, Credit 1130
+        $this->actingAs($admin)->post('/contacts/customers', [
+            'type'                 => 'customer',
+            'name'                 => 'عميل رصيد دائن',
+            'opening_balance'      => 300,
+            'opening_balance_type' => 'credit',
+            'is_active'            => true,
+        ])->assertRedirect();
+
+        // 4. Supplier with debit advance (400): Debit 2100, Credit 3500
+        $this->actingAs($admin)->post('/contacts/suppliers', [
+            'type'                 => 'supplier',
+            'name'                 => 'مورد رصيد مدين',
+            'opening_balance'      => 400,
+            'opening_balance_type' => 'debit',
+            'is_active'            => true,
+        ])->assertRedirect();
+
+        $journalService = app(\App\Services\JournalService::class);
+        $arAcc = Account::where('code', \App\Support\AccountCodes::AR)->firstOrFail();
+        $apAcc = Account::where('code', \App\Support\AccountCodes::AP)->firstOrFail();
+        $obAcc = Account::where('code', \App\Support\AccountCodes::OPENING_BALANCES)->firstOrFail();
+
+        // AR = 1200 - 300 = 900
+        $this->assertEquals(900.0, round($journalService->accountBalance($arAcc), 4));
+        // AP (credit-normal, accountBalance is debit - credit) = 400 - 5000 = -4600
+        $this->assertEquals(-4600.0, round($journalService->accountBalance($apAcc), 4));
+        // 3500 net: (5000 - 1200 + 300 - 400) debit = +3700
+        $this->assertEquals(3700.0, round($journalService->accountBalance($obAcc), 4));
+        $this->assertEquals($custDebitEntry->id, ContactLedgerEntry::where('contact_id', $custDebit->id)->value('journal_entry_id'));
     }
 }

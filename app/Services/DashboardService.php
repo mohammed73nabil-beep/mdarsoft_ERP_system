@@ -424,7 +424,7 @@ class DashboardService
         $liquidQuery = DB::table('journal_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
             ->join('accounts as a', 'a.id', '=', 'jl.account_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', ['posted', 'reversed'])
             ->whereIn('a.code', $liquidCodes)
             ->whereDate('je.date', '<=', $to);
         if ($context['allowed_branch_ids'] !== null) {
@@ -439,7 +439,7 @@ class DashboardService
         $glPeriodQuery = DB::table('journal_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
             ->join('accounts as a', 'a.id', '=', 'jl.account_id')
-            ->where('je.status', 'posted')
+            ->whereIn('je.status', ['posted', 'reversed'])
             ->whereIn('a.code', [AccountCodes::SALES_REVENUE, AccountCodes::COGS])
             ->whereDate('je.date', '>=', $from)
             ->whereDate('je.date', '<=', $to);

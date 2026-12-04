@@ -1,48 +1,129 @@
-import React, { useState } from 'react';
-import { Head, useForm, router } from '@inertiajs/react';
-import AppLayout from '../../Layouts/AppLayout';
+import React, { useMemo, useState } from 'react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import AppLayout from '@/Layouts/AppLayout';
+import PageHeader from '@/Components/Sales/PageHeader';
+import ModalShell from '@/Components/Sales/ModalShell';
 import {
     BookOpen,
     Plus,
     ChevronDown,
-    ChevronRight,
+    ChevronLeft,
     Search,
     Folder,
     FileText,
-    DollarSign,
+    Edit3,
+    Trash2,
+    Power,
+    FileSpreadsheet,
+    Printer,
+    ChevronsDownUp,
+    ChevronsUpDown,
+    AlertCircle,
     CheckCircle2,
-    X,
-    Filter,
-    Layers,
-    ArrowUpRight,
-    ArrowDownLeft
+    TrendingUp,
+    Scale,
+    Landmark,
+    Wallet,
+    RotateCcw,
 } from 'lucide-react';
 
-export default function AccountsIndex({ accountsTree, flatAccounts }) {
-    const [searchTerm, setSearchTerm] = useState('');
-    const [selectedType, setSelectedType] = useState('all');
-    const [expandedNodes, setExpandedNodes] = useState({
-        1: true,
-        2: true,
-        3: true,
-        4: true,
-        5: true,
-        11: true,
-        12: true,
-        21: true,
-        52: true,
-    });
-    const [isModalOpen, setIsModalOpen] = useState(false);
+const TYPE_OPTIONS = [
+    { id: 'all', label: 'الكل' },
+    { id: 'asset', label: '1 الأصول' },
+    { id: 'liability', label: '2 الخصوم' },
+    { id: 'equity', label: '3 حقوق الملكية' },
+    { id: 'revenue', label: '4 الإيرادات' },
+    { id: 'expense', label: '5 المصروفات' },
+];
 
-    // نموذج إضافة حساب جديد
-    const { data, setData, post, processing, errors, reset } = useForm({
+const TYPE_LABELS = {
+    asset: 'أصول',
+    liability: 'خصوم',
+    equity: 'حقوق ملكية',
+    revenue: 'إيرادات',
+    expense: 'مصروفات',
+};
+
+function formatAmount(val) {
+    const num = Number(val || 0);
+    return (
+        num.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 4,
+        }) + ' ر.س'
+    );
+}
+
+function collectAllNodeIds(nodes, out = {}) {
+    (nodes || []).forEach((n) => {
+        out[n.id] = true;
+        if (n.children && n.children.length > 0) {
+            collectAllNodeIds(n.children, out);
+        }
+    });
+    return out;
+}
+
+function collectDefaultExpanded(nodes, out = {}) {
+    (nodes || []).forEach((n) => {
+        if (Number(n.level) <= 2) {
+            out[n.id] = true;
+            if (n.children && n.children.length > 0) {
+                collectDefaultExpanded(n.children, out);
+            }
+        }
+    });
+    return out;
+}
+
+function collectDescendantSet(node, set = new Set()) {
+    if (!node) return set;
+    set.add(node.id);
+    (node.children || []).forEach((c) => collectDescendantSet(c, set));
+    return set;
+}
+
+function findNodeById(nodes, id) {
+    for (const node of nodes || []) {
+        if (Number(node.id) === Number(id)) return node;
+        const found = findNodeById(node.children, id);
+        if (found) return found;
+    }
+    return null;
+}
+
+export default function AccountsIndex({
+    accountsTree = [],
+    flatAccounts = [],
+    metrics = {},
+    branches = [],
+    filters = {},
+    ledgerRoute = null,
+    can = {},
+}) {
+    const { errors: pageErrors = {}, flash = {} } = usePage().props;
+
+    const [searchTerm, setSearchTerm] = useState(filters?.search || '');
+    const [selectedType, setSelectedType] = useState(filters?.type || 'all');
+    const [statusFilter, setStatusFilter] = useState(filters?.is_active ?? 'all');
+    const [selectedBranchId, setSelectedBranchId] = useState(filters?.branch_id || '');
+    const [expandedNodes, setExpandedNodes] = useState(() => collectDefaultExpanded(accountsTree));
+
+    const [formModalOpen, setFormModalOpen] = useState(false);
+    const [editingAccount, setEditingAccount] = useState(null);
+    const [deleteTarget, setDeleteTarget] = useState(null);
+
+    const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
         code: '',
         name_ar: '',
         name_en: '',
         parent_id: '',
         type: 'asset',
         nature: 'debit',
+        is_header: false,
         is_parent: false,
+        is_active: true,
+        description: '',
     });
 
     const toggleNode = (id) => {
@@ -50,409 +131,997 @@ export default function AccountsIndex({ accountsTree, flatAccounts }) {
     };
 
     const expandAll = () => {
-        const allIds = {};
-        const collect = (nodes) => {
-            nodes.forEach((n) => {
-                allIds[n.id] = true;
-                if (n.children && n.children.length > 0) collect(n.children);
-            });
-        };
-        collect(accountsTree || []);
-        setExpandedNodes(allIds);
+        setExpandedNodes(collectAllNodeIds(accountsTree));
     };
 
     const collapseAll = () => {
         setExpandedNodes({});
     };
 
+    const handleBranchChange = (branchId) => {
+        setSelectedBranchId(branchId);
+        router.get(
+            '/accounts',
+            {
+                search: searchTerm || undefined,
+                type: selectedType !== 'all' ? selectedType : undefined,
+                is_active: statusFilter !== 'all' ? statusFilter : undefined,
+                branch_id: branchId || undefined,
+            },
+            { preserveState: true, preserveScroll: true }
+        );
+    };
+
+    const resetFilters = () => {
+        setSearchTerm('');
+        setSelectedType('all');
+        setStatusFilter('all');
+        if (selectedBranchId) {
+            handleBranchChange('');
+        }
+    };
+
+    const openCreateModal = (presetParent = null) => {
+        clearErrors();
+        setEditingAccount(null);
+        const parentType = presetParent ? presetParent.type : 'asset';
+        const parentNature = presetParent
+            ? presetParent.nature
+            : parentType === 'asset' || parentType === 'expense'
+                ? 'debit'
+                : 'credit';
+
+        setData({
+            code: '',
+            name_ar: '',
+            name_en: '',
+            parent_id: presetParent ? String(presetParent.id) : '',
+            type: parentType,
+            nature: parentNature,
+            is_header: false,
+            is_parent: false,
+            is_active: true,
+            description: '',
+        });
+        setFormModalOpen(true);
+    };
+
+    const openEditModal = (account) => {
+        clearErrors();
+        setEditingAccount(account);
+        setData({
+            code: account.code || '',
+            name_ar: account.name_ar || account.name || '',
+            name_en: account.name_en || '',
+            parent_id: account.parent_id ? String(account.parent_id) : '',
+            type: account.type || 'asset',
+            nature: account.nature || 'debit',
+            is_header: Boolean(account.is_header),
+            is_parent: Boolean(account.is_header),
+            is_active: Boolean(account.is_active),
+            description: account.description || '',
+        });
+        setFormModalOpen(true);
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
-        post('/accounts', {
-            onSuccess: () => {
-                setIsModalOpen(false);
-                reset();
-            },
+        if (editingAccount) {
+            put(`/accounts/${editingAccount.id}`, {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setFormModalOpen(false);
+                    setEditingAccount(null);
+                    reset();
+                },
+            });
+        } else {
+            post('/accounts', {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setFormModalOpen(false);
+                    reset();
+                },
+            });
+        }
+    };
+
+    const handleToggleActive = (account) => {
+        router.post(
+            `/accounts/${account.id}/toggle-active`,
+            {},
+            { preserveScroll: true }
+        );
+    };
+
+    const confirmDelete = () => {
+        if (!deleteTarget) return;
+        router.delete(`/accounts/${deleteTarget.id}`, {
+            preserveScroll: true,
+            onSuccess: () => setDeleteTarget(null),
+            onFinish: () => setDeleteTarget(null),
         });
     };
 
-    // فلترة الحسابات
-    const matchesFilter = (node) => {
-        const matchesSearch =
-            !searchTerm ||
-            node.name_ar.includes(searchTerm) ||
-            node.code.includes(searchTerm);
-        const matchesType =
-            selectedType === 'all' || node.type === selectedType;
+    const buildCsvExportUrl = () => {
+        const params = new URLSearchParams();
+        params.set('export', 'csv');
+        if (searchTerm.trim()) params.set('search', searchTerm.trim());
+        if (selectedType && selectedType !== 'all') params.set('type', selectedType);
+        if (statusFilter !== 'all') params.set('is_active', statusFilter);
+        if (selectedBranchId) params.set('branch_id', selectedBranchId);
+        return `/accounts?${params.toString()}`;
+    };
 
-        if (matchesSearch && matchesType) return true;
+    const matchesNode = (node) => {
+        const q = searchTerm.trim().toLowerCase();
+        const searchOk =
+            !q ||
+            (node.code && node.code.toLowerCase().includes(q)) ||
+            (node.name_ar && node.name_ar.toLowerCase().includes(q)) ||
+            (node.name_en && node.name_en.toLowerCase().includes(q)) ||
+            (node.name && node.name.toLowerCase().includes(q));
 
+        const typeOk = selectedType === 'all' || node.type === selectedType;
+        const statusOk =
+            statusFilter === 'all' ||
+            (statusFilter === '1' && node.is_active) ||
+            (statusFilter === '0' && !node.is_active);
+
+        if (searchOk && typeOk && statusOk) return true;
         if (node.children && node.children.length > 0) {
-            return node.children.some(matchesFilter);
+            return node.children.some(matchesNode);
         }
         return false;
     };
 
-    // مكوّن العرض الشجري التفاعلي
-    const renderTree = (nodes, depth = 0) => {
-        return nodes
-            .filter(matchesFilter)
-            .map((node) => {
-                const hasChildren = node.children && node.children.length > 0;
-                const isExpanded = expandedNodes[node.id];
+    const excludedParentIds = useMemo(() => {
+        if (!editingAccount) return new Set();
+        const targetNode = findNodeById(accountsTree, editingAccount.id);
+        return collectDescendantSet(targetNode, new Set([editingAccount.id]));
+    }, [editingAccount, accountsTree]);
 
-                return (
-                    <div key={node.id} className="select-none">
-                        <div
-                            className={`flex items-center justify-between py-2.5 px-3 rounded-xl transition duration-150 group border border-transparent ${
-                                hasChildren
-                                    ? 'hover:bg-slate-800/60 font-bold text-slate-200'
-                                    : 'hover:bg-slate-800/40 text-slate-300'
-                            }`}
-                            style={{ paddingRight: `${depth * 24 + 12}px` }}
-                        >
-                            {/* معلومات الحساب والتوسيع */}
-                            <div className="flex items-center gap-2.5 flex-1 overflow-hidden">
+    const availableParents = useMemo(() => {
+        return (flatAccounts || []).filter((acc) => {
+            if (acc.level >= 5) return false;
+            if (acc.has_journal_lines) return false;
+            if (excludedParentIds.has(acc.id)) return false;
+            return true;
+        });
+    }, [flatAccounts, excludedParentIds]);
+
+    const hasActiveFilter = Boolean(
+        searchTerm.trim() || selectedType !== 'all' || statusFilter !== 'all'
+    );
+
+    const renderRows = (nodes, depth = 0) => {
+        const rows = [];
+        (nodes || [])
+            .filter(matchesNode)
+            .forEach((node) => {
+                const hasChildren = Boolean(node.children && node.children.length > 0);
+                const isExpanded = hasActiveFilter ? true : Boolean(expandedNodes[node.id]);
+
+                const deleteBlockReason = node.is_system
+                    ? 'حساب نظامي لا يمكن حذفه'
+                    : node.children_count > 0
+                        ? 'حساب تندرج تحته حسابات فرعية'
+                        : node.has_journal_lines
+                            ? 'حساب مرتبط بقيود يومية'
+                            : node.has_operational_links
+                                ? 'حساب مرتبط بخزينة/بنك/ضريبة/منتج'
+                                : '';
+
+                const toggleBlockReason = node.is_system
+                    ? 'لا يمكن تعطيل الحساب النظامي الأساسي'
+                    : '';
+
+                rows.push(
+                    <tr
+                        key={node.id}
+                        className={`border-b border-slate-200/80 transition hover:bg-blue-50/40 ${
+                            node.is_header ? 'bg-slate-50/90 font-semibold' : 'bg-white'
+                        } ${!node.is_active ? 'opacity-65' : ''}`}
+                    >
+                        {/* الكود */}
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-200">
+                                {node.code}
+                            </span>
+                        </td>
+
+                        {/* اسم الحساب والشجرة */}
+                        <td className="px-3 py-2.5 min-w-[260px]">
+                            <div
+                                className="flex items-center gap-2"
+                                style={{ paddingRight: `${depth * 22}px` }}
+                            >
                                 {hasChildren ? (
                                     <button
                                         type="button"
                                         onClick={() => toggleNode(node.id)}
-                                        className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-700/60 transition"
+                                        className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 transition print:hidden"
+                                        title={isExpanded ? 'طي الفرع' : 'توسيع الفرع'}
                                     >
-                                        {isExpanded ? (
-                                            <ChevronDown size={16} />
-                                        ) : (
-                                            <ChevronRight size={16} />
-                                        )}
+                                        {isExpanded ? <ChevronDown size={16} /> : <ChevronLeft size={16} />}
                                     </button>
                                 ) : (
-                                    <div className="w-6 flex items-center justify-center">
-                                        <div className="w-1.5 h-1.5 rounded-full bg-slate-600"></div>
-                                    </div>
+                                    <span className="w-6 inline-flex justify-center text-slate-300">•</span>
                                 )}
-
-                                <div
-                                    className={`p-1.5 rounded-lg ${
-                                        hasChildren
-                                            ? 'bg-blue-600/20 text-blue-400 border border-blue-500/20'
-                                            : 'bg-slate-800 text-slate-400'
-                                    }`}
-                                >
-                                    {hasChildren ? <Folder size={15} /> : <FileText size={15} />}
-                                </div>
-
-                                <span className="font-mono text-sm font-bold text-sky-400 bg-sky-950/60 px-2 py-0.5 rounded border border-sky-800/40">
-                                    {node.code}
-                                </span>
-
-                                <span className="truncate text-sm font-bold text-white group-hover:text-blue-300 transition">
-                                    {node.name_ar}
-                                </span>
-
-                                {node.name_en && (
-                                    <span className="text-sm text-slate-500 hidden md:inline">
-                                        ({node.name_en})
-                                    </span>
-                                )}
-                            </div>
-
-                            {/* طبيعة الحساب والرصيد */}
-                            <div className="flex items-center gap-4 text-sm shrink-0">
-                                <span className="px-2 py-0.5 rounded text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                                    المستوى {node.level}
-                                </span>
 
                                 <span
-                                    className={`text-sm font-bold px-2 py-0.5 rounded ${
-                                        node.nature === 'debit'
-                                            ? 'text-emerald-400 bg-emerald-950/40 border border-emerald-800/30'
-                                            : 'text-blue-400 bg-blue-950/40 border border-blue-800/30'
-                                    }`}
+                                    className="p-1.5 rounded-lg shrink-0"
+                                    style={
+                                        node.is_header
+                                            ? {
+                                                  background: 'var(--color-action-light)',
+                                                  color: 'var(--color-action)',
+                                              }
+                                            : {
+                                                  background: '#F1F5F9',
+                                                  color: '#475569',
+                                              }
+                                    }
                                 >
-                                    {node.nature === 'debit' ? 'مدين' : 'دائن'}
+                                    {node.is_header ? <Folder size={15} /> : <FileText size={15} />}
                                 </span>
 
-                                <div className="min-w-[120px] text-left">
-                                    <span className={`text-sm font-bold px-2 py-0.5 rounded ${
-                                        node.is_header
-                                            ? 'text-amber-400 bg-amber-950/40 border border-amber-800/30'
-                                            : 'text-slate-300 bg-slate-800 border border-slate-700'
-                                    }`}>
-                                        {node.is_header ? 'رئيسي (تجميعي)' : (node.is_system ? 'فرعي نظامي' : 'فرعي')}
-                                    </span>
+                                <div className="min-w-0">
+                                    <div className="text-sm font-bold text-slate-900 truncate">
+                                        {node.name_ar}
+                                    </div>
+                                    {node.name_en && (
+                                        <div className="text-xs text-slate-500 truncate">
+                                            {node.name_en}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
-                        </div>
+                        </td>
 
-                        {/* الأبناء */}
-                        {hasChildren && isExpanded && (
-                            <div className="space-y-0.5">
-                                {renderTree(node.children, depth + 1)}
+                        {/* المستوى */}
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                                L{node.level}
+                            </span>
+                        </td>
+
+                        {/* النوع */}
+                        <td className="px-3 py-2.5 whitespace-nowrap text-xs font-semibold text-slate-700">
+                            {TYPE_LABELS[node.type] || node.type}
+                        </td>
+
+                        {/* الطبيعة */}
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-bold border"
+                                style={
+                                    node.nature === 'debit'
+                                        ? {
+                                              background: 'var(--color-badge-paid-bg)',
+                                              color: 'var(--color-badge-paid-text)',
+                                              borderColor: 'var(--color-badge-paid-border)',
+                                          }
+                                        : {
+                                              background: 'var(--color-badge-sent-bg)',
+                                              color: 'var(--color-badge-sent-text)',
+                                              borderColor: 'var(--color-badge-sent-border)',
+                                          }
+                                }
+                            >
+                                {node.nature === 'debit' ? 'مدين' : 'دائن'}
+                            </span>
+                        </td>
+
+                        {/* التصنيف */}
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-bold border"
+                                style={
+                                    node.is_header
+                                        ? {
+                                              background: 'var(--color-badge-partial-bg)',
+                                              color: 'var(--color-badge-partial-text)',
+                                              borderColor: 'var(--color-badge-partial-border)',
+                                          }
+                                        : node.is_system
+                                            ? {
+                                                  background: 'var(--color-badge-confirmed-bg)',
+                                                  color: 'var(--color-badge-confirmed-text)',
+                                                  borderColor: 'var(--color-badge-confirmed-border)',
+                                              }
+                                            : {
+                                                  background: 'var(--color-badge-draft-bg)',
+                                                  color: 'var(--color-badge-draft-text)',
+                                                  borderColor: 'var(--color-badge-draft-border)',
+                                              }
+                                }
+                            >
+                                {node.is_header ? 'رئيسي تجميعي' : node.is_system ? 'فرعي نظامي' : 'فرعي'}
+                            </span>
+                        </td>
+
+                        {/* إجمالي مدين */}
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-slate-700">
+                            {formatAmount(node.debit_total)}
+                        </td>
+
+                        {/* إجمالي دائن */}
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-slate-700">
+                            {formatAmount(node.credit_total)}
+                        </td>
+
+                        {/* الرصيد الفعلي */}
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs font-bold">
+                            <span
+                                className={
+                                    Number(node.natural_balance) < 0
+                                        ? 'text-red-700'
+                                        : Number(node.natural_balance) > 0
+                                            ? 'text-emerald-700'
+                                            : 'text-slate-500'
+                                }
+                            >
+                                {formatAmount(node.natural_balance)}
+                            </span>
+                        </td>
+
+                        {/* الحالة */}
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-bold border"
+                                style={
+                                    node.is_active
+                                        ? {
+                                              background: 'var(--color-badge-paid-bg)',
+                                              color: 'var(--color-badge-paid-text)',
+                                              borderColor: 'var(--color-badge-paid-border)',
+                                          }
+                                        : {
+                                              background: 'var(--color-badge-unpaid-bg)',
+                                              color: 'var(--color-badge-unpaid-text)',
+                                              borderColor: 'var(--color-badge-unpaid-border)',
+                                          }
+                                }
+                            >
+                                {node.is_active ? 'نشط' : 'معطل'}
+                            </span>
+                        </td>
+
+                        {/* الإجراءات */}
+                        <td className="px-3 py-2.5 whitespace-nowrap print:hidden">
+                            <div className="flex items-center gap-1.5">
+                                {can.create && node.is_header && node.level < 5 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => openCreateModal(node)}
+                                        className="px-2 py-1 rounded-lg text-xs font-bold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition flex items-center gap-1"
+                                        title="إضافة حساب فرعي تحت هذا الحساب"
+                                    >
+                                        <Plus size={14} />
+                                        <span>فرع</span>
+                                    </button>
+                                )}
+
+                                {can.edit && (
+                                    <button
+                                        type="button"
+                                        onClick={() => openEditModal(node)}
+                                        className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                                        title="تعديل الحساب"
+                                    >
+                                        <Edit3 size={14} />
+                                    </button>
+                                )}
+
+                                {can.toggle_active && (
+                                    <button
+                                        type="button"
+                                        disabled={Boolean(toggleBlockReason)}
+                                        onClick={() => handleToggleActive(node)}
+                                        className={`p-1.5 rounded-lg border transition ${
+                                            toggleBlockReason
+                                                ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
+                                                : node.is_active
+                                                    ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                                                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                        }`}
+                                        title={
+                                            toggleBlockReason ||
+                                            (node.is_active ? 'تعطيل الحساب' : 'تفعيل الحساب')
+                                        }
+                                    >
+                                        <Power size={14} />
+                                    </button>
+                                )}
+
+                                {can.delete && (
+                                    <button
+                                        type="button"
+                                        disabled={Boolean(deleteBlockReason)}
+                                        onClick={() => setDeleteTarget(node)}
+                                        className={`p-1.5 rounded-lg border transition ${
+                                            deleteBlockReason
+                                                ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
+                                                : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                                        }`}
+                                        title={deleteBlockReason || 'حذف الحساب'}
+                                    >
+                                        <Trash2 size={14} />
+                                    </button>
+                                )}
+
+                                {ledgerRoute ? (
+                                    <Link
+                                        href={`${ledgerRoute}?account_id=${node.id}`}
+                                        className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 text-xs font-semibold transition"
+                                        title="عرض كشف حركة الحساب"
+                                    >
+                                        كشف الحركة
+                                    </Link>
+                                ) : (
+                                    <span
+                                        className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 text-xs font-semibold cursor-not-allowed"
+                                        title="كشف حركة الحساب يتوفر عند تفعيل دفعة التقارير المالية"
+                                    >
+                                        كشف الحركة
+                                    </span>
+                                )}
                             </div>
-                        )}
-                    </div>
+                        </td>
+                    </tr>
                 );
+
+                if (hasChildren && isExpanded) {
+                    rows.push(...renderRows(node.children, depth + 1));
+                }
             });
+
+        return rows;
     };
+
+    const renderedRows = renderRows(accountsTree);
 
     return (
         <AppLayout title="دليل الحسابات (شجرة الحسابات)">
             <Head title="دليل الحسابات" />
 
-            {/* العنوان وأزرار التحكم */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-                <div>
-                    <h2 className="text-2xl font-black text-white flex items-center gap-2">
-                        <BookOpen className="text-blue-500" />
-                        <span>دليل الحسابات المحاسبي (Chart of Accounts)</span>
-                    </h2>
-                    <p className="text-sm text-slate-400 mt-1">
-                        إدارة الهيكل المالي الشجري والمستوى المحاسبي لجميع حسابات المؤسسة
-                    </p>
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                        onClick={expandAll}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold transition"
-                    >
-                        توسيع الكل
-                    </button>
-                    <button
-                        onClick={collapseAll}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold transition"
-                    >
-                        طي الكل
-                    </button>
-                    <button
-                        onClick={() => setIsModalOpen(true)}
-                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition"
-                    >
-                        <Plus size={16} />
-                        <span>إضافة حساب جديد</span>
-                    </button>
-                </div>
-            </div>
-
-            {/* أدوات البحث والفلترة */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 mb-6 flex flex-col md:flex-row gap-4 items-center justify-between">
-                <div className="relative w-full md:w-80">
-                    <Search className="absolute right-3 top-2.5 text-slate-500" size={16} />
-                    <input
-                        type="text"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="ابحث بكود أو اسم الحساب..."
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl pr-9 pl-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                    >
-                    </input>
-                </div>
-
-                {/* أزرار الفلترة حسب النوع */}
-                <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0">
-                    {[
-                        { id: 'all', label: 'الكل' },
-                        { id: 'asset', label: '1 الأصول' },
-                        { id: 'liability', label: '2 الخصوم' },
-                        { id: 'equity', label: '3 حقوق الملكية' },
-                        { id: 'revenue', label: '4 الإيرادات' },
-                        { id: 'expense', label: '5 المصروفات' },
-                    ].map((tab) => (
+            <PageHeader
+                title="دليل الحسابات المحاسبي (شجرة الحسابات)"
+                icon={BookOpen}
+                breadcrumb="الحسابات / دليل الحسابات"
+                actions={
+                    <>
                         <button
-                            key={tab.id}
-                            onClick={() => setSelectedType(tab.id)}
-                            className={`px-3 py-1.5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
-                                selectedType === tab.id
-                                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
-                                    : 'bg-slate-950 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
-                            }`}
+                            type="button"
+                            onClick={expandAll}
+                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs"
                         >
-                            {tab.label}
+                            <ChevronsUpDown size={15} />
+                            <span>توسيع الكل</span>
                         </button>
-                    ))}
-                </div>
-            </div>
-
-            {/* شجرة الحسابات الرئيسية */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl">
-                <div className="border-b border-slate-800 pb-3 mb-4 flex items-center justify-between text-sm font-bold text-slate-400">
-                    <span>الشجرة المحاسبية</span>
-                    <div className="flex items-center gap-8">
-                        <span>المستوى / الطبيعة</span>
-                        <span className="w-28 text-left">تصنيف الحساب</span>
-                    </div>
-                </div>
-
-                <div className="space-y-1">
-                    {accountsTree && accountsTree.length > 0 ? (
-                        renderTree(accountsTree)
-                    ) : (
-                        <div className="text-center py-12 text-slate-500">
-                            لا توجد حسابات مسجلة حالياً
-                        </div>
-                    )}
-                </div>
-            </div>
-
-            {/* نافذة مودال: إضافة حساب جديد */}
-            {isModalOpen && (
-                <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl relative">
-                        <div className="flex items-center justify-between mb-5 border-b border-slate-800 pb-3">
-                            <h3 className="text-base font-bold text-white flex items-center gap-2">
-                                <Plus size={18} className="text-blue-500" />
-                                <span>إضافة حساب محاسبي جديد</span>
-                            </h3>
+                        <button
+                            type="button"
+                            onClick={collapseAll}
+                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs"
+                        >
+                            <ChevronsDownUp size={15} />
+                            <span>طي الكل</span>
+                        </button>
+                        <a
+                            href={buildCsvExportUrl()}
+                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs"
+                        >
+                            <FileSpreadsheet size={15} className="text-emerald-600" />
+                            <span>تصدير CSV</span>
+                        </a>
+                        <button
+                            type="button"
+                            onClick={() => window.print()}
+                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs print:hidden"
+                        >
+                            <Printer size={15} />
+                            <span>طباعة</span>
+                        </button>
+                        {can.create && (
                             <button
-                                onClick={() => setIsModalOpen(false)}
-                                className="text-slate-400 hover:text-white p-1 rounded-lg"
+                                type="button"
+                                onClick={() => openCreateModal(null)}
+                                className="px-4 py-2 rounded-xl text-white text-xs font-bold shadow-2xs transition flex items-center gap-1.5"
+                                style={{ background: 'var(--color-action)' }}
+                                onMouseEnter={(e) =>
+                                    (e.currentTarget.style.background = 'var(--color-action-hover)')
+                                }
+                                onMouseLeave={(e) =>
+                                    (e.currentTarget.style.background = 'var(--color-action)')
+                                }
                             >
-                                <X size={18} />
+                                <Plus size={16} />
+                                <span>إضافة حساب جديد</span>
                             </button>
-                        </div>
+                        )}
+                    </>
+                }
+            />
 
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            <div>
-                                <label className="block text-sm font-bold text-slate-300 mb-1">
-                                    الحساب الأب (المستوى الأعلى)
-                                </label>
-                                <select
-                                    value={data.parent_id}
-                                    onChange={(e) => {
-                                        const pId = e.target.value;
-                                        const parent = flatAccounts.find((a) => a.id == pId);
-                                        setData({
-                                            ...data,
-                                            parent_id: pId,
-                                            type: parent ? parent.type : data.type,
-                                            nature: parent ? parent.nature : data.nature,
-                                        });
-                                    }}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                >
-                                    <option value="">-- حساب رئيسي (بدون أب) --</option>
-                                    {(flatAccounts || []).map((acc) => (
-                                        <option key={acc.id} value={acc.id}>
-                                            {acc.code} - {acc.name_ar}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-bold text-slate-300 mb-1">
-                                        كود الحساب *
-                                    </label>
-                                    <input
-                                        type="text"
-                                        required
-                                        value={data.code}
-                                        onChange={(e) => setData('code', e.target.value)}
-                                        placeholder="مثال: 110104"
-                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-blue-500"
-                                    />
-                                    {errors.code && (
-                                        <p className="text-sm text-rose-400 mt-1">{errors.code}</p>
-                                    )}
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-bold text-slate-300 mb-1">
-                                        طبيعة الحساب *
-                                    </label>
-                                    <select
-                                        value={data.nature}
-                                        onChange={(e) => setData('nature', e.target.value)}
-                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                    >
-                                        <option value="debit">مدين (Debit)</option>
-                                        <option value="credit">دائن (Credit)</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-bold text-slate-300 mb-1">
-                                    اسم الحساب بالعربية *
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={data.name_ar}
-                                    onChange={(e) => setData('name_ar', e.target.value)}
-                                    placeholder="اسم الحساب بالعربي..."
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                />
-                                {errors.name_ar && (
-                                    <p className="text-sm text-rose-400 mt-1">{errors.name_ar}</p>
-                                )}
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-bold text-slate-300 mb-1">
-                                    اسم الحساب بالإنجليزية (اختياري)
-                                </label>
-                                <input
-                                    type="text"
-                                    value={data.name_en}
-                                    onChange={(e) => setData('name_en', e.target.value)}
-                                    placeholder="Account Name in English..."
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-bold text-slate-300 mb-1">
-                                        نوع الحساب *
-                                    </label>
-                                    <select
-                                        value={data.type}
-                                        onChange={(e) => setData('type', e.target.value)}
-                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                    >
-                                        <option value="asset">1 - أصول (Asset)</option>
-                                        <option value="liability">2 - خصوم (Liability)</option>
-                                        <option value="equity">3 - حقوق ملكية (Equity)</option>
-                                        <option value="revenue">4 - إيرادات (Revenue)</option>
-                                        <option value="expense">5 - مصروفات (Expense)</option>
-                                    </select>
-                                </div>
-
-                                <div className="flex items-center gap-2 pt-6">
-                                    <input
-                                        type="checkbox"
-                                        id="is_parent"
-                                        checked={data.is_parent}
-                                        onChange={(e) => setData('is_parent', e.target.checked)}
-                                        className="rounded border-slate-700 bg-slate-950 text-blue-600 focus:ring-0"
-                                    />
-                                    <label htmlFor="is_parent" className="text-sm font-bold text-slate-300 cursor-pointer">
-                                        حساب رئيسي (تندرج تحته فروع)
-                                    </label>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsModalOpen(false)}
-                                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold transition"
-                                >
-                                    إلغاء
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={processing}
-                                    className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition disabled:opacity-50"
-                                >
-                                    {processing ? 'جاري الحفظ...' : 'حفظ الحساب'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
+            {/* تنبيهات النجاح والأخطاء */}
+            {flash?.success && (
+                <div className="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold flex items-center gap-2">
+                    <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+                    <span>{flash.success}</span>
                 </div>
             )}
+
+            {(pageErrors?.error || Object.keys(pageErrors || {}).length > 0) && !formModalOpen && (
+                <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm font-semibold flex items-center gap-2">
+                    <AlertCircle size={18} className="text-red-600 shrink-0" />
+                    <span>{pageErrors.error || Object.values(pageErrors)[0]}</span>
+                </div>
+            )}
+
+            {/* بطاقات ملخص دليل الحسابات والأرصدة الفعلية */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center gap-3">
+                    <div
+                        className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                        style={{
+                            background: 'var(--color-action-light)',
+                            color: 'var(--color-action)',
+                            border: '1px solid var(--color-action-border)',
+                        }}
+                    >
+                        <Landmark className="w-5 h-5" />
+                    </div>
+                    <div>
+                        <span className="text-slate-500 text-xs font-semibold block">إجمالي الأصول</span>
+                        <span className="text-base font-mono font-bold text-slate-900 block mt-0.5">
+                            {formatAmount(metrics?.assets)}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 bg-amber-50 text-amber-700 border border-amber-200">
+                        <Scale className="w-5 h-5" />
+                    </div>
+                    <div>
+                        <span className="text-slate-500 text-xs font-semibold block">إجمالي الخصوم</span>
+                        <span className="text-base font-mono font-bold text-slate-900 block mt-0.5">
+                            {formatAmount(metrics?.liabilities)}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        <Wallet className="w-5 h-5" />
+                    </div>
+                    <div>
+                        <span className="text-slate-500 text-xs font-semibold block">حقوق الملكية</span>
+                        <span className="text-base font-mono font-bold text-slate-900 block mt-0.5">
+                            {formatAmount(metrics?.equity)}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <TrendingUp className="w-5 h-5" />
+                    </div>
+                    <div>
+                        <span className="text-slate-500 text-xs font-semibold block">الإيرادات مقابل المصروفات</span>
+                        <span className="text-xs font-mono font-bold text-emerald-700 block mt-0.5">
+                            + {formatAmount(metrics?.revenue)}
+                        </span>
+                        <span className="text-xs font-mono font-bold text-red-700 block">
+                            - {formatAmount(metrics?.expense)}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 bg-slate-100 text-slate-700 border border-slate-200">
+                        <BookOpen className="w-5 h-5" />
+                    </div>
+                    <div>
+                        <span className="text-slate-500 text-xs font-semibold block">إجمالي الحسابات</span>
+                        <span className="text-base font-mono font-bold text-slate-900 block mt-0.5">
+                            {metrics?.total_accounts ?? flatAccounts.length}
+                        </span>
+                        <span className="text-xs text-slate-500 block">
+                            تجميعي {metrics?.header_count ?? 0} | فرعي {metrics?.leaf_count ?? 0}
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            {/* شريط البحث والفلاتر */}
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs mb-6 space-y-4 print:hidden">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                    <div className="md:col-span-5">
+                        <label className="text-xs font-bold text-slate-700 mb-1 block">
+                            بحث بالكود أو الاسم العربي أو الإنجليزي
+                        </label>
+                        <div className="relative">
+                            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
+                            <input
+                                type="text"
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                                placeholder="مثال: 1111 أو الصندوق أو Cash..."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="md:col-span-3">
+                        <label className="text-xs font-bold text-slate-700 mb-1 block">حالة النشاط</label>
+                        <select
+                            value={statusFilter}
+                            onChange={(e) => setStatusFilter(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none transition"
+                        >
+                            <option value="all">جميع الحالات</option>
+                            <option value="1">نشط فقط</option>
+                            <option value="0">معطل فقط</option>
+                        </select>
+                    </div>
+
+                    {can.view_all_branches && branches.length > 0 && (
+                        <div className="md:col-span-3">
+                            <label className="text-xs font-bold text-slate-700 mb-1 block">
+                                عرض الأرصدة حسب الفرع
+                            </label>
+                            <select
+                                value={selectedBranchId}
+                                onChange={(e) => handleBranchChange(e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none transition"
+                            >
+                                <option value="">كل الفروع</option>
+                                {branches.map((b) => (
+                                    <option key={b.id} value={String(b.id)}>
+                                        {b.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+
+                    <div className="md:col-span-1 flex justify-end">
+                        <button
+                            type="button"
+                            onClick={resetFilters}
+                            className="w-full md:w-auto px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold transition flex items-center justify-center gap-1"
+                            title="إعادة ضبط الفلاتر"
+                        >
+                            <RotateCcw size={14} />
+                            <span>إعادة</span>
+                        </button>
+                    </div>
+                </div>
+
+                {/* تبويبات نوع الحساب */}
+                <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
+                    {TYPE_OPTIONS.map((tab) => {
+                        const active = selectedType === tab.id;
+                        return (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setSelectedType(tab.id)}
+                                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition border ${
+                                    active
+                                        ? 'text-white shadow-2xs'
+                                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                }`}
+                                style={
+                                    active
+                                        ? {
+                                              background: 'var(--color-action)',
+                                              borderColor: 'var(--color-action)',
+                                          }
+                                        : undefined
+                                }
+                            >
+                                {tab.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+
+            {/* جدول شجرة الحسابات الخماسية */}
+            <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
+                <div className="overflow-x-auto">
+                    <table className="w-full text-right border-collapse">
+                        <thead>
+                            <tr
+                                className="text-xs font-bold border-b border-slate-200"
+                                style={{
+                                    background: 'var(--color-header-bg)',
+                                    color: 'var(--color-header-text)',
+                                }}
+                            >
+                                <th className="px-3 py-3 whitespace-nowrap">الكود</th>
+                                <th className="px-3 py-3 whitespace-nowrap">اسم الحساب (الشجرة)</th>
+                                <th className="px-3 py-3 text-center whitespace-nowrap">المستوى</th>
+                                <th className="px-3 py-3 whitespace-nowrap">النوع</th>
+                                <th className="px-3 py-3 whitespace-nowrap">الطبيعة</th>
+                                <th className="px-3 py-3 whitespace-nowrap">التصنيف</th>
+                                <th className="px-3 py-3 whitespace-nowrap">إجمالي المدين</th>
+                                <th className="px-3 py-3 whitespace-nowrap">إجمالي الدائن</th>
+                                <th className="px-3 py-3 whitespace-nowrap">الرصيد الحالي</th>
+                                <th className="px-3 py-3 whitespace-nowrap">الحالة</th>
+                                <th className="px-3 py-3 whitespace-nowrap print:hidden">إجراءات</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {renderedRows.length > 0 ? (
+                                renderedRows
+                            ) : (
+                                <tr>
+                                    <td colSpan={11} className="px-6 py-12 text-center text-sm text-slate-500">
+                                        لا توجد حسابات مطابقة لمعايير البحث الحالية.
+                                    </td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {/* نافذة إنشاء / تعديل الحساب */}
+            <ModalShell
+                open={formModalOpen}
+                onClose={() => {
+                    setFormModalOpen(false);
+                    setEditingAccount(null);
+                }}
+                title={editingAccount ? `تعديل الحساب: ${editingAccount.code}` : 'إضافة حساب محاسبي جديد'}
+                maxWidth="max-w-xl"
+            >
+                <form onSubmit={handleSubmit} className="space-y-4">
+                    {errors.error && (
+                        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                            {errors.error}
+                        </div>
+                    )}
+
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                            الحساب الأب (اختياري — بحد أقصى 5 مستويات)
+                        </label>
+                        <select
+                            disabled={Boolean(editingAccount?.has_subtree_journal_lines)}
+                            value={data.parent_id}
+                            onChange={(e) => {
+                                const pId = e.target.value;
+                                const parent = flatAccounts.find((a) => String(a.id) === String(pId));
+                                setData({
+                                    ...data,
+                                    parent_id: pId,
+                                    type: parent ? parent.type : data.type,
+                                    nature: parent ? parent.nature : data.nature,
+                                });
+                            }}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                        >
+                            <option value="">-- حساب رئيسي (المستوى 1 بدون أب) --</option>
+                            {availableParents.map((acc) => (
+                                <option key={acc.id} value={String(acc.id)}>
+                                    {acc.code} - {acc.name_ar} (L{acc.level})
+                                </option>
+                            ))}
+                        </select>
+                        {editingAccount?.has_subtree_journal_lines && (
+                            <p className="text-xs text-amber-700 mt-1">
+                                لا يمكن نقل الحساب أو تغيير تصنيفه لوجود قيود يومية على الحساب أو أحد أبنائه.
+                            </p>
+                        )}
+                        {errors.parent_id && (
+                            <p className="text-xs text-red-600 font-semibold mt-1">{errors.parent_id}</p>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                كود الحساب *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                disabled={Boolean(editingAccount?.is_system)}
+                                value={data.code}
+                                onChange={(e) => setData('code', e.target.value)}
+                                placeholder="مثال: 1112"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                            />
+                            {editingAccount?.is_system && (
+                                <p className="text-xs text-amber-700 mt-1">لا يمكن تغيير كود الحساب النظامي.</p>
+                            )}
+                            {errors.code && (
+                                <p className="text-xs text-red-600 font-semibold mt-1">{errors.code}</p>
+                            )}
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                طبيعة الحساب *
+                            </label>
+                            <select
+                                disabled={Boolean(editingAccount?.has_subtree_journal_lines)}
+                                value={data.nature}
+                                onChange={(e) => setData('nature', e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                            >
+                                <option value="debit">مدين (Debit)</option>
+                                <option value="credit">دائن (Credit)</option>
+                            </select>
+                            {errors.nature && (
+                                <p className="text-xs text-red-600 font-semibold mt-1">{errors.nature}</p>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                اسم الحساب بالعربية *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={data.name_ar}
+                                onChange={(e) => setData('name_ar', e.target.value)}
+                                placeholder="اسم الحساب بالعربي..."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                            />
+                            {(errors.name_ar || errors.name) && (
+                                <p className="text-xs text-red-600 font-semibold mt-1">
+                                    {errors.name_ar || errors.name}
+                                </p>
+                            )}
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                اسم الحساب بالإنجليزية (اختياري)
+                            </label>
+                            <input
+                                type="text"
+                                value={data.name_en}
+                                onChange={(e) => setData('name_en', e.target.value)}
+                                placeholder="Account Name..."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                            />
+                            {errors.name_en && (
+                                <p className="text-xs text-red-600 font-semibold mt-1">{errors.name_en}</p>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                نوع الحساب *
+                            </label>
+                            <select
+                                disabled={Boolean(data.parent_id) || Boolean(editingAccount?.has_subtree_journal_lines)}
+                                value={data.type}
+                                onChange={(e) => {
+                                    const nextType = e.target.value;
+                                    const autoNature =
+                                        nextType === 'asset' || nextType === 'expense' ? 'debit' : 'credit';
+                                    setData({ ...data, type: nextType, nature: autoNature });
+                                }}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                            >
+                                <option value="asset">1 - أصول (Asset)</option>
+                                <option value="liability">2 - خصوم (Liability)</option>
+                                <option value="equity">3 - حقوق ملكية (Equity)</option>
+                                <option value="revenue">4 - إيرادات (Revenue)</option>
+                                <option value="expense">5 - مصروفات (Expense)</option>
+                            </select>
+                            {errors.type && (
+                                <p className="text-xs text-red-600 font-semibold mt-1">{errors.type}</p>
+                            )}
+                        </div>
+
+                        <div className="flex flex-col justify-center gap-2 pt-4">
+                            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    disabled={
+                                        Boolean(editingAccount?.children_count > 0) ||
+                                        Boolean(editingAccount?.has_journal_lines)
+                                    }
+                                    checked={data.is_header}
+                                    onChange={(e) =>
+                                        setData({
+                                            ...data,
+                                            is_header: e.target.checked,
+                                            is_parent: e.target.checked,
+                                        })
+                                    }
+                                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                                />
+                                <span>حساب تجميعي رئيسي (يمنع الترحيل المباشر عليه)</span>
+                            </label>
+                            {errors.is_header && (
+                                <p className="text-xs text-red-600 font-semibold">{errors.is_header}</p>
+                            )}
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">الوصف (اختياري)</label>
+                        <textarea
+                            rows={2}
+                            value={data.description}
+                            onChange={(e) => setData('description', e.target.value)}
+                            placeholder="ملاحظات أو وصف استخدام الحساب..."
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
+                        />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setFormModalOpen(false);
+                                setEditingAccount(null);
+                            }}
+                            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition"
+                        >
+                            إلغاء
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="px-5 py-2 rounded-xl text-white text-xs font-bold shadow-2xs transition disabled:opacity-50"
+                            style={{ background: 'var(--color-action)' }}
+                        >
+                            {processing ? 'جاري الحفظ...' : editingAccount ? 'حفظ التعديلات' : 'حفظ الحساب'}
+                        </button>
+                    </div>
+                </form>
+            </ModalShell>
+
+            {/* نافذة تأكيد الحذف */}
+            <ModalShell
+                open={Boolean(deleteTarget)}
+                onClose={() => setDeleteTarget(null)}
+                title="تأكيد حذف الحساب المحاسبي"
+                maxWidth="max-w-md"
+            >
+                {deleteTarget && (
+                    <div className="space-y-4">
+                        <p className="text-sm text-slate-700 leading-relaxed">
+                            هل أنت متأكد من حذف الحساب{' '}
+                            <span className="font-mono font-bold text-slate-900">[{deleteTarget.code}]</span>{' '}
+                            <span className="font-bold text-slate-900">{deleteTarget.name_ar}</span>؟
+                            هذا الإجراء لا يمكن التراجع عنه.
+                        </p>
+                        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                            <button
+                                type="button"
+                                onClick={() => setDeleteTarget(null)}
+                                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition"
+                            >
+                                إلغاء
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmDelete}
+                                className="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition"
+                            >
+                                تأكيد الحذف
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </ModalShell>
         </AppLayout>
     );
 }

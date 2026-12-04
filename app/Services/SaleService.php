@@ -6,6 +6,7 @@ use App\Exceptions\MissingAccountException;
 use App\Models\ContactLedgerEntry;
 use App\Models\Discount;
 use App\Models\FiscalYear;
+use App\Models\JournalEntry;
 use App\Models\Product;
 use App\Models\ProductSerial;
 use App\Models\Quotation;
@@ -19,6 +20,8 @@ use App\Models\SalePayment;
 use App\Models\SaleReturn;
 use App\Models\SaleReturnLine;
 use App\Models\SaleReturnLineSerial;
+use App\Models\SaleReturnPayment;
+use App\Models\Tax;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -35,16 +38,28 @@ class SaleService
     /**
      * احتساب الضريبة والمجاميع للسطر من إعدادات الصنف في الخادم مع التقريب لنصف للأعلى لخانتين
      */
-    public function computeLineTaxAndTotals(?Product $product, float $netAfterDiscount, ?float $fallbackTax = null): array
+    public function computeLineTaxAndTotals(?Product $product, float $netAfterDiscount, ?float $fallbackTax = null, ?int $lineTaxId = null): array
     {
         $tax = 0.0;
         $taxType = 'exclusive';
-        $taxId = $product?->tax_id;
+        $taxId = $product?->tax_id ?? $lineTaxId;
 
         if ($product && $product->tax_id) {
             $product->loadMissing('tax');
             $taxRate = (float) ($product->tax?->rate ?? 0);
             $taxType = $product->tax_type ?? 'exclusive';
+
+            if ($taxRate > 0) {
+                if ($taxType === 'inclusive') {
+                    $tax = round($netAfterDiscount * $taxRate / (100 + $taxRate), 2, PHP_ROUND_HALF_UP);
+                } else {
+                    $tax = round($netAfterDiscount * $taxRate / 100, 2, PHP_ROUND_HALF_UP);
+                }
+            }
+        } elseif ($lineTaxId) {
+            $taxModel = Tax::find($lineTaxId);
+            $taxRate = (float) ($taxModel?->rate ?? 0);
+            $taxType = $product?->tax_type ?? 'exclusive';
 
             if ($taxRate > 0) {
                 if ($taxType === 'inclusive') {
@@ -162,13 +177,19 @@ class SaleService
                 // ── احتساب الضريبة من إعداد المنتج (مصدر حقيقة واحد في الخادم) ──
                 $productForTax = $product ?? Product::find($line['product_id']);
                 $netAfterDiscount = ($price * $qty) - $lineDiscount;
-                $calc = $this->computeLineTaxAndTotals($productForTax, $netAfterDiscount, isset($line['tax_amount']) ? (float)$line['tax_amount'] : null);
+                $calc = $this->computeLineTaxAndTotals(
+                    $productForTax,
+                    $netAfterDiscount,
+                    isset($line['tax_amount']) ? (float) $line['tax_amount'] : null,
+                    isset($line['tax_id']) ? (int) $line['tax_id'] : null,
+                );
                 $tax       = $calc['tax_amount'];
                 $subtotal  = $calc['subtotal'];
                 $lineTotal = $calc['total_amount'];
 
                 return [
                     ...$line,
+                    'tax_id'          => $calc['tax_id'],
                     'quantity'        => $qty,
                     'unit_price'      => $price,
                     'discount_amount' => $lineDiscount,
@@ -222,6 +243,7 @@ class SaleService
             if ($headerDiscountAmount < 0) {
                 throw new InvalidArgumentException('خصم الفاتورة لا يمكن أن يكون سالباً.');
             }
+            $headerDiscountAmount = round($headerDiscountAmount, 4);
 
             // Recalculate line taxes on net AFTER header discount (proportional allocation)
             if ($headerDiscountAmount > 0 && $subtotal > 0) {
@@ -237,13 +259,16 @@ class SaleService
                     }
                     $taxableNet = max(0, $lineSub - $share);
                     $productForTax = Product::with('tax')->find($line['product_id']);
-                    $taxRate = (float) ($productForTax?->tax?->rate ?? 0);
-                    if ($productForTax && $productForTax->tax_id && $taxRate > 0) {
-                        $newTax = round($taxableNet * $taxRate / 100, 2, PHP_ROUND_HALF_UP);
-                    } elseif ($lineSub > 0 && (float) $line['tax_amount'] > 0) {
-                        $newTax = round((float) $line['tax_amount'] * ($taxableNet / $lineSub), 2, PHP_ROUND_HALF_UP);
+                    $effectiveTaxId = $productForTax?->tax_id ?? ($line['tax_id'] ?? null);
+                    if ($effectiveTaxId) {
+                        $taxRate = $productForTax?->tax_id
+                            ? (float) ($productForTax->tax?->rate ?? 0)
+                            : (float) (Tax::find($effectiveTaxId)?->rate ?? 0);
+                        $newTax = $taxRate > 0
+                            ? round($taxableNet * $taxRate / 100, 2, PHP_ROUND_HALF_UP)
+                            : 0.0;
                     } else {
-                        $newTax = 0.0;
+                        $newTax = (float) $line['tax_amount'];
                     }
                     $line['tax_amount']   = $newTax;
                     $line['total_amount'] = round($lineSub + $newTax, 4);
@@ -432,6 +457,8 @@ class SaleService
     public function recordPayment(SaleOrder $order, array $data): SalePayment
     {
         return DB::transaction(function () use ($order, $data) {
+            $order = SaleOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+
             if ($order->status === 'cancelled') {
                 throw new InvalidArgumentException('لا يمكن إضافة دفعة لفاتورة مبيعات ملغاة.');
             }
@@ -439,6 +466,13 @@ class SaleService
             $amount = round((float) $data['amount'], 4);
             if ($amount <= 0) {
                 throw new InvalidArgumentException('مبلغ الدفعة يجب أن يكون أكبر من الصفر.');
+            }
+
+            $alreadyPaid = round((float) $order->payments()->sum('amount'), 4);
+            $total = round((float) $order->total_amount, 4);
+            $remaining = round(max(0, $total - $alreadyPaid), 4);
+            if ($amount > $remaining + 0.0001) {
+                throw new InvalidArgumentException('مبلغ الدفعة يتجاوز الرصيد المتبقي على الفاتورة.');
             }
 
             $payment = SalePayment::create([
@@ -708,6 +742,91 @@ class SaleService
             $this->accountingService->postSaleReturn($return->fresh(['lines.product']));
 
             return $return->fresh('lines.serials');
+        });
+    }
+
+    /**
+     * تسجيل قسط استرداد لمرتجع مبيعات مؤكد (آجل) مع القيد المحاسبي ودفتر الأستاذ المساعد.
+     */
+    public function recordReturnPayment(SaleReturn $saleReturn, array $data): SaleReturnPayment
+    {
+        return DB::transaction(function () use ($saleReturn, $data) {
+            $saleReturn = SaleReturn::whereKey($saleReturn->id)->lockForUpdate()->firstOrFail();
+
+            if ($saleReturn->status !== 'confirmed') {
+                throw new InvalidArgumentException('لا يمكن تسجيل قسط استرداد لمرتجع مبيعات غير مؤكد.');
+            }
+
+            $hasCashRefundEntry = JournalEntry::where('journalable_type', 'SaleReturn')
+                ->where('journalable_id', $saleReturn->id)
+                ->where('entry_subtype', 'sale_return_refund')
+                ->where('status', 'posted')
+                ->exists();
+
+            if ($saleReturn->refund_method === 'cash' || $hasCashRefundEntry) {
+                throw new InvalidArgumentException('هذا المرتجع مسدد نقداً بالكامل ولا يقبل أقساط استرداد إضافية.');
+            }
+
+            $amount = round((float) $data['amount'], 4);
+            if ($amount <= 0) {
+                throw new InvalidArgumentException('مبلغ قسط الاسترداد يجب أن يكون أكبر من الصفر.');
+            }
+
+            $alreadyPaid = round((float) $saleReturn->payments()->sum('amount'), 4);
+            $total = round((float) $saleReturn->total_amount, 4);
+            $remaining = round(max(0, $total - $alreadyPaid), 4);
+            if ($amount > $remaining + 0.0001) {
+                throw new InvalidArgumentException('مبلغ قسط الاسترداد يتجاوز الرصيد المتبقي للمرتجع.');
+            }
+
+            $payment = SaleReturnPayment::create([
+                'sale_return_id'    => $saleReturn->id,
+                'amount'            => $amount,
+                'payment_method_id' => $data['payment_method_id'],
+                'date'              => $data['date'],
+                'reference'         => $data['reference'] ?? ('REF-' . strtoupper(substr(uniqid(), -5))),
+                'notes'             => $data['notes'] ?? null,
+                'user_id'           => Auth::id() ?? $data['user_id'] ?? null,
+            ]);
+
+            if ($saleReturn->contact_id) {
+                ContactLedgerEntry::create([
+                    'contact_id'     => $saleReturn->contact_id,
+                    'fiscal_year_id' => $saleReturn->fiscal_year_id,
+                    'date'           => $data['date'],
+                    'debit'          => $amount,
+                    'credit'         => 0,
+                    'reference_type' => 'SaleReturnPayment',
+                    'reference_id'   => $payment->id,
+                    'description'    => "قسط استرداد مرتجع مبيعات رقم {$saleReturn->return_number}",
+                ]);
+            }
+
+            $this->accountingService->postSaleReturnRefundPayment($payment);
+
+            return $payment;
+        });
+    }
+
+    /**
+     * حذف قسط استرداد لمرتجع مبيعات مع عكس قيده المحاسبي وحذف أثره من دفتر الأستاذ المساعد.
+     */
+    public function deleteReturnPayment(SaleReturnPayment $payment): bool
+    {
+        return DB::transaction(function () use ($payment) {
+            $payment = SaleReturnPayment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
+
+            $this->accountingService->reverseForDocument(
+                'SaleReturnPayment',
+                $payment->id,
+                "عكس قيد قسط استرداد مرتجع مبيعات محذوف #{$payment->id}"
+            );
+
+            ContactLedgerEntry::where('reference_type', 'SaleReturnPayment')
+                ->where('reference_id', $payment->id)
+                ->delete();
+
+            return (bool) $payment->delete();
         });
     }
 

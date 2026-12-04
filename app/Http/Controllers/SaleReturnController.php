@@ -2,15 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\MissingAccountException;
 use App\Http\Requests\StoreSaleReturnRequest;
 use App\Models\Branch;
 use App\Models\Contact;
+use App\Models\JournalEntry;
 use App\Models\PaymentMethod;
 use App\Models\SaleOrder;
 use App\Models\SaleReturn;
 use App\Models\SaleReturnPayment;
+use App\Models\StockMovement;
 use App\Models\Warehouse;
 use App\Services\SaleService;
+use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,6 +22,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 
 class SaleReturnController extends Controller
 {
@@ -241,6 +246,26 @@ class SaleReturnController extends Controller
             'notes'         => 'nullable|string|max:1000',
         ]);
 
+        if ($this->isProtectedReturn($saleReturn)) {
+            $currentDate = $saleReturn->date instanceof \DateTimeInterface
+                ? $saleReturn->date->format('Y-m-d')
+                : (string) $saleReturn->date;
+
+            $changesProtectedField = (isset($data['date']) && $data['date'] !== $currentDate)
+                || (isset($data['refund_method']) && $data['refund_method'] !== $saleReturn->refund_method)
+                || (isset($data['status']) && $data['status'] !== $saleReturn->status);
+
+            if ($changesProtectedField) {
+                abort(422, 'لا يمكن تعديل التاريخ أو طريقة الاسترداد أو الحالة لمرتجع مبيعات مؤكد أو مرحّل.');
+            }
+
+            if (array_key_exists('notes', $data)) {
+                $saleReturn->update(['notes' => $data['notes']]);
+            }
+
+            return back()->with('success', 'تم تحديث ملاحظات المرتجع بنجاح.');
+        }
+
         $saleReturn->update(array_filter($data, fn ($val) => $val !== null));
 
         return back()->with('success', 'تم تعديل بيانات المرتجع بنجاح.');
@@ -258,6 +283,10 @@ class SaleReturnController extends Controller
             abort(403, 'غير مصرح لك بحذف مرتجع تابع لفرع آخر.');
         }
 
+        if ($this->isProtectedReturn($saleReturn) || $saleReturn->payments()->exists()) {
+            abort(422, 'لا يمكن حذف مرتجع مبيعات مؤكد أو مرتبط بقيود محاسبية أو حركات مخزون أو أقساط استرداد.');
+        }
+
         DB::transaction(function () use ($saleReturn) {
             // حذف الأقساط والأسطر ثم المرتجع
             $saleReturn->payments()->delete();
@@ -271,7 +300,7 @@ class SaleReturnController extends Controller
     /**
      * إضافة قسط للمرتجع (Add Return Installment)
      */
-    public function storePayment(Request $request, SaleReturn $saleReturn): RedirectResponse
+    public function storePayment(Request $request, SaleReturn $saleReturn): RedirectResponse|JsonResponse
     {
         $user = $request->user();
         abort_unless($user?->can('sales.returns_list.view'), 403, 'غير مصرح لك بإضافة قسط للمرتجع.');
@@ -288,15 +317,18 @@ class SaleReturnController extends Controller
             'notes'             => 'nullable|string|max:500',
         ]);
 
-        SaleReturnPayment::create([
-            'sale_return_id'    => $saleReturn->id,
-            'amount'            => (float) $data['amount'],
-            'payment_method_id' => $data['payment_method_id'],
-            'date'              => $data['date'],
-            'reference'         => $data['reference'] ?? ('REF-' . strtoupper(substr(uniqid(), -5))),
-            'notes'             => $data['notes'] ?? null,
-            'user_id'           => Auth::id() ?? $user->id,
-        ]);
+        try {
+            $this->saleService->recordReturnPayment($saleReturn, [
+                ...$data,
+                'user_id' => Auth::id() ?? $user?->id,
+            ]);
+        } catch (InvalidArgumentException | MissingAccountException | DomainException $e) {
+            if ($request->wantsJson() && ! $request->header('X-Inertia')) {
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
+
+            return back()->withErrors(['amount' => $e->getMessage()])->withInput();
+        }
 
         return back()->with('success', 'تم تسجيل قسط استرداد المرتجع بنجاح.');
     }
@@ -340,8 +372,28 @@ class SaleReturnController extends Controller
             abort(403, 'غير مصرح لك بحذف قسط لمرتجع تابع لفرع آخر.');
         }
 
-        $payment->delete();
+        $this->saleService->deleteReturnPayment($payment);
 
         return back()->with('success', 'تم حذف قسط المرتجع بنجاح.');
+    }
+
+    private function isProtectedReturn(SaleReturn $saleReturn): bool
+    {
+        if ($saleReturn->status === 'confirmed') {
+            return true;
+        }
+
+        $hasJournal = JournalEntry::where('journalable_type', 'SaleReturn')
+            ->where('journalable_id', $saleReturn->id)
+            ->whereIn('status', ['posted', 'reversed'])
+            ->exists();
+
+        if ($hasJournal) {
+            return true;
+        }
+
+        return StockMovement::where('reference_type', 'SaleReturn')
+            ->where('reference_id', $saleReturn->id)
+            ->exists();
     }
 }

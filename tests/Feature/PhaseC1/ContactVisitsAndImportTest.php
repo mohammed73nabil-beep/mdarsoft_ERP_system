@@ -31,6 +31,7 @@ class ContactVisitsAndImportTest extends TestCase
     {
         parent::setUp();
         $this->seed(PhaseASeeder::class);
+        $this->seed(\Database\Seeders\ChartOfAccountsSeeder::class);
 
         $this->fiscalYear = FiscalYear::first() ?? FiscalYear::create([
             'name'       => '2026',
@@ -285,12 +286,23 @@ class ContactVisitsAndImportTest extends TestCase
         $this->assertEquals('0.00', $newRep->commission_rate);
         $this->assertEquals($newRep->id, $customer->representative_id);
 
-        // Customer opening balance ledger entry (debit 750)
+        // Customer opening balance ledger entry (debit 750) + GL entry
         $this->assertDatabaseHas('contact_ledger_entries', [
             'contact_id'     => $customer->id,
             'reference_type' => 'opening_balance',
             'debit'          => '750.0000',
             'credit'         => '0.0000',
+        ]);
+        $custLedger = ContactLedgerEntry::where('contact_id', $customer->id)
+            ->where('reference_type', 'opening_balance')
+            ->firstOrFail();
+        $this->assertNotNull($custLedger->journal_entry_id);
+        $this->assertDatabaseHas('journal_entries', [
+            'id'               => $custLedger->journal_entry_id,
+            'journalable_type' => 'Contact',
+            'journalable_id'   => $customer->id,
+            'entry_subtype'    => 'contact_opening_balance',
+            'status'           => 'posted',
         ]);
 
         // Supplier check
@@ -305,6 +317,17 @@ class ContactVisitsAndImportTest extends TestCase
             'reference_type' => 'opening_balance',
             'debit'          => '0.0000',
             'credit'         => '1200.0000',
+        ]);
+        $supLedger = ContactLedgerEntry::where('contact_id', $supplier->id)
+            ->where('reference_type', 'opening_balance')
+            ->firstOrFail();
+        $this->assertNotNull($supLedger->journal_entry_id);
+        $this->assertDatabaseHas('journal_entries', [
+            'id'               => $supLedger->journal_entry_id,
+            'journalable_type' => 'Contact',
+            'journalable_id'   => $supplier->id,
+            'entry_subtype'    => 'contact_opening_balance',
+            'status'           => 'posted',
         ]);
 
         // Both check

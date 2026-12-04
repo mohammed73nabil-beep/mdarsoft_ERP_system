@@ -2,16 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Branch;
 use App\Models\Contact;
 use App\Models\ContactGroup;
 use App\Models\ContactLedgerEntry;
 use App\Models\FiscalYear;
 use App\Models\Representative;
 use App\Models\SellingPriceGroup;
+use App\Services\AccountingService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -20,6 +23,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ContactImportController extends Controller
 {
     public const MAX_ROWS = 500;
+
+    public function __construct(
+        private readonly AccountingService $accountingService,
+    ) {}
 
     protected function authorizeImport(Request $request): void
     {
@@ -183,6 +190,7 @@ class ContactImportController extends Controller
 
         DB::transaction(function () use ($parsed, &$createdCount) {
             $openFiscalYear = FiscalYear::where('status', 'open')->first();
+            $branchId = Auth::user()?->branch_id ?? Branch::query()->orderBy('id')->value('id');
             $nextNumberBase = ((int) Contact::withTrashed()->max('id')) + 1;
 
             foreach ($parsed['rows'] as $rowData) {
@@ -251,15 +259,30 @@ class ContactImportController extends Controller
                 ]);
 
                 if ($openingBalance > 0 && $openFiscalYear) {
+                    if (! $branchId) {
+                        throw new \DomainException('يجب وجود فرع واحد على الأقل لتسجيل قيد الرصيد الافتتاحي.');
+                    }
+
+                    $entryDate = now()->toDateString();
+                    $journalEntry = $this->accountingService->postContactOpeningBalance(
+                        contact:      $contact,
+                        amount:       $openingBalance,
+                        balanceType:  $openingBalanceType,
+                        branchId:     (int) $branchId,
+                        fiscalYearId: $openFiscalYear->id,
+                        date:         $entryDate,
+                    );
+
                     ContactLedgerEntry::create([
-                        'contact_id'     => $contact->id,
-                        'fiscal_year_id' => $openFiscalYear->id,
-                        'date'           => now()->toDateString(),
-                        'debit'          => $openingBalanceType === 'debit' ? $openingBalance : 0,
-                        'credit'         => $openingBalanceType === 'credit' ? $openingBalance : 0,
-                        'reference_type' => 'opening_balance',
-                        'reference_id'   => $contact->id,
-                        'description'    => 'رصيد افتتاحي (استيراد جهات الاتصال)',
+                        'contact_id'       => $contact->id,
+                        'journal_entry_id' => $journalEntry->id,
+                        'fiscal_year_id'   => $openFiscalYear->id,
+                        'date'             => $entryDate,
+                        'debit'            => $openingBalanceType === 'debit' ? $openingBalance : 0,
+                        'credit'           => $openingBalanceType === 'credit' ? $openingBalance : 0,
+                        'reference_type'   => 'opening_balance',
+                        'reference_id'     => $contact->id,
+                        'description'      => 'رصيد افتتاحي (استيراد جهات الاتصال)',
                     ]);
                 }
 

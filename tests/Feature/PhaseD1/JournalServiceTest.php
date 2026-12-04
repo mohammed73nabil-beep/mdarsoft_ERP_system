@@ -495,4 +495,102 @@ class JournalServiceTest extends TestCase
         $this->assertTrue($adminRole->hasPermissionTo('journal.post'));
         $this->assertTrue($adminRole->hasPermissionTo('journal.reverse'));
     }
+
+    public function test_four_decimal_imbalance_is_rejected_and_four_decimal_balance_posts(): void
+    {
+        $balanced = $this->journalService->create([
+            'date'           => $this->fiscalYear->start_date,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id'      => $this->branch->id,
+            'description'    => 'قيد متوازن 4 خانات',
+        ], [
+            ['account_id' => $this->cashAccount->id, 'debit' => 100.1234, 'credit' => 0],
+            ['account_id' => $this->revenueAccount->id, 'debit' => 0, 'credit' => 100.1234],
+        ]);
+        $posted = $this->journalService->post($balanced);
+        $this->assertEquals('posted', $posted->status);
+
+        $unbalanced = $this->journalService->create([
+            'date'           => $this->fiscalYear->start_date,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id'      => $this->branch->id,
+            'description'    => 'فرق بالخانات الأربع',
+        ], [
+            ['account_id' => $this->cashAccount->id, 'debit' => 100.0040, 'credit' => 0],
+            ['account_id' => $this->revenueAccount->id, 'debit' => 0, 'credit' => 100.0000],
+        ]);
+
+        $this->expectException(UnbalancedJournalException::class);
+        $this->journalService->post($unbalanced);
+    }
+
+    public function test_zero_amount_line_is_rejected(): void
+    {
+        $this->expectException(DomainException::class);
+
+        $this->journalService->create([
+            'date'           => $this->fiscalYear->start_date,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id'      => $this->branch->id,
+        ], [
+            ['account_id' => $this->cashAccount->id, 'debit' => 0, 'credit' => 0],
+            ['account_id' => $this->revenueAccount->id, 'debit' => 0, 'credit' => 0],
+        ]);
+    }
+
+    public function test_posting_to_account_with_is_parent_or_children_only_throws_header_exception(): void
+    {
+        $summaryOnlyParent = Account::create([
+            'code'      => '8700',
+            'name'      => 'حساب أب قديم',
+            'type'      => 'asset',
+            'nature'    => 'debit',
+            'is_parent' => true,
+        ]);
+        // Simulate legacy inconsistency where is_header is false in DB
+        DB::table('accounts')->where('id', $summaryOnlyParent->id)->update(['is_header' => false, 'is_parent' => true]);
+
+        $entry = $this->journalService->create([
+            'date'           => $this->fiscalYear->start_date,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id'      => $this->branch->id,
+        ], [
+            ['account_id' => $summaryOnlyParent->id, 'debit' => 50.0000, 'credit' => 0],
+            ['account_id' => $this->revenueAccount->id, 'debit' => 0, 'credit' => 50.0000],
+        ]);
+
+        $this->expectException(HeaderAccountPostingException::class);
+        $this->journalService->post($entry);
+    }
+
+    public function test_stale_entry_model_cannot_post_or_reverse_twice_due_to_row_lock(): void
+    {
+        $entry = $this->journalService->create([
+            'date'           => $this->fiscalYear->start_date,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id'      => $this->branch->id,
+        ], [
+            ['account_id' => $this->cashAccount->id, 'debit' => 120.0000, 'credit' => 0],
+            ['account_id' => $this->revenueAccount->id, 'debit' => 0, 'credit' => 120.0000],
+        ]);
+
+        $staleDraft = clone $entry;
+        $this->journalService->post($entry);
+
+        // Stale draft model must still be rejected by post() via lockForUpdate re-read
+        try {
+            $this->journalService->post($staleDraft);
+            $this->fail('Expected ImmutableJournalException on stale draft post.');
+        } catch (ImmutableJournalException $e) {
+            $this->assertStringContainsString('المسودة', $e->getMessage());
+        }
+
+        $postedEntry = $entry->fresh();
+        $stalePosted = clone $postedEntry;
+        $this->journalService->reverse($postedEntry);
+
+        // Stale posted model must be rejected by reverse() via lockForUpdate re-read
+        $this->expectException(ImmutableJournalException::class);
+        $this->journalService->reverse($stalePosted);
+    }
 }
