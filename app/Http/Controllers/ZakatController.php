@@ -22,9 +22,12 @@ use App\Services\ZatcaService;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ZakatController extends Controller
@@ -39,11 +42,14 @@ class ZakatController extends Controller
         $user = $request->user();
         abort_unless($user?->can('zakat.view'), 403, 'غير مصرح لك بالوصول إلى موديول الزكاة.');
 
-        $tab = in_array($request->input('tab'), ['dashboard', 'sales', 'returns', 'onboarding'], true)
+        $tab = in_array($request->input('tab'), ['dashboard', 'sales', 'returns', 'phase2', 'onboarding'], true)
             ? (string) $request->input('tab')
             : 'sales';
 
         $canViewAllBranches = (bool) $user->can('branches.view_all');
+        $userBusinessId = $user->branch_id
+            ? (int) Branch::withoutGlobalScope(BranchScope::class)->where('id', $user->branch_id)->value('business_id')
+            : null;
 
         // 1. KPI Dashboard (derived from real SaleOrder records)
         $kpiQuery = SaleOrder::query()->where('status', '!=', 'cancelled');
@@ -218,15 +224,23 @@ class ZakatController extends Controller
             return $ret;
         });
 
-        // 4. Branches & Onboarding Configs
-        $branches = $canViewAllBranches
-            ? Branch::where('is_active', true)->orderBy('id')->get(['id', 'name', 'code', 'address', 'phone'])
-            : ($user->branch_id
-                ? Branch::where('id', $user->branch_id)->where('is_active', true)->get(['id', 'name', 'code', 'address', 'phone'])
-                : collect());
+        // 4. Branches & Onboarding Configs (business-scoped)
+        $branchesQuery = Branch::where('is_active', true)->orderBy('id');
+        if ($userBusinessId) {
+            $branchesQuery->where('business_id', $userBusinessId);
+        }
+        if (! $canViewAllBranches) {
+            if ($user->branch_id) {
+                $branchesQuery->where('id', $user->branch_id);
+            } else {
+                $branchesQuery->whereRaw('1 = 0');
+            }
+        }
+        $branches = $branchesQuery->get(['id', 'business_id', 'name', 'code', 'address', 'phone']);
+        $allowedBranchIds = $branches->pluck('id')->all();
 
         $branchConfigs = ZatcaBranchConfig::query()
-            ->whereIn('branch_id', $branches->pluck('id'))
+            ->whereIn('branch_id', $allowedBranchIds)
             ->get()
             ->keyBy('branch_id');
 
@@ -235,20 +249,30 @@ class ZakatController extends Controller
         $this->applyBranchScope($devCountQuery, $user, $canViewAllBranches);
         $this->applyBranchScope($simCountQuery, $user, $canViewAllBranches);
 
+        // 5. Phase 2 EGS Units & Certificates (strictly sanitized — NO secrets/keys/CSID/CSR)
+        $egsUnits = $this->buildSanitizedEgsUnits($allowedBranchIds, $userBusinessId);
+
+        // 6. Phase 2 KPIs & Documents
+        $phase2Kpis = $this->buildPhase2Kpis($allowedBranchIds, $userBusinessId);
+        $phase2Documents = $this->buildPhase2Documents($request, $allowedBranchIds, $userBusinessId, $perPage, $tab);
+
         return Inertia::render('Zakat/Index', [
-            'activeTab'      => $tab,
-            'kpi'            => $kpi,
-            'sales'          => $sales,
-            'returns'        => $returns,
-            'returnsSummary' => $returnsSummary,
-            'branches'       => $branches,
-            'settings'       => ZatcaSetting::current(),
-            'branchConfigs'  => $branchConfigs,
-            'portalCounts'   => [
+            'activeTab'        => $tab,
+            'kpi'              => $kpi,
+            'sales'            => $sales,
+            'returns'          => $returns,
+            'returnsSummary'   => $returnsSummary,
+            'branches'         => $branches,
+            'settings'         => ZatcaSetting::current(),
+            'branchConfigs'    => $branchConfigs,
+            'egs_units'        => $egsUnits,
+            'phase2_kpis'      => $phase2Kpis,
+            'phase2_documents' => $phase2Documents,
+            'portalCounts'     => [
                 'developer'  => $devCountQuery->count(),
                 'simulation' => $simCountQuery->count(),
             ],
-            'filters'        => $request->only(['branch_id', 'zatca_status', 'payment_status', 'date_from', 'date_to', 'search', 'sort_by', 'sort_dir', 'per_page']),
+            'filters'        => $request->only(['branch_id', 'zatca_status', 'payment_status', 'date_from', 'date_to', 'search', 'sort_by', 'sort_dir', 'per_page', 'p2_status', 'p2_invoice_type', 'p2_branch_id', 'p2_search']),
             'can'            => [
                 'sync'       => (bool) $user->can('zakat.sync'),
                 'onboarding' => (bool) $user->can('zakat.onboarding'),
@@ -572,5 +596,275 @@ class ZakatController extends Controller
                 ? 'application/vnd.ms-excel; charset=UTF-8'
                 : 'text/csv; charset=UTF-8',
         ]);
+    }
+
+    public function downloadDocumentXml(Request $request, ZatcaDocument $zatcaDocument, string $type): HttpResponse|BinaryFileResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('zakat.view'), 403, 'غير مصرح لك بعرض مستندات ZATCA.');
+        $this->authorizeBranchId($user, (int) $zatcaDocument->branch_id);
+
+        $branch = Branch::withoutGlobalScope(BranchScope::class)->find($zatcaDocument->branch_id);
+        if (! $branch || (int) $branch->business_id !== (int) $zatcaDocument->business_id) {
+            abort(403, 'رفض عزل المنشآت: المستند الضريبي لا يتبع منشأة الفرع.');
+        }
+
+        if (! in_array($type, ['signed', 'cleared'], true)) {
+            abort(422, 'نوع ملف XML المطلوب غير صالح (المسموح signed أو cleared).');
+        }
+
+        $relativePath = $type === 'signed' ? $zatcaDocument->signed_xml_path : $zatcaDocument->cleared_xml_path;
+        if (empty($relativePath) || str_contains($relativePath, '..')) {
+            abort(404, 'ملف XML غير متوفر لهذا المستند.');
+        }
+
+        $normalized = str_replace('\\', '/', ltrim((string) $relativePath, '/\\'));
+        $disk = Storage::disk('local');
+        $baseDir = realpath($disk->path('zatca'));
+        $realPath = realpath($disk->path($normalized));
+
+        if (
+            ! $baseDir
+            || ! $realPath
+            || ! str_starts_with($realPath, $baseDir . DIRECTORY_SEPARATOR)
+            || ! $disk->exists($normalized)
+        ) {
+            abort(404, 'ملف XML غير موجود على التخزين المحلي.');
+        }
+
+        if ($request->boolean('download')) {
+            return response()->download($realPath, "zatca_{$zatcaDocument->uuid}_{$type}.xml", [
+                'Content-Type' => 'application/xml; charset=UTF-8',
+            ]);
+        }
+
+        return response((string) $disk->get($normalized), 200, [
+            'Content-Type' => 'application/xml; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * @param  array<int, int>  $allowedBranchIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildSanitizedEgsUnits(array $allowedBranchIds, ?int $businessId): array
+    {
+        if (empty($allowedBranchIds)) {
+            return [];
+        }
+
+        $query = ZatcaEgsUnit::query()
+            ->with([
+                'branch:id,name',
+                'currentProductionCertificate:id,egs_unit_id,cert_type,portal_mode,status,expires_at,is_current',
+                'currentComplianceCertificate:id,egs_unit_id,cert_type,portal_mode,status,expires_at,is_current',
+            ])
+            ->whereIn('branch_id', $allowedBranchIds)
+            ->orderBy('branch_id')
+            ->orderByDesc('id');
+
+        if ($businessId) {
+            $query->where('business_id', $businessId);
+        }
+
+        return $query->get()->map(function (ZatcaEgsUnit $unit): array {
+            $cert = $unit->currentProductionCertificate ?? $unit->currentComplianceCertificate;
+            $expiresAt = $cert?->expires_at;
+            $isExpired = $expiresAt ? $expiresAt->isPast() : false;
+            $isExpiringSoon = $expiresAt && ! $isExpired && $expiresAt->lte(now()->addDays(30));
+
+            return [
+                'id'                => (int) $unit->id,
+                'business_id'       => (int) $unit->business_id,
+                'branch_id'         => (int) $unit->branch_id,
+                'branch_name'       => $unit->branch?->name ?? '',
+                'name'              => $unit->name,
+                'egs_serial'        => $unit->egs_serial,
+                'portal_mode'       => $unit->portal_mode,
+                'onboarding_status' => $unit->onboarding_status,
+                'icv_counter'       => (int) $unit->icv_counter,
+                'is_active'         => (bool) $unit->is_active,
+                'certificate'       => $cert ? [
+                    'cert_type'        => $cert->cert_type,
+                    'portal_mode'      => $cert->portal_mode,
+                    'status'           => $cert->status,
+                    'expires_at'       => $expiresAt?->toDateString(),
+                    'is_expired'       => $isExpired,
+                    'is_expiring_soon' => $isExpiringSoon,
+                ] : null,
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * @param  array<int, int>  $allowedBranchIds
+     * @return array<string, int>
+     */
+    private function buildPhase2Kpis(array $allowedBranchIds, ?int $businessId): array
+    {
+        $base = [
+            'cleared'                => 0,
+            'reported'               => 0,
+            'accepted_with_warnings' => 0,
+            'rejected'               => 0,
+            'technical_failed'       => 0,
+            'uncertain'              => 0,
+            'pending_or_signed'      => 0,
+        ];
+
+        if (empty($allowedBranchIds)) {
+            return $base;
+        }
+
+        $query = ZatcaDocument::query()
+            ->selectRaw('status, COUNT(*) as cnt')
+            ->whereIn('branch_id', $allowedBranchIds)
+            ->groupBy('status');
+
+        if ($businessId) {
+            $query->where('business_id', $businessId);
+        }
+
+        foreach ($query->pluck('cnt', 'status') as $status => $count) {
+            $cnt = (int) $count;
+            if (in_array($status, ['pending', 'signed', 'submitting'], true)) {
+                $base['pending_or_signed'] += $cnt;
+            } elseif (array_key_exists($status, $base)) {
+                $base[$status] += $cnt;
+            }
+        }
+
+        return $base;
+    }
+
+    /**
+     * @param  array<int, int>  $allowedBranchIds
+     */
+    private function buildPhase2Documents(Request $request, array $allowedBranchIds, ?int $businessId, int $perPage, string $tab)
+    {
+        $query = ZatcaDocument::query()
+            ->with('branch:id,name')
+            ->orderByDesc('id');
+
+        if (empty($allowedBranchIds)) {
+            $query->whereRaw('1 = 0');
+        } else {
+            $query->whereIn('branch_id', $allowedBranchIds);
+        }
+
+        if ($businessId) {
+            $query->where('business_id', $businessId);
+        }
+
+        if ($request->filled('p2_branch_id') && in_array((int) $request->input('p2_branch_id'), $allowedBranchIds, true)) {
+            $query->where('branch_id', (int) $request->input('p2_branch_id'));
+        }
+
+        if ($request->filled('p2_invoice_type') && in_array($request->input('p2_invoice_type'), ['standard', 'simplified'], true)) {
+            $query->where('invoice_type', $request->input('p2_invoice_type'));
+        }
+
+        if ($request->filled('p2_status')) {
+            $p2Status = (string) $request->input('p2_status');
+            if ($p2Status === 'pending_or_signed') {
+                $query->whereIn('status', ['pending', 'signed', 'submitting']);
+            } else {
+                $query->where('status', $p2Status);
+            }
+        }
+
+        if ($request->filled('p2_search')) {
+            $search = trim((string) $request->input('p2_search'));
+            $matchingOrderIds = SaleOrder::withoutGlobalScope(BranchScope::class)
+                ->whereIn('branch_id', $allowedBranchIds ?: [0])
+                ->where('order_number', 'like', "%{$search}%")
+                ->pluck('id');
+            $matchingReturnIds = SaleReturn::withoutGlobalScope(BranchScope::class)
+                ->whereIn('branch_id', $allowedBranchIds ?: [0])
+                ->where('return_number', 'like', "%{$search}%")
+                ->pluck('id');
+
+            $query->where(function ($q) use ($search, $matchingOrderIds, $matchingReturnIds) {
+                $q->where('uuid', 'like', "%{$search}%");
+                if (ctype_digit($search)) {
+                    $q->orWhere('icv', (int) $search);
+                }
+                if ($matchingOrderIds->isNotEmpty()) {
+                    $q->orWhere(fn ($sq) => $sq->where('document_type', ZatcaDocument::DOCUMENT_TYPE_SALE_ORDER)->whereIn('document_id', $matchingOrderIds));
+                }
+                if ($matchingReturnIds->isNotEmpty()) {
+                    $q->orWhere(fn ($rq) => $rq->where('document_type', ZatcaDocument::DOCUMENT_TYPE_SALE_RETURN)->whereIn('document_id', $matchingReturnIds));
+                }
+            });
+        }
+
+        $paginated = $query->paginate($perPage, ['*'], 'phase2_page')->withQueryString();
+
+        $collection = $paginated->getCollection();
+        $orderIds = $collection->where('document_type', ZatcaDocument::DOCUMENT_TYPE_SALE_ORDER)->pluck('document_id')->unique()->values();
+        $returnIds = $collection->where('document_type', ZatcaDocument::DOCUMENT_TYPE_SALE_RETURN)->pluck('document_id')->unique()->values();
+
+        $orderNumbers = $orderIds->isNotEmpty()
+            ? SaleOrder::withoutGlobalScope(BranchScope::class)->whereIn('id', $orderIds)->pluck('order_number', 'id')
+            : collect();
+        $returnNumbers = $returnIds->isNotEmpty()
+            ? SaleReturn::withoutGlobalScope(BranchScope::class)->whereIn('id', $returnIds)->pluck('return_number', 'id')
+            : collect();
+
+        $disk = Storage::disk('local');
+
+        $paginated->setCollection($collection->map(function (ZatcaDocument $doc) use ($orderNumbers, $returnNumbers, $disk): array {
+            $docNumber = $doc->document_type === ZatcaDocument::DOCUMENT_TYPE_SALE_ORDER
+                ? ($orderNumbers[$doc->document_id] ?? "#{$doc->document_id}")
+                : ($returnNumbers[$doc->document_id] ?? "#{$doc->document_id}");
+
+            return [
+                'id'                   => (int) $doc->id,
+                'document_type'        => $doc->document_type,
+                'document_id'          => (int) $doc->document_id,
+                'document_number'      => (string) $docNumber,
+                'branch_id'            => (int) $doc->branch_id,
+                'branch_name'          => $doc->branch?->name ?? '',
+                'egs_unit_id'          => (int) $doc->egs_unit_id,
+                'invoice_type'         => $doc->invoice_type,
+                'invoice_type_code'    => $doc->invoice_type_code,
+                'invoice_type_subcode' => $doc->invoice_type_subcode,
+                'attempt_number'       => (int) $doc->attempt_number,
+                'icv'                  => (int) $doc->icv,
+                'pih'                  => $doc->pih,
+                'invoice_hash'         => $doc->invoice_hash,
+                'uuid'                 => $doc->uuid,
+                'status'               => $doc->status,
+                'last_http_status'     => $doc->last_http_status,
+                'send_retries'         => (int) $doc->send_retries,
+                'error_message'        => $doc->error_message,
+                'zatca_warnings'       => $doc->zatca_warnings ?? [],
+                'zatca_response'       => $this->sanitizeResponseForUi($doc->zatca_response),
+                'submitted_at'         => $doc->submitted_at?->format('Y-m-d H:i:s'),
+                'accepted_at'          => $doc->accepted_at?->format('Y-m-d H:i:s'),
+                'has_signed_xml'       => ! empty($doc->signed_xml_path) && $disk->exists($doc->signed_xml_path),
+                'has_cleared_xml'      => ! empty($doc->cleared_xml_path) && $disk->exists($doc->cleared_xml_path),
+            ];
+        }));
+
+        return $paginated;
+    }
+
+    private function sanitizeResponseForUi(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            $clean = [];
+            foreach ($value as $k => $v) {
+                if (is_string($k) && preg_match('/csid|secret|private_key|authorization|otp|password|token/i', $k)) {
+                    $clean[$k] = '***REDACTED***';
+                } else {
+                    $clean[$k] = $this->sanitizeResponseForUi($v);
+                }
+            }
+
+            return $clean;
+        }
+
+        return $value;
     }
 }

@@ -212,7 +212,10 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
     }, [activeParent?.key]);
 
     const toggleSubmenu = (key) => {
-        setOpenSubmenus((prev) => (prev[key] ? {} : { [key]: true }));
+        setOpenSubmenus((prev) => {
+            const currentlyOpen = prev[key] ?? (activeParent?.key === key);
+            return currentlyOpen ? { [key]: false } : { [key]: true };
+        });
     };
 
     const normalizedSearch = searchTerm.trim();

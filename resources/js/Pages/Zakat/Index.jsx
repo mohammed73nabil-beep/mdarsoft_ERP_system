@@ -3,6 +3,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import SalesTab from './SalesTab';
 import ReturnsTab from './ReturnsTab';
+import Phase2Tab from './Phase2Tab';
 import OnboardingTab from './OnboardingTab';
 import {
     ShieldCheck,
@@ -12,6 +13,8 @@ import {
     CheckCircle2,
     XCircle,
     AlertCircle,
+    Cpu,
+    AlertTriangle,
 } from 'lucide-react';
 
 export default function ZakatIndex({
@@ -23,6 +26,9 @@ export default function ZakatIndex({
     branches = [],
     settings = {},
     branchConfigs = {},
+    egs_units = [],
+    phase2_kpis = {},
+    phase2_documents = { data: [] },
     portalCounts = {},
     filters = {},
     can = {},
@@ -80,6 +86,17 @@ export default function ZakatIndex({
                         </button>
                         <button
                             type="button"
+                            onClick={() => switchTab('phase2')}
+                            className={`py-2.5 border-b-2 transition ${
+                                activeTab === 'phase2'
+                                    ? 'border-blue-600 text-blue-700'
+                                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                            }`}
+                        >
+                            مستندات المرحلة الثانية (Phase 2)
+                        </button>
+                        <button
+                            type="button"
                             onClick={() => switchTab('onboarding')}
                             className={`py-2.5 border-b-2 transition ${
                                 activeTab === 'onboarding'
@@ -132,6 +149,61 @@ export default function ZakatIndex({
                     </div>
                 )}
 
+                {/* شريط حالة وحدات EGS والشهادات (المرحلة الثانية) */}
+                {egs_units.length > 0 && (
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-4 space-y-2.5">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
+                            <Cpu className="w-4 h-4 text-blue-600" />
+                            <span>حالة وحدات EGS والشهادات (Phase 2)</span>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {egs_units.map((u) => {
+                                const modeBadge =
+                                    u.portal_mode === 'core'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : u.portal_mode === 'simulation'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200';
+                                return (
+                                    <div
+                                        key={u.id}
+                                        className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-col gap-1.5 text-xs"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-bold text-slate-900 truncate">
+                                                {u.name} — {u.branch_name}
+                                            </span>
+                                            <span className={`px-2 py-0.5 rounded-full border font-mono font-bold ${modeBadge}`}>
+                                                {u.portal_mode}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between text-slate-600 font-mono">
+                                            <span className="truncate" title={u.egs_serial}>{u.egs_serial}</span>
+                                            <span className="font-bold text-slate-900">ICV: {u.icv_counter}</span>
+                                        </div>
+                                        <div className="flex items-center justify-between">
+                                            {u.certificate ? (
+                                                <span className="text-slate-700">
+                                                    الشهادة: <strong className="font-mono">{u.certificate.cert_type}</strong> ({u.certificate.status})
+                                                    {u.certificate.expires_at ? ` • تنتهي: ${u.certificate.expires_at}` : ''}
+                                                </span>
+                                            ) : (
+                                                <span className="text-red-700 font-bold">لا توجد شهادة نشطة</span>
+                                            )}
+                                            {(u.certificate?.is_expiring_soon || u.certificate?.is_expired) && (
+                                                <span className="inline-flex items-center gap-1 text-amber-700 font-bold">
+                                                    <AlertTriangle className="w-3.5 h-3.5" />
+                                                    {u.certificate.is_expired ? 'منتهية' : 'تنتهي قريباً'}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
                 {activeTab === 'sales' && (
                     <SalesTab sales={sales} branches={branches} filters={filters} can={can} />
                 )}
@@ -140,6 +212,16 @@ export default function ZakatIndex({
                     <ReturnsTab
                         returns={returns}
                         returnsSummary={returnsSummary}
+                        branches={branches}
+                        filters={filters}
+                        can={can}
+                    />
+                )}
+
+                {activeTab === 'phase2' && (
+                    <Phase2Tab
+                        phase2Kpis={phase2_kpis}
+                        phase2Documents={phase2_documents}
                         branches={branches}
                         filters={filters}
                         can={can}
