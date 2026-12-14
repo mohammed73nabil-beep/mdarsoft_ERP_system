@@ -6,9 +6,11 @@ use App\Http\Requests\StoreProductRequest;
 use App\Http\Requests\UpdateProductRequest;
 use App\Models\Account;
 use App\Models\Brand;
+use App\Models\Business;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductPriceGroupPrice;
+use App\Models\ProductRackLocation;
 use App\Models\ProductSerial;
 use App\Models\ProductVariation;
 use App\Models\SellingPriceGroup;
@@ -22,6 +24,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -48,7 +51,13 @@ class ProductController extends Controller
         }
 
         $query = Product::query()
-            ->with(['category:id,name', 'brand:id,name', 'unit:id,name,symbol', 'variations:id,product_id,name,sku,cost_price,selling_price']);
+            ->with([
+                'category:id,name',
+                'brand:id,name',
+                'unit:id,name,symbol',
+                'tax:id,name,rate',
+                'variations:id,product_id,name,sku,cost_price,selling_price'
+            ]);
 
         // Search: Name, SKU, Barcode, Serial, IMEI
         if ($request->filled('search')) {
@@ -57,6 +66,8 @@ class ProductController extends Controller
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('sku', 'like', "%{$search}%")
                     ->orWhere('barcode', 'like', "%{$search}%")
+                    ->orWhere('item_no', 'like', "%{$search}%")
+                    ->orWhere('supplier_product_code', 'like', "%{$search}%")
                     ->orWhereHas('serials', function ($sq) use ($search) {
                         $sq->where('serial_number', 'like', "%{$search}%")
                             ->orWhere('imei1', 'like', "%{$search}%")
@@ -127,7 +138,7 @@ class ProductController extends Controller
         // Sorting
         $sortField = $request->input('sort_by', 'id');
         $sortDirection = $request->input('sort_direction', 'desc');
-        $allowedSorts = ['id', 'name', 'sku', 'cost_price', 'selling_price', 'current_stock', 'created_at'];
+        $allowedSorts = ['id', 'name', 'sku', 'cost_price', 'selling_price', 'current_stock', 'created_at', 'type', 'item_no', 'supplier_product_code'];
 
         if (in_array($sortField, $allowedSorts, true)) {
             $query->orderBy($sortField, $sortDirection === 'asc' ? 'asc' : 'desc');
@@ -146,13 +157,44 @@ class ProductController extends Controller
             return response()->json($products);
         }
 
+        // Stock Report data
+        $stockBalancesQuery = StockBalance::query()
+            ->with([
+                'product:id,name,sku,tracking_type,unit_id,reorder_level,cost_price,selling_price',
+                'product.unit:id,name,symbol',
+                'variation:id,name,sku',
+                'warehouse:id,name,branch_id',
+                'warehouse.branch:id,name'
+            ])
+            ->whereIn('warehouse_id', $allowedWarehouseIds);
+
+        if ($request->filled('warehouse_id')) {
+            $stockBalancesQuery->where('warehouse_id', $request->warehouse_id);
+        }
+
+        $stockBalances = $stockBalancesQuery->orderByDesc('quantity')->paginate(25, ['*'], 'stock_page')->withQueryString();
+
+        $stockReportMetrics = [
+            'total_items' => StockBalance::whereIn('warehouse_id', $allowedWarehouseIds)->where('quantity', '>', 0)->count(),
+            'total_quantity' => (float) StockBalance::whereIn('warehouse_id', $allowedWarehouseIds)->sum('quantity'),
+            'total_value' => (float) (StockBalance::whereIn('warehouse_id', $allowedWarehouseIds)->selectRaw('SUM(quantity * avg_cost) as val')->value('val') ?? 0),
+            'low_stock_count' => DB::table('stock_balances')
+                ->join('products', 'products.id', '=', 'stock_balances.product_id')
+                ->whereIn('stock_balances.warehouse_id', $allowedWarehouseIds)
+                ->whereRaw('stock_balances.quantity <= products.reorder_level')
+                ->count(),
+        ];
+
         return Inertia::render('Products/Index', [
             'products' => $products,
             'filters' => $request->only(['search', 'category_id', 'brand_id', 'tracking_type', 'warehouse_id', 'is_active', 'low_stock', 'sort_by', 'sort_direction', 'per_page']),
             'categories' => ProductCategory::select('id', 'name', 'parent_id')->get(),
             'brands' => Brand::select('id', 'name')->where('is_active', true)->get(),
             'units' => Unit::select('id', 'name', 'symbol')->where('is_active', true)->get(),
-            'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name', 'branch_id')->get(),
+            'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->with('branch:id,name')->select('id', 'name', 'branch_id')->get(),
+            'stockBalances' => $stockBalances,
+            'stockReportMetrics' => $stockReportMetrics,
+            'userBranch' => $user?->branch ? ['id' => $user->branch->id, 'name' => $user->branch->name] : ['id' => null, 'name' => 'الفرع الرئيسي'],
         ]);
     }
 
@@ -163,6 +205,22 @@ class ProductController extends Controller
     {
         abort_unless($request->user()?->can('products.create'), 403, 'غير مصرح لك بإضافة منتجات.');
 
+        $user = $request->user();
+        $branchWarehouses = Warehouse::query();
+        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
+            $branchWarehouses->where('branch_id', $user->branch_id);
+        }
+        $warehouses = $branchWarehouses->select('id', 'name', 'branch_id')->get();
+
+        $barcodeTypes = [
+            ['id' => 'C128', 'name' => 'Code 128 (C128)'],
+            ['id' => 'C39', 'name' => 'Code 39 (C39)'],
+            ['id' => 'EAN13', 'name' => 'EAN-13'],
+            ['id' => 'EAN8', 'name' => 'EAN-8'],
+            ['id' => 'UPCA', 'name' => 'UPC-A'],
+            ['id' => 'UPCE', 'name' => 'UPC-E'],
+        ];
+
         return Inertia::render('Products/Create', [
             'categories' => ProductCategory::select('id', 'name', 'parent_id')->get(),
             'brands' => Brand::select('id', 'name')->where('is_active', true)->get(),
@@ -170,6 +228,8 @@ class ProductController extends Controller
             'warranties' => Warranty::select('id', 'name', 'duration_months')->get(),
             'taxes' => Tax::select('id', 'name', 'rate')->where('is_active', true)->get(),
             'sellingPriceGroups' => SellingPriceGroup::select('id', 'name')->where('is_active', true)->get(),
+            'warehouses' => $warehouses,
+            'barcodeTypes' => $barcodeTypes,
             'accounts' => [
                 'income' => Account::where('code', '4100')->select('id', 'code', 'name')->first(),
                 'cogs' => Account::where('code', '5100')->select('id', 'code', 'name')->first(),
@@ -192,7 +252,12 @@ class ProductController extends Controller
                 'name' => $data['name'],
                 'sku' => $data['sku'],
                 'barcode' => $data['barcode'] ?? null,
+                'barcode_type' => $data['barcode_type'] ?? 'C128',
+                'egscode' => $data['egscode'] ?? null,
+                'item_no' => $data['item_no'] ?? null,
+                'supplier_product_code' => $data['supplier_product_code'] ?? null,
                 'category_id' => $data['category_id'] ?? null,
+                'sub_category_id' => $data['sub_category_id'] ?? null,
                 'brand_id' => $data['brand_id'] ?? null,
                 'unit_id' => $data['unit_id'],
                 'purchase_unit_id' => $data['purchase_unit_id'] ?? null,
@@ -203,10 +268,13 @@ class ProductController extends Controller
                 'min_selling_price' => $data['min_selling_price'] ?? 0,
                 'reorder_level' => $data['reorder_level'] ?? 0,
                 'tax_id' => $data['tax_id'] ?? null,
+                'tax_type' => $data['tax_type'] ?? 'exclusive',
                 'income_account_id' => $data['income_account_id'] ?? Account::where('code', '4100')->value('id'),
                 'cogs_account_id' => $data['cogs_account_id'] ?? Account::where('code', '5100')->value('id'),
                 'inventory_account_id' => $data['inventory_account_id'] ?? Account::where('code', '1140')->value('id'),
                 'description' => $data['description'] ?? null,
+                'weight' => $data['weight'] ?? null,
+                'preparation_time_in_minutes' => $data['preparation_time_in_minutes'] ?? null,
                 'is_active' => $data['is_active'] ?? true,
             ];
 
@@ -216,8 +284,27 @@ class ProductController extends Controller
                 $productData['image'] = '/storage/' . $path;
             }
 
+            // Brochure handling
+            if ($request->hasFile('brochure')) {
+                $path = $request->file('brochure')->store('products/brochures', 'public');
+                $productData['brochure'] = '/storage/' . $path;
+            }
+
             /** @var Product $product */
             $product = Product::create($productData);
+
+            // Rack locations
+            if (!empty($data['rack_locations'])) {
+                foreach ($data['rack_locations'] as $rl) {
+                    if (!empty($rl['warehouse_id']) && !empty($rl['rack_location'])) {
+                        ProductRackLocation::create([
+                            'product_id' => $product->id,
+                            'warehouse_id' => $rl['warehouse_id'],
+                            'rack_location' => trim($rl['rack_location']),
+                        ]);
+                    }
+                }
+            }
 
             // Create Variations if variable
             if ($product->type === 'variable' && !empty($data['variations'])) {
@@ -252,7 +339,7 @@ class ProductController extends Controller
         if ($request->wantsJson()) {
             return response()->json([
                 'message' => 'تم إنشاء المنتج بنجاح.',
-                'product' => $product->load(['variations', 'category', 'unit']),
+                'product' => $product->load(['variations', 'category', 'subCategory', 'unit', 'rackLocations.warehouse']),
             ], 201);
         }
 
@@ -277,20 +364,29 @@ class ProductController extends Controller
     {
         abort_unless($request->user()?->can('products.view'), 403, 'غير مصرح لك بعرض هذا المنتج.');
 
+        $user = $request->user();
+        $branchWarehouses = Warehouse::query();
+        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
+            $branchWarehouses->where('branch_id', $user->branch_id);
+        }
+        $allowedWarehouseIds = $branchWarehouses->pluck('id')->toArray();
+
         $product->load([
             'category',
+            'subCategory',
             'brand',
             'unit',
             'warranty',
             'tax',
             'variations',
             'priceGroupPrices.sellingPriceGroup',
-            'stockBalances.warehouse',
+            'stockBalances' => fn ($q) => $q->whereIn('warehouse_id', $allowedWarehouseIds)->with('warehouse'),
+            'rackLocations' => fn ($q) => $q->whereIn('warehouse_id', $allowedWarehouseIds)->with('warehouse'),
         ]);
 
         if ($product->tracking_type === 'serial') {
-            $product->load(['serials' => function ($q) {
-                $q->latest()->take(50);
+            $product->load(['serials' => function ($q) use ($allowedWarehouseIds) {
+                $q->whereIn('warehouse_id', $allowedWarehouseIds)->latest()->take(50);
             }]);
         }
 
@@ -310,8 +406,24 @@ class ProductController extends Controller
     {
         abort_unless($request->user()?->can('products.edit'), 403, 'غير مصرح لك بتعديل هذا المنتج.');
 
-        $product->load(['variations', 'priceGroupPrices']);
+        $product->load(['variations', 'priceGroupPrices', 'rackLocations']);
         $hasMovements = StockMovement::where('product_id', $product->id)->exists();
+
+        $user = $request->user();
+        $branchWarehouses = Warehouse::query();
+        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
+            $branchWarehouses->where('branch_id', $user->branch_id);
+        }
+        $warehouses = $branchWarehouses->select('id', 'name', 'branch_id')->get();
+
+        $barcodeTypes = [
+            ['id' => 'C128', 'name' => 'Code 128 (C128)'],
+            ['id' => 'C39', 'name' => 'Code 39 (C39)'],
+            ['id' => 'EAN13', 'name' => 'EAN-13'],
+            ['id' => 'EAN8', 'name' => 'EAN-8'],
+            ['id' => 'UPCA', 'name' => 'UPC-A'],
+            ['id' => 'UPCE', 'name' => 'UPC-E'],
+        ];
 
         return Inertia::render('Products/Edit', [
             'product' => $product,
@@ -322,6 +434,8 @@ class ProductController extends Controller
             'warranties' => Warranty::select('id', 'name', 'duration_months')->get(),
             'taxes' => Tax::select('id', 'name', 'rate')->where('is_active', true)->get(),
             'sellingPriceGroups' => SellingPriceGroup::select('id', 'name')->where('is_active', true)->get(),
+            'warehouses' => $warehouses,
+            'barcodeTypes' => $barcodeTypes,
             'accounts' => [
                 'income' => Account::where('code', '4100')->select('id', 'code', 'name')->first(),
                 'cogs' => Account::where('code', '5100')->select('id', 'code', 'name')->first(),
@@ -349,7 +463,12 @@ class ProductController extends Controller
                 'name' => $data['name'],
                 'sku' => $data['sku'],
                 'barcode' => $data['barcode'] ?? null,
+                'barcode_type' => $data['barcode_type'] ?? $product->barcode_type ?? 'C128',
+                'egscode' => $data['egscode'] ?? null,
+                'item_no' => $data['item_no'] ?? null,
+                'supplier_product_code' => $data['supplier_product_code'] ?? null,
                 'category_id' => $data['category_id'] ?? null,
+                'sub_category_id' => $data['sub_category_id'] ?? null,
                 'brand_id' => $data['brand_id'] ?? null,
                 'unit_id' => $data['unit_id'],
                 'purchase_unit_id' => $data['purchase_unit_id'] ?? null,
@@ -360,19 +479,49 @@ class ProductController extends Controller
                 'min_selling_price' => $data['min_selling_price'] ?? 0,
                 'reorder_level' => $data['reorder_level'] ?? 0,
                 'tax_id' => $data['tax_id'] ?? null,
-                'income_account_id' => $data['income_account_id'] ?? null,
-                'cogs_account_id' => $data['cogs_account_id'] ?? null,
-                'inventory_account_id' => $data['inventory_account_id'] ?? null,
+                'tax_type' => $data['tax_type'] ?? 'exclusive',
+                'income_account_id' => $data['income_account_id'] ?? $product->income_account_id,
+                'cogs_account_id' => $data['cogs_account_id'] ?? $product->cogs_account_id,
+                'inventory_account_id' => $data['inventory_account_id'] ?? $product->inventory_account_id,
                 'description' => $data['description'] ?? null,
+                'weight' => $data['weight'] ?? null,
+                'preparation_time_in_minutes' => $data['preparation_time_in_minutes'] ?? null,
                 'is_active' => $data['is_active'] ?? true,
             ];
 
             if ($request->hasFile('image')) {
+                if ($product->image) {
+                    $oldImagePath = str_replace('/storage/', '', $product->image);
+                    Storage::disk('public')->delete($oldImagePath);
+                }
                 $path = $request->file('image')->store('products', 'public');
                 $productData['image'] = '/storage/' . $path;
             }
 
+            if ($request->hasFile('brochure')) {
+                if ($product->brochure) {
+                    $oldBrochurePath = str_replace('/storage/', '', $product->brochure);
+                    Storage::disk('public')->delete($oldBrochurePath);
+                }
+                $path = $request->file('brochure')->store('products/brochures', 'public');
+                $productData['brochure'] = '/storage/' . $path;
+            }
+
             $product->update($productData);
+
+            // Update rack locations
+            if (isset($data['rack_locations'])) {
+                $product->rackLocations()->delete();
+                foreach ($data['rack_locations'] as $rl) {
+                    if (!empty($rl['warehouse_id']) && !empty($rl['rack_location'])) {
+                        ProductRackLocation::create([
+                            'product_id' => $product->id,
+                            'warehouse_id' => $rl['warehouse_id'],
+                            'rack_location' => trim($rl['rack_location']),
+                        ]);
+                    }
+                }
+            }
 
             // Update variations
             if ($product->type === 'variable' && isset($data['variations'])) {
@@ -403,10 +552,22 @@ class ProductController extends Controller
                         $sentIds[] = $created->id;
                     }
                 }
-                // Soft delete removed variations if no movements
-                ProductVariation::where('product_id', $product->id)
+                // منع حذف تباين مرتبط بحركات أو أرصدة أو فواتير أو سيريالات
+                $removedVariations = ProductVariation::where('product_id', $product->id)
                     ->whereNotIn('id', $sentIds)
-                    ->delete();
+                    ->get();
+                foreach ($removedVariations as $remVar) {
+                    $varLinked = StockMovement::where('variation_id', $remVar->id)->exists()
+                        || StockBalance::where('variation_id', $remVar->id)->where('quantity', '!=', 0)->exists()
+                        || ProductSerial::where('variation_id', $remVar->id)->exists()
+                        || DB::table('sale_order_lines')->where('variation_id', $remVar->id)->exists()
+                        || DB::table('purchase_order_lines')->where('variation_id', $remVar->id)->exists();
+
+                    if ($varLinked) {
+                        abort(422, "لا يمكن حذف التباين ({$remVar->name}) لارتباطه بعمليات أو مخزون مسجل.");
+                    }
+                    $remVar->delete();
+                }
             }
 
             // Update price groups
@@ -438,12 +599,19 @@ class ProductController extends Controller
     {
         abort_unless($request->user()?->can('products.delete'), 403, 'غير مصرح لك بحذف المنتجات.');
 
-        // Rule: Forbidden if stock movements exist
-        if ($product->stockMovements()->exists()) {
+        // Rule: Forbidden if product has stock movements, balances, serials, or order lines
+        $isLinked = $product->stockMovements()->exists()
+            || $product->stockBalances()->where('quantity', '!=', 0)->exists()
+            || $product->serials()->exists()
+            || DB::table('sale_order_lines')->where('product_id', $product->id)->exists()
+            || DB::table('purchase_order_lines')->where('product_id', $product->id)->exists()
+            || DB::table('stock_adjustment_lines')->where('product_id', $product->id)->exists();
+
+        if ($isLinked) {
             if ($request->wantsJson()) {
-                return response()->json(['message' => 'لا يمكن حذف منتج له حركات مخزون مسجلة.'], 422);
+                return response()->json(['message' => 'لا يمكن حذف منتج مرتبط بحركات مخزون أو فواتير أو سيريالات.'], 422);
             }
-            return back()->with('error', 'لا يمكن حذف منتج له حركات مخزون مسجلة مسبقاً في الدفاتر.');
+            return back()->with('error', 'لا يمكن حذف منتج مرتبط بحركات مخزون أو فواتير أو سيريالات مسجلة مسبقاً.');
         }
 
         $product->delete();
@@ -496,12 +664,13 @@ class ProductController extends Controller
         }
         $allowedWarehouseIds = $branchWarehouses->pluck('id')->toArray();
 
-        // 1. Check if it matches a Product Serial / IMEI directly
-        $serial = ProductSerial::where(function ($q) use ($query) {
-            $q->where('serial_number', $query)
-                ->orWhere('imei1', $query)
-                ->orWhere('imei2', $query);
-        })
+        // 1. Check if it matches a Product Serial / IMEI directly (respecting branch isolation)
+        $serial = ProductSerial::whereIn('warehouse_id', $allowedWarehouseIds)
+            ->where(function ($q) use ($query) {
+                $q->where('serial_number', $query)
+                    ->orWhere('imei1', $query)
+                    ->orWhere('imei2', $query);
+            })
             ->with(['product.category', 'product.brand', 'product.unit', 'warehouse', 'events.creator'])
             ->first();
 
@@ -584,5 +753,106 @@ class ProductController extends Controller
         }
 
         return response()->json(['found' => false, 'message' => 'لم يتم العثور على أي منتج أو جهاز مطابق للبيان المدخل.']);
+    }
+
+    /**
+     * Duplicate an existing product with its variations, price groups, and rack locations.
+     */
+    public function duplicate(Request $request, Product $product): RedirectResponse
+    {
+        abort_unless($request->user()?->can('products.create'), 403, 'غير مصرح لك بتكرار أو إضافة منتجات.');
+
+        return DB::transaction(function () use ($product) {
+            $baseSku = $product->sku;
+            $newSku = $baseSku . '-COPY-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 4));
+
+            while (Product::where('sku', $newSku)->exists()) {
+                $newSku = $baseSku . '-COPY-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 4));
+            }
+
+            $newBarcode = null;
+            if ($product->barcode) {
+                $newBarcode = $product->barcode . '-' . rand(100, 999);
+            }
+
+            $newProduct = $product->replicate([
+                'created_at',
+                'updated_at',
+                'deleted_at',
+            ]);
+
+            $newProduct->name = $product->name . ' (نسخة)';
+            $newProduct->sku = $newSku;
+            $newProduct->barcode = $newBarcode;
+            if ($product->item_no) {
+                $newProduct->item_no = $product->item_no . '-COPY';
+            }
+            $newProduct->save();
+
+            // Duplicate variations if variable product
+            foreach ($product->variations as $variation) {
+                $newVar = $variation->replicate(['created_at', 'updated_at']);
+                $newVar->product_id = $newProduct->id;
+                $newVar->sku = $variation->sku ? $variation->sku . '-COPY-' . rand(100, 999) : null;
+                $newVar->save();
+            }
+
+            // Duplicate price group prices
+            foreach ($product->priceGroupPrices as $pgp) {
+                $newPgp = $pgp->replicate(['created_at', 'updated_at']);
+                $newPgp->product_id = $newProduct->id;
+                $newPgp->save();
+            }
+
+            // Duplicate rack locations
+            foreach ($product->rackLocations as $rack) {
+                $newRack = $rack->replicate(['created_at', 'updated_at']);
+                $newRack->product_id = $newProduct->id;
+                $newRack->save();
+            }
+
+            return redirect()->route('products.index')->with('success', "تم تكرار المنتج '{$product->name}' بنجاح كمنتج جديد برمز {$newSku}.");
+        });
+    }
+
+    /**
+     * Show the barcode print labels screen.
+     */
+    public function printLabels(Request $request): Response
+    {
+        abort_unless($request->user()?->can('products.view'), 403, 'غير مصرح لك بالوصول لطباعة الملصقات.');
+
+        $initialProduct = null;
+        if ($request->filled('product_id')) {
+            $initialProduct = Product::with([
+                'variations:id,product_id,name,sku,selling_price',
+                'tax:id,name,rate',
+                'unit:id,name',
+                'priceGroupPrices:id,product_id,variation_id,selling_price_group_id,price'
+            ])
+                ->select('id', 'name', 'sku', 'barcode', 'item_no', 'supplier_product_code', 'selling_price', 'type', 'tax_id', 'tax_type', 'unit_id')
+                ->find($request->product_id);
+        }
+
+        $catalog = Product::where('is_active', true)
+            ->with([
+                'variations:id,product_id,name,sku,selling_price',
+                'tax:id,name,rate',
+                'unit:id,name',
+                'priceGroupPrices:id,product_id,variation_id,selling_price_group_id,price'
+            ])
+            ->select('id', 'name', 'sku', 'barcode', 'item_no', 'supplier_product_code', 'selling_price', 'type', 'tax_id', 'tax_type', 'unit_id')
+            ->orderBy('name')
+            ->get();
+
+        $sellingPriceGroups = SellingPriceGroup::where('is_active', true)->select('id', 'name')->get();
+        $business = Business::first();
+
+        return Inertia::render('Products/PrintLabels', [
+            'initialProduct' => $initialProduct,
+            'catalog' => $catalog,
+            'sellingPriceGroups' => $sellingPriceGroups,
+            'businessName' => $business?->name ?? 'مؤسسة المستقبل للتجارة',
+        ]);
     }
 }

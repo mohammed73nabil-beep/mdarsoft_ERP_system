@@ -18,6 +18,8 @@ class StorePurchaseReturnRequest extends FormRequest
             'branch_id'            => ['required', 'exists:branches,id'],
             'warehouse_id'         => ['required', 'exists:warehouses,id'],
             'date'                 => ['required', 'date'],
+            'refund_status'        => ['nullable', 'string', 'in:credited,refunded,pending'],
+            'document'             => ['nullable'],
             'notes'                => ['nullable', 'string', 'max:1000'],
             'lines'                => ['required', 'array', 'min:1'],
             'lines.*.original_line_id' => ['required', 'exists:purchase_order_lines,id'],

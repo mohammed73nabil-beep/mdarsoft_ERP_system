@@ -224,4 +224,72 @@ class UsersAndSettingsScreensTest extends TestCase
             'rate' => 5.0,
         ]);
     }
+
+    public function test_audit016_user_controller_enforces_branch_isolation_and_blocks_role_escalation(): void
+    {
+        $branch2 = Branch::factory()->create(['name' => 'فرع جدة']);
+
+        $managerRole = Role::findOrCreate('مدير فرع', 'web');
+        $cashierRole = Role::findOrCreate('كاشير', 'web');
+        foreach (['users.view', 'users.list.view', 'users.create', 'users.edit', 'users.delete'] as $p) {
+            Permission::findOrCreate($p, 'web');
+        }
+        $managerRole->syncPermissions(['users.view', 'users.list.view', 'users.create', 'users.edit', 'users.delete']);
+        $cashierRole->syncPermissions(['users.view']);
+
+        $branch1Manager = User::factory()->create(['branch_id' => $this->branch->id]);
+        $branch1Manager->assignRole($managerRole);
+
+        $branch1Staff = User::factory()->create(['branch_id' => $this->branch->id, 'name' => 'موظف فرع 1']);
+        $branch1Staff->assignRole($cashierRole);
+
+        $branch2Staff = User::factory()->create(['branch_id' => $branch2->id, 'name' => 'موظف فرع 2']);
+        $branch2Staff->assignRole($cashierRole);
+
+        // 1. Index only returns Branch 1 users and Branch 1 in branches dropdown
+        $this->actingAs($branch1Manager)
+            ->get('/users/list')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Users/Index')
+                ->has('branches', 1)
+                ->where('branches.0.id', $this->branch->id)
+                ->where('users.data', fn ($rows) => collect($rows)->every(fn ($u) => (int) $u['branch_id'] === (int) $this->branch->id))
+            );
+
+        // 2. Show / Update / Toggle / Delete on Branch 2 user -> 403
+        $this->actingAs($branch1Manager)->get("/users/{$branch2Staff->id}")->assertForbidden();
+        $this->actingAs($branch1Manager)->put("/users/{$branch2Staff->id}", [
+            'name'      => 'محاولة اختراق',
+            'email'     => $branch2Staff->email,
+            'branch_id' => $branch2->id,
+            'role'      => 'كاشير',
+        ])->assertForbidden();
+        $this->actingAs($branch1Manager)->post("/users/{$branch2Staff->id}/toggle-active")->assertForbidden();
+        $this->actingAs($branch1Manager)->delete("/users/{$branch2Staff->id}")->assertForbidden();
+
+        // 3. Cannot create a user in Branch 2 or transfer Branch 1 user to Branch 2 -> 403
+        $this->actingAs($branch1Manager)->post('/users', [
+            'name'      => 'مستخدم فرع آخر',
+            'email'     => 'cross.branch@erp.local',
+            'password'  => 'secret123',
+            'branch_id' => $branch2->id,
+            'role'      => 'كاشير',
+        ])->assertForbidden();
+
+        $this->actingAs($branch1Manager)->put("/users/{$branch1Staff->id}", [
+            'name'      => $branch1Staff->name,
+            'email'     => $branch1Staff->email,
+            'branch_id' => $branch2->id,
+            'role'      => 'كاشير',
+        ])->assertForbidden();
+
+        // 4. Cannot escalate role to 'admin' -> 403
+        $this->actingAs($branch1Manager)->put("/users/{$branch1Staff->id}", [
+            'name'      => $branch1Staff->name,
+            'email'     => $branch1Staff->email,
+            'branch_id' => $this->branch->id,
+            'role'      => 'admin',
+        ])->assertForbidden();
+    }
 }

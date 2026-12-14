@@ -31,11 +31,13 @@ class PurchaseReturnController extends Controller
         $user = $request->user();
         $query = PurchaseReturn::query()
             ->with([
-                'originalPurchase:id,order_number',
-                'contact:id,name,phone',
+                'originalPurchase:id,order_number,date',
+                'contact:id,name,phone,address,tax_number',
                 'branch:id,name',
                 'warehouse:id,name',
                 'user:id,name',
+                'lines.product:id,name,sku',
+                'lines.variation:id,name,sku',
             ])
             ->withCount('lines');
 
@@ -75,6 +77,10 @@ class PurchaseReturnController extends Controller
             $query->whereDate('date', '<=', $request->date_to);
         }
 
+        if ($request->filled('refund_status')) {
+            $query->where('refund_status', $request->refund_status);
+        }
+
         $metricsQuery = clone $query;
         $totalReturns = (float) $metricsQuery->sum('total_amount');
         $totalTax     = (float) $metricsQuery->sum('tax_amount');
@@ -91,7 +97,7 @@ class PurchaseReturnController extends Controller
 
         return Inertia::render('Purchases/Returns/Index', [
             'returns'   => $returns,
-            'filters'   => $request->only(['search', 'branch_id', 'warehouse_id', 'contact_id', 'date_from', 'date_to']),
+            'filters'   => $request->only(['search', 'branch_id', 'warehouse_id', 'contact_id', 'date_from', 'date_to', 'refund_status']),
             'metrics'   => [
                 'total_returns' => $totalReturns,
                 'total_tax'     => $totalTax,
@@ -154,6 +160,10 @@ class PurchaseReturnController extends Controller
     public function store(StorePurchaseReturnRequest $request): RedirectResponse
     {
         $data = $request->validated();
+
+        if ($request->hasFile('document')) {
+            $data['document'] = $request->file('document')->store('purchases/returns', 'public');
+        }
 
         try {
             $return = $this->purchaseService->createReturn($data);

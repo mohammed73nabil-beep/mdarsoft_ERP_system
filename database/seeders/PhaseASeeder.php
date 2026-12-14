@@ -239,9 +239,12 @@ class PhaseASeeder extends Seeder
             ['email' => 'admin@erp.local'],
             [
                 'name' => 'مدير النظام',
+                'username' => 'admin',
                 'password' => Hash::make('password'),
                 'branch_id' => $branch->id,
                 'is_active' => true,
+                'allow_login' => true,
+                'must_change_password' => ! app()->runningUnitTests(),
             ]
         );
 
@@ -264,9 +267,11 @@ class PhaseASeeder extends Seeder
             'treasuries.view', 'treasuries.create', 'treasuries.edit',
             'bank_accounts.view', 'bank_accounts.create', 'bank_accounts.edit',
             'shipping_companies.view', 'shipping_companies.create', 'shipping_companies.edit',
+            'shipments.view', 'shipments.create',
             'selling_price_groups.view', 'selling_price_groups.create', 'selling_price_groups.edit',
             'document_sequences.view', 'document_sequences.edit',
             'pos_sessions.view', 'pos_sessions.create', 'pos_sessions.close',
+            'sales.override_min_price', 'pos.override_price', 'pos.override_min_price',
             'representatives.view', 'representatives.create', 'representatives.edit',
             'products.view', 'products.create', 'products.edit', 'products.delete',
             'serials.view', 'serials.accept_return',
@@ -274,6 +279,19 @@ class PhaseASeeder extends Seeder
             'brands.view', 'brands.create', 'brands.edit', 'brands.delete',
             'units.view', 'units.create', 'units.edit', 'units.delete',
             'warranties.view', 'warranties.create', 'warranties.edit', 'warranties.delete',
+            'accounts.create', 'accounts.edit', 'accounts.delete',
+            'contacts.create', 'contacts.edit', 'contacts.delete',
+            'accounting.view', 'accounting.settings.view', 'accounting.settings.edit', 'accounting.operations.view', 'accounting.operations.post', 'accounting.reports.view', 'accounting.reports.builder', 'accounting.budgets.view', 'accounting.budgets.create', 'accounting.budgets.edit', 'accounting.budgets.approve', 'accounting.budgets.delete', 'journal.view', 'journal.create', 'journal.edit', 'journal.delete', 'journal.post', 'journal.reverse', 'journal.print',
+            'vouchers.edit', 'vouchers.delete', 'vouchers.print',
+            'bank_transfers.view', 'bank_transfers.create', 'bank_transfers.edit',
+            'bank_transfers.post', 'bank_transfers.cancel', 'bank_transfers.delete', 'bank_transfers.print',
+            'checks.execute', 'checks.edit_action', 'checks.cancel', 'checks.print',
+            'expenses.edit', 'expenses.delete', 'expenses.print',
+            'expenses.categories.create', 'expenses.categories.edit', 'expenses.categories.delete',
+            'zakat.sync', 'zakat.onboarding', 'zakat.settings',
+            'notification_templates.view', 'notification_templates.create', 'notification_templates.edit', 'notification_templates.delete',
+            'notifications.view',
+            'email_reports.view', 'email_reports.create', 'email_reports.edit', 'email_reports.delete', 'email_reports.send',
         ];
 
         // Also add permissions from menu.config.js if exists

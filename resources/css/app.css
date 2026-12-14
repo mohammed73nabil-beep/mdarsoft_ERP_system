@@ -1,27 +1,667 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 @source '../**/*.blade.php';
 @source '../**/*.js';
 @source '../**/*.jsx';
 
+/* ===================================================
+   ERP المحاسبي — نظام التصميم الاحترافي (Light Theme)
+   مستلهم من Ultra Soft ERP مع تحسينات متقدمة
+   [مسودة UI-v2] تغيير القيم فقط — أسماء الرموز كما هي
+   =================================================== */
+
 @theme {
-    --font-sans: 'Cairo', system-ui, sans-serif;
+    --font-sans: 'Cairo', 'Segoe UI', system-ui, sans-serif;
+
+    /* === سلّم أحجام الخط (يعتمد على html = 14px) ===
+       الحد الأدنى للنص = 14px وفق قرار الأحجام المسجل.
+       xs=14 | sm=15 | base=16 | lg=18 | xl=20 | 2xl=24 | 3xl=28
+       ملاحظة: الأحجام المطلقة مثل text-[11px] لا تتأثر بهذا السلّم. */
+    --text-xs: 1rem;
+    --text-xs--line-height: 1.5;
+    --text-sm: 1.0714rem;
+    --text-sm--line-height: 1.5;
+    --text-base: 1.1429rem;
+    --text-base--line-height: 1.55;
+    --text-lg: 1.2857rem;
+    --text-lg--line-height: 1.5;
+    --text-xl: 1.4286rem;
+    --text-xl--line-height: 1.4;
+    --text-2xl: 1.7143rem;
+    --text-2xl--line-height: 1.3;
+    --text-3xl: 2rem;
+    --text-3xl--line-height: 1.25;
+
+    /* === الألوان الأساسية للثيم === */
+    --color-sidebar: #10243E;
+    --color-sidebar-light: #1A3558;
+    --color-sidebar-dark: #0B1929;
+    --color-sidebar-text: #A9BDD9;
+    --color-sidebar-heading: #E2E8F0;
+    --color-sidebar-active-bg: #1E6CB6;
+    --color-sidebar-active-text: #FFFFFF;
+
+    --color-bg-main: #F1F5F9;
+    --color-bg-card: #FFFFFF;
+    --color-bg-header: #FFFFFF;
+    --color-bg-input: #FFFFFF;
+    --color-bg-hover: #EEF4FB;
+    --color-bg-stripe: #F6F9FC;
+
+    --color-text-primary: #172B4D;
+    --color-text-secondary: #475569;
+    --color-text-muted: #64748B;
+    --color-text-heading: #0F172A;
+
+    --color-border: #CBD5E1;
+    --color-border-light: #E2E8F0;
+    --color-border-focus: #2563EB;
+
+    /* هوية النظام (ADR-45): البرتقالي يبقى كما هو */
+    --color-primary: #F97316;
+    --color-primary-hover: #EA580C;
+    --color-primary-light: #FFF7ED;
+    --color-primary-border: #FDBA74;
+    /* جديد: برتقالي داكن للنص أو للأزرار ذات النص الأبيض (تباين ≈ 5:1، تقدير غير مقاس بأداة) */
+    --color-primary-strong: #C2410C;
+
+    --color-info: #2563EB;
+    --color-info-hover: #1D4ED8;
+    --color-info-light: #EFF6FF;
+    --color-info-border: #93C5FD;
+
+    --color-success: #059669;
+    --color-success-hover: #047857;
+    --color-success-light: #ECFDF5;
+    --color-success-border: #6EE7B7;
+
+    --color-warning: #D97706;
+    --color-warning-hover: #B45309;
+    --color-warning-light: #FFFBEB;
+    --color-warning-border: #FCD34D;
+
+    --color-danger: #DC2626;
+    --color-danger-hover: #B91C1C;
+    --color-danger-light: #FEF2F2;
+    --color-danger-border: #FCA5A5;
+
+    /* === Semantic Tokens — موديول المبيعات (ADR-45) === */
+    /* action = الأزرق المؤسسي #1E6CB6 → إضافة / حفظ / تصفح */
+    --color-action: #1E6CB6;
+    --color-action-hover: #15528A;
+    --color-action-light: #EFF6FF;
+    --color-action-border: #93C5FD;
+
+    /* header-bg / header-text: رأس النوافذ والصفحات */
+    --color-header-bg: #10243E;
+    --color-header-text: #FFFFFF;
+
+    /* badge tokens — نصوص أغمق لتباين أوضح على الخلفيات الفاتحة */
+    --color-badge-paid-bg: #ECFDF5;
+    --color-badge-paid-text: #047857;
+    --color-badge-paid-border: #6EE7B7;
+
+    --color-badge-partial-bg: #FFFBEB;
+    --color-badge-partial-text: #B45309;
+    --color-badge-partial-border: #FCD34D;
+
+    --color-badge-unpaid-bg: #FEF2F2;
+    --color-badge-unpaid-text: #B91C1C;
+    --color-badge-unpaid-border: #FCA5A5;
+
+    --color-badge-draft-bg: #F1F5F9;
+    --color-badge-draft-text: #475569;
+    --color-badge-draft-border: #CBD5E1;
+
+    --color-badge-sent-bg: #EFF6FF;
+    --color-badge-sent-text: #1D4ED8;
+    --color-badge-sent-border: #93C5FD;
+
+    --color-badge-confirmed-bg: #EFF6FF;
+    --color-badge-confirmed-text: #15528A;
+    --color-badge-confirmed-border: #93C5FD;
+
+    --color-badge-completed-bg: #ECFDF5;
+    --color-badge-completed-text: #047857;
+    --color-badge-completed-border: #6EE7B7;
+
+    --color-badge-cancelled-bg: #FEF2F2;
+    --color-badge-cancelled-text: #B91C1C;
+    --color-badge-cancelled-border: #FCA5A5;
+
+    --color-badge-shipped-bg: #ECFEFF;
+    --color-badge-shipped-text: #0E7490;
+    --color-badge-shipped-border: #67E8F9;
+
+    /* === Semantic Tokens — موديول المخزون ===
+       موحّدة مع لوحة المبيعات (نفس الأزرق #1E6CB6) */
+    --color-inv-primary: #1E6CB6;
+    --color-inv-primary-hover: #15528A;
+    --color-inv-primary-light: #EFF6FF;
+    --color-inv-primary-border: #93C5FD;
+
+    --color-inv-text-main: #172033;
+    --color-inv-text-secondary: #344054;
+    --color-inv-text-supporting: #475467;
+
+    --color-inv-table-header-bg: #DCE6F1;
+    --color-inv-table-header-dark: #15528A;
+    --color-inv-table-border: #C5D2E0;
+    --color-inv-table-alt-row: #F6F9FC;
+    --color-inv-table-hover: #E6F0FA;
+
+    /* Inventory Status Badges Tokens */
+    --color-badge-inv-draft-bg: #F1F5F9;
+    --color-badge-inv-draft-text: #344054;
+    --color-badge-inv-draft-border: #C5D2E0;
+
+    --color-badge-inv-posted-bg: #ECFDF5;
+    --color-badge-inv-posted-text: #047857;
+    --color-badge-inv-posted-border: #6EE7B7;
+
+    --color-badge-inv-sent-bg: #EFF6FF;
+    --color-badge-inv-sent-text: #15528A;
+    --color-badge-inv-sent-border: #93C5FD;
+
+    --color-badge-inv-received-bg: #ECFDF5;
+    --color-badge-inv-received-text: #047857;
+    --color-badge-inv-received-border: #6EE7B7;
+
+    --color-badge-inv-damaged-bg: #FEF2F2;
+    --color-badge-inv-damaged-text: #B91C1C;
+    --color-badge-inv-damaged-border: #FCA5A5;
+
+    --color-badge-inv-partial-bg: #FFFBEB;
+    --color-badge-inv-partial-text: #B45309;
+    --color-badge-inv-partial-border: #FCD34D;
+
+    /* === رموز الجداول (جديدة) === */
+    /* خطوط شفافة بين الصفوف والأعمدة */
+    --color-table-line: rgba(15, 23, 42, 0.12);
+    --color-table-line-v: rgba(15, 23, 42, 0.07);
+    /* رأس الجدول الملوّن */
+    --color-table-head-bg: #1C538C;
+    --color-table-head-text: #FFFFFF;
+    --color-table-head-line: rgba(255, 255, 255, 0.18);
+    --color-table-row-hover: rgba(30, 108, 182, 0.08);
+
+    /* === رموز شاشات الإضافة والتعديل (جديدة) === */
+    --color-form-title-from: #1E6CB6;
+    --color-form-title-to: #15528A;
+    --color-form-title-text: #FFFFFF;
+    --color-form-accent: #F97316;
+    /* [تحسين] كان #F8FBFF (يكاد يطابق الأبيض). الآن أزرق فاتح واضح يميّز جسم القسم عن البطاقة والصفحة */
+    --color-form-body-bg: #EAF2FB;
+    --color-form-soft-bg: #E6F0FA;
+    --color-form-soft-text: #15528A;
+
+    /* === الظلال === */
+    --shadow-sm: 0 1px 2px 0 rgba(15, 23, 42, 0.06);
+    --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.05);
+    --shadow-lg: 0 10px 15px -3px rgba(15, 23, 42, 0.08), 0 4px 6px -4px rgba(15, 23, 42, 0.05);
+    --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.05);
+
+    /* === الأبعاد === */
+    --sidebar-width: 280px;
+    --sidebar-collapsed: 72px;
+    --header-height: 64px;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 18px;
+    --radius-full: 9999px;
 }
 
-/* Custom scrollbar and smooth design */
+/* === أنماط الجسم والعناصر الأساسية والخطوط فائقة الوضوح === */
+:root {
+    color-scheme: light only;
+}
+
+html {
+    direction: rtl;
+    scroll-behavior: smooth;
+    font-size: 14px;
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    font-family: 'Cairo', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background-color: var(--color-bg-main);
+    color: #0F172A;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-weight: 500;
+    line-height: 1.5;
+}
+
+/* تحسين حدة ووضوح العناوين والنصوص */
+h1, h2, h3, h4, h5, h6 {
+    color: #0F172A;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+
+label {
+    color: #1E293B;
+    font-weight: 700;
+}
+
+/* الجداول: ألوان وأوزان فقط.
+   لا يوجد font-size هنا عمداً، فالحجم يأتي من سلّم النص أعلاه
+   ومن فئات المكونات، لتفادي كسر الجداول الكثيفة (مثل POS). */
+/* القواعد التالية داخل @layer base عمداً: أي فئة Tailwind على الخلية
+   أو الصف (bg-* / text-* / border-*) تتغلب عليها، فلا تكسر الشاشات
+   التي لها تنسيقها الخاص. لإلغاء الخطوط/الرأس في جدول معيّن أضف
+   الفئة no-table-style على <table>. */
+@layer base {
+    table th {
+        color: #0F172A;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+    }
+
+    table td {
+        color: #1E293B;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* خطوط شفافة بين كل البيانات: أفقية بين الصفوف وعمودية خفيفة بين الأعمدة */
+    table:not(.no-table-style) th,
+    table:not(.no-table-style) td {
+        border-bottom: 1px solid var(--color-table-line);
+    }
+    table:not(.no-table-style) th + th,
+    table:not(.no-table-style) td + td {
+        border-inline-start: 1px solid var(--color-table-line-v);
+    }
+
+    /* رأس الجدول ملوّن وواضح */
+    table:not(.no-table-style) thead th {
+        background-color: var(--color-table-head-bg);
+        color: var(--color-table-head-text);
+        border-bottom: 0;
+        border-inline-start-color: var(--color-table-head-line);
+        font-weight: 800;
+    }
+
+    /* تظليل الصف عند المرور */
+    table:not(.no-table-style) tbody tr:hover td {
+        background-color: var(--color-table-row-hover);
+    }
+}
+
+/* حقول الإدخال: حدّ أوضح (داخل base كي تتغلب عليه فئات الأخطاء مثل border-red-500) */
+@layer base {
+    input:not([type='checkbox']):not([type='radio']),
+    select,
+    textarea {
+        border-color: var(--color-border);
+    }
+}
+
+input, select, textarea, button {
+    font-family: 'Cairo', 'Segoe UI', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+input::placeholder, textarea::placeholder {
+    color: #6B7C93;
+    font-weight: 500;
+}
+
+/* === Scrollbar Styling (Light Theme) === */
 ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 8px;
+    height: 8px;
 }
 ::-webkit-scrollbar-track {
-    background: #0f172a;
+    background: var(--color-bg-main);
+    border-radius: 10px;
 }
 ::-webkit-scrollbar-thumb {
-    background: #334155;
-    border-radius: 9999px;
+    background: #B6C3D3;
+    border-radius: 10px;
+    border: 2px solid var(--color-bg-main);
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: #475569;
+    background: #8497AE;
+}
+
+/* Sidebar-specific scrollbar (dark) */
+.sidebar-scroll::-webkit-scrollbar {
+    width: 5px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+    background: transparent;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.2);
+}
+
+/* === Selection === */
+::selection {
+    background-color: #DBEAFE;
+    color: #1E3A5F;
+}
+
+/* === Keyboard focus (جديد: وضوح التنقل بلوحة المفاتيح) === */
+:focus-visible {
+    outline: 2px solid var(--color-border-focus);
+    outline-offset: 2px;
+}
+
+/* === Animations === */
+@keyframes fadeInUp {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes slideInRight {
+    from {
+        opacity: 0;
+        transform: translateX(16px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes pulse-soft {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.7; }
+}
+
+.animate-fade-in-up {
+    animation: fadeInUp 0.35s ease-out;
+}
+.animate-fade-in {
+    animation: fadeIn 0.25s ease-out;
+}
+.animate-slide-in-right {
+    animation: slideInRight 0.3s ease-out;
+}
+.animate-pulse-soft {
+    animation: pulse-soft 2s ease-in-out infinite;
+}
+
+/* Stagger animation for cards */
+.stagger-1 { animation-delay: 0.05s; }
+.stagger-2 { animation-delay: 0.10s; }
+.stagger-3 { animation-delay: 0.15s; }
+.stagger-4 { animation-delay: 0.20s; }
+
+/* === Inertia Progress Bar === */
+.nprogress .bar {
+    background: var(--color-primary) !important;
+    height: 3px !important;
+}
+.nprogress .peg {
+    box-shadow: 0 0 10px var(--color-primary), 0 0 5px var(--color-primary) !important;
+}
+.nprogress .spinner-icon {
+    border-top-color: var(--color-primary) !important;
+    border-left-color: var(--color-primary) !important;
+}
+
+/* === Inventory Utilities === */
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+.inv-table-scroll::-webkit-scrollbar {
+    height: 12px;
+}
+.inv-table-scroll::-webkit-scrollbar-track {
+    background: #F1F5F9;
+    border-radius: 6px;
+}
+.inv-table-scroll::-webkit-scrollbar-thumb {
+    background: #B6C3D3;
+    border-radius: 6px;
+    border: 2px solid #F1F5F9;
+}
+.inv-table-scroll::-webkit-scrollbar-thumb:hover {
+    background: #8497AE;
+}
+
+/* === Focus Ring Utility === */
+.focus-ring:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3);
+    border-color: var(--color-border-focus);
+}
+
+/* ===================================================
+   مكوّنات شاشات الإضافة والتعديل (اختيارية — تُفعَّل بإضافة الفئة)
+   مثال:
+     <section class="form-card">
+       <div class="form-section-title">
+         <span class="form-section-num">1</span>
+         <span>البيانات الأساسية للمنتج</span>
+       </div>
+       <div class="form-section-body"> ...الحقول... </div>
+     </section>
+   =================================================== */
+@layer components {
+    .form-card {
+        background: #FFFFFF;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-card);
+        overflow: hidden;
+        margin-bottom: 1.25rem;
+    }
+
+    /* عنوان القسم: شريط أزرق متدرج مع خط برتقالي سفلي (ربط بالهوية) */
+    .form-section-title {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.75rem 1.25rem;
+        background: linear-gradient(90deg, var(--color-form-title-from), var(--color-form-title-to));
+        border-bottom: 3px solid var(--color-form-accent);
+        font-size: var(--text-lg);
+        font-weight: 800;
+        /* !important لأن قاعدة h1..h6 أعلاه خارج الطبقات وتتغلب على الفئات */
+        color: var(--color-form-title-text) !important;
+    }
+
+    /* دائرة رقم القسم */
+    .form-section-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 2rem;
+        height: 2rem;
+        border-radius: var(--radius-full);
+        background: #FFFFFF;
+        color: var(--color-form-title-to);
+        font-weight: 800;
+        font-size: var(--text-base);
+    }
+
+    /* نسخة هادئة بديلة: خلفية زرقاء فاتحة وشريط جانبي */
+    .form-section-title--soft {
+        background: var(--color-form-soft-bg);
+        border-bottom: 1px solid var(--color-border);
+        border-inline-start: 6px solid var(--color-form-title-from);
+        color: var(--color-form-soft-text) !important;
+    }
+    .form-section-title--soft .form-section-num {
+        background: var(--color-form-title-from);
+        color: #FFFFFF;
+    }
+
+    /* جسم القسم بخلفية زرقاء فاتحة (تتباين مع الحقول البيضاء داخله) */
+    .form-section-body {
+        padding: 1.25rem;
+        background: var(--color-form-body-bg);
+    }
+}
+
+/* === Print Utility === */
+@page {
+    size: A4 portrait;
+    margin: 12mm 10mm;
+}
+
+.print-landscape {
+    width: 100% !important;
+}
+
+@media print {
+    header,
+    aside,
+    nav,
+    footer,
+    [role="alert"],
+    button,
+    input[type="checkbox"],
+    .no-print,
+    .print\:hidden {
+        display: none !important;
+    }
+
+    html,
+    body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+
+    #app,
+    main,
+    .overflow-x-auto,
+    .overflow-hidden {
+        overflow: visible !important;
+        height: auto !important;
+        max-height: none !important;
+        display: block !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+    }
+
+    table {
+        width: 100% !important;
+        border-collapse: collapse !important;
+        font-size: 10.5px !important;
+    }
+
+    thead {
+        display: table-header-group !important;
+    }
+
+    tr {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
+
+    table th,
+    table td {
+        padding: 4px 6px !important;
+    }
+
+    table:not(.no-table-style) thead th {
+        background-color: #E5E7EB !important;
+        color: #000000 !important;
+        border-bottom: 1px solid #9CA3AF !important;
+    }
+}
+
+/* === Smooth Page & Navigation Transitions === */
+html {
+    scroll-behavior: smooth;
+}
+
+/* === Clear & Responsive Top Progress Bar (Inertia / NProgress) === */
+#nprogress {
+    pointer-events: none;
+}
+
+#nprogress .bar {
+    background: linear-gradient(90deg, #1E6CB6 0%, #0EA5E9 55%, #F97316 100%) !important;
+    position: fixed !important;
+    z-index: 99999 !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 4px !important;
+    box-shadow: 0 1px 8px rgba(30, 108, 182, 0.55) !important;
+    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+#nprogress .peg {
+    display: block !important;
+    position: absolute !important;
+    right: 0 !important;
+    width: 120px !important;
+    height: 100% !important;
+    box-shadow: 0 0 12px #F97316, 0 0 6px #1E6CB6 !important;
+    opacity: 1 !important;
+}
+
+#nprogress .spinner {
+    display: block !important;
+    position: fixed !important;
+    z-index: 99999 !important;
+    top: 14px !important;
+    left: 16px !important;
+}
+
+#nprogress .spinner-icon {
+    width: 20px !important;
+    height: 20px !important;
+    border-width: 2.5px !important;
+    border-top-color: #1E6CB6 !important;
+    border-left-color: #F97316 !important;
+}
+
+@keyframes erpPageEnter {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.erp-page-enter {
+    animation: erpPageEnter 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+    .erp-page-enter {
+        animation: none;
+    }
 }

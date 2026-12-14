@@ -27,6 +27,7 @@ export default function PosSessionShow({
     session,
     sales = [],
     sessionMetrics = {},
+    paymentBreakdown = [],
 }) {
     const fmt = (val) => Number(val || 0).toFixed(2);
 
@@ -119,6 +120,40 @@ export default function PosSessionShow({
                         </div>
                     ))}
                 </div>
+
+                {/* Payment Methods Breakdown */}
+                {paymentBreakdown.length > 0 && (
+                    <div style={{
+                        background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px',
+                        padding: '16px 20px', marginBottom: '24px',
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
+                            <CreditCard size={18} color="#6366f1" />
+                            <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#1e293b' }}>
+                                تفصيل المدفوعات حسب وسيلة الدفع
+                            </h2>
+                        </div>
+                        <div style={{
+                            display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))',
+                            gap: '12px',
+                        }}>
+                            {paymentBreakdown.map((pm, idx) => (
+                                <div key={pm.id || idx} style={{
+                                    background: '#f8fafc', border: '1px solid #e2e8f0',
+                                    borderRadius: '10px', padding: '12px 16px',
+                                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                }}>
+                                    <span style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                                        {pm.name}
+                                    </span>
+                                    <span style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
+                                        {fmt(pm.total)} <span style={{ fontSize: '11px', color: '#64748b' }}>ر.س</span>
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
                 {/* Sales in this session */}
                 <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>

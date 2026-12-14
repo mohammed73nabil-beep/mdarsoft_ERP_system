@@ -6,11 +6,16 @@ import { Ruler, Plus, Edit, Trash2, X, ArrowRight, Info } from 'lucide-react';
 function AuxModal({ title, isOpen, onClose, children }) {
     if (!isOpen) return null;
     return (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl relative">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
-                    <h3 className="text-base font-bold text-white">{title}</h3>
-                    <button onClick={onClose} className="text-slate-400 hover:text-white"><X size={18} /></button>
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-xl relative animate-in fade-in zoom-in duration-150">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <Ruler size={16} className="text-[#1E6CB6]" />
+                        <span>{title}</span>
+                    </h3>
+                    <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition">
+                        <X size={16} />
+                    </button>
                 </div>
                 {children}
             </div>
@@ -71,74 +76,123 @@ export default function Units({ units }) {
         <AppLayout title="إدارة وحدات القياس">
             <Head title="وحدات القياس" />
 
-            {flash?.success && <div className="mb-4 p-4 rounded-xl bg-emerald-950/70 border border-emerald-800 text-emerald-200 text-sm font-bold">{flash.success}</div>}
-            {flash?.error   && <div className="mb-4 p-4 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-200 text-sm font-bold">{flash.error}</div>}
-
-            <div className="flex items-center justify-between gap-4 mb-6">
-                <div>
-                    <h2 className="text-2xl font-black text-white flex items-center gap-2">
-                        <Ruler className="text-violet-400" size={26} />
-                        <span>وحدات القياس</span>
-                    </h2>
-                    <p className="text-sm text-slate-400 mt-1">مثال: قطعة، كرتون (كرتون = 12 × قطعة)</p>
+            {flash?.success && (
+                <div className="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold shadow-2xs">
+                    {flash.success}
                 </div>
-                <div className="flex items-center gap-2">
+            )}
+            {flash?.error && (
+                <div className="mb-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold shadow-2xs">
+                    {flash.error}
+                </div>
+            )}
+
+            {/* Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                <div>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+                        <Link href="/products" className="hover:text-[#1E6CB6] transition">دليل المنتجات</Link>
+                        <span>/</span>
+                        <span className="text-slate-800 font-bold">وحدات القياس</span>
+                    </div>
+                    <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                        <Ruler className="text-[#1E6CB6]" size={22} />
+                        <span>وحدات القياس والتحويل</span>
+                    </h2>
+                </div>
+
+                <div className="flex items-center gap-2.5">
                     {canCreate && (
-                        <button onClick={openCreate} className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-md transition">
-                            <Plus size={18} /><span>إضافة وحدة</span>
+                        <button
+                            onClick={openCreate}
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-bold text-xs shadow-xs transition"
+                        >
+                            <Plus size={15} />
+                            <span>إضافة وحدة قياس</span>
                         </button>
                     )}
-                    <Link href="/products" className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-sm transition border border-slate-700">
-                        <ArrowRight size={16} /><span>المنتجات</span>
+                    <Link
+                        href="/products"
+                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs border border-slate-200 shadow-2xs transition"
+                    >
+                        <ArrowRight size={14} />
+                        <span>المنتجات</span>
                     </Link>
                 </div>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
-                <table className="w-full text-right text-sm">
-                    <thead className="bg-slate-950/80 text-slate-400 font-bold border-b border-slate-800">
+            {/* Table */}
+            <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
+                <table className="w-full text-right text-xs">
+                    <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
                         <tr>
-                            <th className="py-3.5 px-4">اسم الوحدة</th>
-                            <th className="py-3.5 px-4">الرمز</th>
-                            <th className="py-3.5 px-4">الوحدة الأساسية</th>
-                            <th className="py-3.5 px-4 text-center">معادلة التحويل</th>
-                            <th className="py-3.5 px-4 text-center">كسور</th>
-                            <th className="py-3.5 px-4 text-center">منتجات</th>
-                            <th className="py-3.5 px-4 text-center">الحالة</th>
-                            <th className="py-3.5 px-4 text-left">خيارات</th>
+                            <th className="py-3 px-4">اسم الوحدة</th>
+                            <th className="py-3 px-4">الرمز</th>
+                            <th className="py-3 px-4">الوحدة الأساسية</th>
+                            <th className="py-3 px-4 text-center">معادلة التحويل</th>
+                            <th className="py-3 px-4 text-center">كسور عشريّة</th>
+                            <th className="py-3 px-4 text-center">عدد المنتجات</th>
+                            <th className="py-3 px-4 text-center">الحالة</th>
+                            <th className="py-3 px-4 text-left">خيارات</th>
                         </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/60">
+                    <tbody className="divide-y divide-slate-100 bg-white">
                         {units && units.length > 0 ? units.map((u) => (
-                            <tr key={u.id} className="hover:bg-slate-800/40 transition">
-                                <td className="py-3 px-4 font-bold text-white">{u.name}</td>
-                                <td className="py-3 px-4 text-slate-400 font-mono">{u.symbol || '—'}</td>
-                                <td className="py-3 px-4 text-slate-300">{u.base_unit?.name || <span className="text-slate-500 italic text-sm">أساسية</span>}</td>
-                                <td className="py-3 px-4 text-center font-mono text-amber-300 text-sm">
+                            <tr key={u.id} className="hover:bg-slate-50/60 transition">
+                                <td className="py-3 px-4 font-bold text-slate-900 text-xs">{u.name}</td>
+                                <td className="py-3 px-4 text-slate-600 font-mono font-semibold">{u.symbol || '—'}</td>
+                                <td className="py-3 px-4 text-slate-700 font-medium">
+                                    {u.base_unit?.name || <span className="text-slate-400 italic text-[11px]">وحدة أساسية</span>}
+                                </td>
+                                <td className="py-3 px-4 text-center font-mono font-bold text-[#1E6CB6] text-xs">
                                     {u.base_unit_id && u.operation_value
                                         ? `1 ${u.name} = ${u.operation_value} ${u.operator === '*' ? '×' : '÷'} ${u.base_unit?.name || '?'}`
                                         : '—'}
                                 </td>
                                 <td className="py-3 px-4 text-center">
-                                    <span className={`px-2 py-0.5 rounded-full text-sm font-bold border ${u.allow_decimal ? 'bg-blue-950/50 text-blue-400 border-blue-800/40' : 'bg-slate-800/50 text-slate-400 border-slate-700/40'}`}>
+                                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${u.allow_decimal ? 'bg-blue-50 text-[#1E6CB6] border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
                                         {u.allow_decimal ? 'نعم' : 'لا'}
                                     </span>
                                 </td>
-                                <td className="py-3 px-4 text-center font-mono font-bold text-cyan-400">{u.products_count || 0}</td>
                                 <td className="py-3 px-4 text-center">
-                                    <span className={`px-2.5 py-1 rounded-full text-sm font-bold border ${u.is_active ? 'bg-emerald-950/50 text-emerald-400 border-emerald-800/40' : 'bg-rose-950/50 text-rose-400 border-rose-800/40'}`}>
+                                    <span className="font-mono font-bold text-[#1E6CB6] bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-100 text-xs">
+                                        {u.products_count || 0}
+                                    </span>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${u.is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
                                         {u.is_active ? 'نشطة' : 'معطلة'}
                                     </span>
                                 </td>
                                 <td className="py-3 px-4 text-left">
                                     <div className="flex items-center justify-end gap-1.5">
-                                        {canEdit && <button onClick={() => openEdit(u)} className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 transition"><Edit size={16} /></button>}
-                                        {canDelete && <button onClick={() => handleDelete(u.id)} className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/80 text-rose-400 transition"><Trash2 size={16} /></button>}
+                                        {canEdit && (
+                                            <button
+                                                onClick={() => openEdit(u)}
+                                                className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-[#1E6CB6] border border-slate-200 transition"
+                                                title="تعديل"
+                                            >
+                                                <Edit size={14} />
+                                            </button>
+                                        )}
+                                        {canDelete && (
+                                            <button
+                                                onClick={() => handleDelete(u.id)}
+                                                className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition"
+                                                title="حذف"
+                                            >
+                                                <Trash2 size={14} />
+                                            </button>
+                                        )}
                                     </div>
                                 </td>
                             </tr>
                         )) : (
-                            <tr><td colSpan={8} className="py-12 text-center text-slate-500 text-sm">لا توجد وحدات قياس مسجلة.</td></tr>
+                            <tr>
+                                <td colSpan={8} className="py-12 text-center text-slate-500 text-xs font-medium">
+                                    لا توجد وحدات قياس مسجلة حالياً.
+                                </td>
+                            </tr>
                         )}
                     </tbody>
                 </table>
@@ -148,46 +202,71 @@ export default function Units({ units }) {
                 <form onSubmit={handleSubmit} className="space-y-4">
                     <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <label className="block text-sm font-bold text-slate-300 mb-1">اسم الوحدة *</label>
-                            <input type="text" required value={form.data.name} onChange={e => form.setData('name', e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500" />
-                            {form.errors.name && <div className="text-rose-400 text-sm mt-1">{form.errors.name}</div>}
+                            <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                                اسم الوحدة <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={form.data.name}
+                                onChange={e => form.setData('name', e.target.value)}
+                                placeholder="مثال: قطعة، كرتون، كجم"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
+                            />
+                            {form.errors.name && <div className="text-rose-600 text-xs mt-1 font-semibold">{form.errors.name}</div>}
                         </div>
                         <div>
-                            <label className="block text-sm font-bold text-slate-300 mb-1">الرمز (اختياري)</label>
-                            <input type="text" value={form.data.symbol} onChange={e => form.setData('symbol', e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500" placeholder="مثال: pcs, kg" />
+                            <label className="block text-xs font-bold text-slate-800 mb-1.5">الرمز (اختياري)</label>
+                            <input
+                                type="text"
+                                value={form.data.symbol}
+                                onChange={e => form.setData('symbol', e.target.value)}
+                                placeholder="مثال: pcs, box"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
+                            />
                         </div>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-sm font-bold">
-                            <Info size={14} /><span>التحويل من وحدة أساسية (اختياري)</span>
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                        <div className="flex items-center gap-1.5 text-slate-700 text-xs font-bold">
+                            <Info size={14} className="text-[#1E6CB6]" />
+                            <span>التحويل من وحدة أساسية (للوحدات الفرعية والمركبة)</span>
                         </div>
                         <div>
-                            <label className="block text-sm text-slate-400 mb-1">الوحدة الأساسية</label>
-                            <select value={form.data.base_unit_id} onChange={e => form.setData('base_unit_id', e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
-                                <option value="">— لا شيء (هذه الوحدة أساسية) —</option>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">الوحدة الأساسية</label>
+                            <select
+                                value={form.data.base_unit_id}
+                                onChange={e => form.setData('base_unit_id', e.target.value)}
+                                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#1E6CB6] transition"
+                            >
+                                <option value="">— لا شيء (هذه الوحدة أساسية بذاتها) —</option>
                                 {baseUnits.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                             </select>
                         </div>
                         {form.data.base_unit_id && (
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="block text-sm text-slate-400 mb-1">العملية</label>
-                                    <select value={form.data.operator} onChange={e => form.setData('operator', e.target.value)}
-                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
-                                        <option value="*">× ضرب</option>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">العملية الرياضية</label>
+                                    <select
+                                        value={form.data.operator}
+                                        onChange={e => form.setData('operator', e.target.value)}
+                                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#1E6CB6] transition"
+                                    >
+                                        <option value="*">× ضرب (مثل الكرتون يحتوي على عدة قطع)</option>
                                         <option value="/">÷ قسمة</option>
                                     </select>
                                 </div>
                                 <div>
-                                    <label className="block text-sm text-slate-400 mb-1">القيمة</label>
-                                    <input type="number" step="0.0001" min="0.0001" value={form.data.operation_value}
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">معامل التحويل (القيمة)</label>
+                                    <input
+                                        type="number"
+                                        step="0.0001"
+                                        min="0.0001"
+                                        value={form.data.operation_value}
                                         onChange={e => form.setData('operation_value', e.target.value)}
-                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                        placeholder="مثال: 12" />
+                                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono font-bold focus:outline-none focus:border-[#1E6CB6] transition"
+                                        placeholder="مثال: 12"
+                                    />
                                 </div>
                             </div>
                         )}
@@ -195,20 +274,38 @@ export default function Units({ units }) {
 
                     <div className="flex gap-4">
                         <label className="flex items-center gap-2 cursor-pointer">
-                            <input type="checkbox" checked={form.data.allow_decimal} onChange={e => form.setData('allow_decimal', e.target.checked)}
-                                className="w-4 h-4 rounded bg-slate-950 border-slate-800 text-blue-600" />
-                            <span className="text-sm font-bold text-slate-300">يسمح بالكسور</span>
+                            <input
+                                type="checkbox"
+                                checked={form.data.allow_decimal}
+                                onChange={e => form.setData('allow_decimal', e.target.checked)}
+                                className="w-4 h-4 rounded border-slate-300 text-[#1E6CB6] focus:ring-[#1E6CB6]"
+                            />
+                            <span className="text-xs font-bold text-slate-800">يسمح بالكسور العشرية</span>
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer">
-                            <input type="checkbox" checked={form.data.is_active} onChange={e => form.setData('is_active', e.target.checked)}
-                                className="w-4 h-4 rounded bg-slate-950 border-slate-800 text-blue-600" />
-                            <span className="text-sm font-bold text-slate-300">نشطة</span>
+                            <input
+                                type="checkbox"
+                                checked={form.data.is_active}
+                                onChange={e => form.setData('is_active', e.target.checked)}
+                                className="w-4 h-4 rounded border-slate-300 text-[#1E6CB6] focus:ring-[#1E6CB6]"
+                            />
+                            <span className="text-xs font-bold text-slate-800">نشطة</span>
                         </label>
                     </div>
 
-                    <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
-                        <button type="button" onClick={() => setIsOpen(false)} className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-bold transition">إلغاء</button>
-                        <button type="submit" disabled={form.processing} className="px-6 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold transition disabled:opacity-50">
+                    <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <button
+                            type="button"
+                            onClick={() => setIsOpen(false)}
+                            className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold border border-slate-200 transition"
+                        >
+                            إلغاء
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={form.processing}
+                            className="px-6 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold shadow-xs transition disabled:opacity-50"
+                        >
                             {form.processing ? 'جارِ الحفظ...' : 'حفظ'}
                         </button>
                     </div>

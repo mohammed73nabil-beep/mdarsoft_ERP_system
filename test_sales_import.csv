@@ -1,0 +1,4 @@
+invoice_no,customer_name,customer_phone,customer_email,sale_date,product_name,product_sku,quantity,product_unit,unit_price,item_tax,item_discount,item_description,order_total
+INV-REAL-001,"شركة القمة الرقمية",0551122334,info@qimma.sa,2026-11-18,"ايفون 15",PRD-98E181,2,حبه,6390.00,1917.00,0.00,"توريد هواتف ذكية",14697.00
+INV-REAL-001,"شركة القمة الرقمية",0551122334,info@qimma.sa,2026-11-18,"سماعة راس ملكية",PRD-9FC92A,1,كرتون,462.50,69.38,0.00,"ملحقات صوتية أصلية",531.88
+INV-REAL-002,"محمد عبد الرحمن الفارس",0509876543,fares@gmail.com,2026-11-18,"ايفون 15",PRD-98E181,1,حبه,6390.00,943.50,100.00,"شراء قطاعي مع خصم",7233.50

@@ -17,7 +17,12 @@ class AutoLoginInDev
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (app()->environment('local') && !Auth::check()) {
+        // يعمل فقط إذا APP_ENV=local وAUTO_LOGIN_DEV=true (الافتراضي false)
+        if (
+            app()->environment('local')
+            && config('app.auto_login_dev', false)
+            && ! Auth::check()
+        ) {
             $admin = User::where('email', 'admin@erp.local')->first() ?? User::first();
             if ($admin) {
                 Auth::login($admin);

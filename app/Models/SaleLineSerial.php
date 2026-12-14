@@ -33,4 +33,9 @@ class SaleLineSerial extends Model
     {
         return $this->belongsTo(ProductSerial::class, 'serial_id');
     }
+
+    public function productSerial(): BelongsTo
+    {
+        return $this->serial();
+    }
 }

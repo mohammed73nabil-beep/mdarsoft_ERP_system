@@ -28,6 +28,7 @@ class PurchaseOrder extends Model
 
     protected $fillable = [
         'order_number',
+        'purchase_request_id',
         'date',
         'fiscal_year_id',
         'contact_id',
@@ -43,14 +44,25 @@ class PurchaseOrder extends Model
         'payment_status',
         'status',
         'notes',
+        'cost_center_id',
+        'payment_term_number',
+        'payment_term_type',
+        'discount_type',
+        'discount_rate',
+        'shipping_charges',
+        'shipping_details',
+        'shipping_address',
+        'document',
     ];
 
     protected $casts = [
         'date' => 'date',
         'subtotal' => 'decimal:4',
         'discount_amount' => 'decimal:4',
+        'discount_rate' => 'decimal:4',
         'tax_amount' => 'decimal:4',
         'shipping_amount' => 'decimal:4',
+        'shipping_charges' => 'decimal:4',
         'total_amount' => 'decimal:4',
         'paid_amount' => 'decimal:4',
     ];
@@ -93,5 +105,10 @@ class PurchaseOrder extends Model
     public function returns(): HasMany
     {
         return $this->hasMany(PurchaseReturn::class, 'original_purchase_id');
+    }
+
+    public function purchaseRequest(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseRequest::class, 'purchase_request_id');
     }
 }

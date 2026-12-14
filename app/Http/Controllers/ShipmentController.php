@@ -22,15 +22,19 @@ class ShipmentController extends Controller
         $user = $request->user();
 
         $query = Shipment::with([
-            'saleOrder:id,order_number,branch_id,contact_id',
+            'saleOrder:id,order_number,branch_id,contact_id,payment_status',
             'saleOrder.contact:id,name,phone',
             'saleOrder.branch:id,name',
             'shippingCompany:id,name',
         ])->orderByDesc('id');
 
         // Branch isolation via sale_order
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->whereHas('saleOrder', fn ($q) => $q->where('branch_id', $user->branch_id));
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->whereHas('saleOrder', fn ($q) => $q->where('branch_id', $user->branch_id));
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         if ($request->filled('status')) {
@@ -61,15 +65,21 @@ class ShipmentController extends Controller
 
         // Metrics
         $metricsQuery = Shipment::query();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $metricsQuery->whereHas('saleOrder', fn ($q) => $q->where('branch_id', $user->branch_id));
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $metricsQuery->whereHas('saleOrder', fn ($q) => $q->where('branch_id', $user->branch_id));
+            } else {
+                $metricsQuery->whereRaw('1 = 0');
+            }
         }
 
         $metrics = [
             'total'     => (int) (clone $metricsQuery)->count(),
             'pending'   => (int) (clone $metricsQuery)->where('status', 'pending')->count(),
+            'packed'    => (int) (clone $metricsQuery)->where('status', 'packed')->count(),
             'shipped'   => (int) (clone $metricsQuery)->where('status', 'shipped')->count(),
             'delivered' => (int) (clone $metricsQuery)->where('status', 'delivered')->count(),
+            'cancelled' => (int) (clone $metricsQuery)->where('status', 'cancelled')->count(),
             'returned'  => (int) (clone $metricsQuery)->where('status', 'returned')->count(),
         ];
 
@@ -86,7 +96,7 @@ class ShipmentController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
-        abort_unless($request->user()?->can('sales.create.view'), 403, 'غير مصرح لك بإنشاء شحنة.');
+        abort_unless($request->user()?->can('shipments.create'), 403, 'غير مصرح لك بإنشاء شحنة.');
 
         $validated = $request->validate([
             'sale_order_id'       => ['required', 'exists:sale_orders,id'],
@@ -94,18 +104,27 @@ class ShipmentController extends Controller
             'tracking_number'     => ['nullable', 'string', 'max:100'],
             'shipped_at'          => ['nullable', 'date'],
             'shipping_cost'       => ['nullable', 'numeric', 'min:0'],
+            'status'              => ['nullable', 'in:pending,packed,shipped,delivered,cancelled,returned'],
             'notes'               => ['nullable', 'string', 'max:500'],
         ], [
             'sale_order_id.required' => 'يجب ربط الشحنة بفاتورة بيع.',
             'sale_order_id.exists'   => 'فاتورة البيع المحددة غير موجودة.',
+            'status.in'              => 'حالة الشحنة المحددة غير صحيحة.',
         ]);
 
         $user = $request->user();
         $saleOrder = SaleOrder::findOrFail($validated['sale_order_id']);
 
         // Branch isolation check
-        if ($user && !$user->can('branches.view_all') && $user->branch_id && $saleOrder->branch_id !== $user->branch_id) {
+        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $saleOrder->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بإنشاء شحنة لفاتورة تابعة لفرع آخر.');
+        }
+
+        // حظر تعدد الشحنات للفاتورة الواحدة مؤقتاً لحين اعتماد القرار المعماري
+        if ($saleOrder->shipments()->count() > 0) {
+            return back()->withErrors([
+                'sale_order_id' => 'يوجد شحنة مسجلة بالفعل لهذه الفاتورة. تعدد الشحنات للفاتورة الواحدة قيد المراجعة المعمارية.',
+            ]);
         }
 
         $shipment = Shipment::create([
@@ -114,12 +133,11 @@ class ShipmentController extends Controller
             'tracking_number'     => $validated['tracking_number'] ?? null,
             'shipped_at'          => $validated['shipped_at'] ?? null,
             'shipping_cost'       => $validated['shipping_cost'] ?? 0,
-            'status'              => $validated['shipped_at'] ? 'shipped' : 'pending',
+            'status'              => $validated['status'] ?? ($validated['shipped_at'] ? 'shipped' : 'pending'),
             'notes'               => $validated['notes'] ?? null,
         ]);
 
-        return redirect()->route('sales.shipments.show', $shipment->id)
-            ->with('success', 'تم إنشاء الشحنة بنجاح.');
+        return back()->with('success', 'تم إنشاء الشحنة بنجاح.');
     }
 
     /**
@@ -139,9 +157,7 @@ class ShipmentController extends Controller
         ]);
 
         // Branch isolation
-        if ($user && !$user->can('branches.view_all') && $user->branch_id
-            && $shipment->saleOrder?->branch_id !== $user->branch_id
-        ) {
+        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $shipment->saleOrder?->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بعرض شحنة تابعة لفرع آخر.');
         }
 
@@ -156,14 +172,12 @@ class ShipmentController extends Controller
      */
     public function update(Request $request, Shipment $shipment): RedirectResponse
     {
-        abort_unless($request->user()?->can('sales.create.view'), 403, 'غير مصرح لك بتعديل الشحنة.');
+        abort_unless($request->user()?->can('shipments.create'), 403, 'غير مصرح لك بتعديل الشحنة.');
 
         $user = $request->user();
         $shipment->load('saleOrder:id,branch_id');
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id
-            && $shipment->saleOrder?->branch_id !== $user->branch_id
-        ) {
+        if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $shipment->saleOrder?->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بتعديل شحنة تابعة لفرع آخر.');
         }
 
@@ -173,7 +187,7 @@ class ShipmentController extends Controller
             'shipped_at'          => ['nullable', 'date'],
             'delivered_at'        => ['nullable', 'date', 'after_or_equal:shipped_at'],
             'shipping_cost'       => ['nullable', 'numeric', 'min:0'],
-            'status'              => ['required', 'in:pending,shipped,delivered,returned'],
+            'status'              => ['required', 'in:pending,packed,shipped,delivered,cancelled,returned'],
             'notes'               => ['nullable', 'string', 'max:500'],
         ], [
             'status.required' => 'يجب تحديد حالة الشحنة.',

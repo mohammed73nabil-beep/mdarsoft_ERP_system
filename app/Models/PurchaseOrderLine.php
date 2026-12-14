@@ -13,15 +13,20 @@ class PurchaseOrderLine extends Model
 
     protected $fillable = [
         'purchase_order_id',
+        'purchase_request_line_id',
         'product_id',
         'variation_id',
         'quantity',
         'unit_id',
         'unit_cost',
+        'discount_percent',
         'discount_amount',
         'tax_id',
         'tax_amount',
         'total_amount',
+        'profit_margin',
+        'selling_price_inc_tax',
+        'landed_unit_cost',
         'expiry_date',
         'notes',
     ];
@@ -29,9 +34,13 @@ class PurchaseOrderLine extends Model
     protected $casts = [
         'quantity' => 'decimal:4',
         'unit_cost' => 'decimal:4',
+        'discount_percent' => 'decimal:4',
         'discount_amount' => 'decimal:4',
         'tax_amount' => 'decimal:4',
         'total_amount' => 'decimal:4',
+        'profit_margin' => 'decimal:4',
+        'selling_price_inc_tax' => 'decimal:4',
+        'landed_unit_cost' => 'decimal:4',
         'expiry_date' => 'date',
     ];
 
@@ -63,6 +72,11 @@ class PurchaseOrderLine extends Model
     public function tax(): BelongsTo
     {
         return $this->belongsTo(Tax::class);
+    }
+
+    public function purchaseRequestLine(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseRequestLine::class, 'purchase_request_line_id');
     }
 
     public function lineSerials(): HasMany

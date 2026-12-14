@@ -13,6 +13,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [
             \App\Http\Middleware\AutoLoginInDev::class,
+            \App\Http\Middleware\EnsureUserIsActive::class,
+            \App\Http\Middleware\ForcePasswordChange::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
         ]);
     })

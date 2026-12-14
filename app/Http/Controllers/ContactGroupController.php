@@ -14,25 +14,45 @@ class ContactGroupController extends Controller
 {
     public function index(Request $request): Response
     {
+        $user = $request->user();
         abort_unless(
-            $request->user()?->can('contacts.customer_groups.view') ||
-            $request->user()?->can('contacts.view'),
+            $user?->can('contacts.customer_groups.view') ||
+            $user?->can('contacts.view'),
             403,
             'غير مصرح لك بعرض مجموعات جهات التعامل.'
         );
 
-        $groups = ContactGroup::query()
+        $query = ContactGroup::query()
             ->with(['sellingPriceGroup:id,name'])
-            ->withCount('contacts')
-            ->orderBy('name')
-            ->paginate(15)
-            ->withQueryString();
+            ->withCount('contacts');
 
-        $sellingPriceGroups = SellingPriceGroup::where('is_active', true)->select('id', 'name')->get();
+        if ($request->filled('search')) {
+            $search = trim($request->input('search'));
+            $query->where('name', 'like', "%{$search}%");
+        }
+
+        if ($request->filled('type')) {
+            $query->where('type', $request->input('type'));
+        }
+
+        $perPage = (int) $request->input('per_page', 15);
+        if (! in_array($perPage, [10, 15, 25, 50, 100], true)) {
+            $perPage = 15;
+        }
+
+        $groups = $query->orderBy('name')->paginate($perPage)->withQueryString();
+        $sellingPriceGroups = SellingPriceGroup::where('is_active', true)->select('id', 'name')->orderBy('name')->get();
+
+        $isAdmin = $user?->hasRole('admin') || $user?->hasRole('مدير النظام');
 
         return Inertia::render('Contacts/Groups/Index', [
             'groups'             => $groups,
             'sellingPriceGroups' => $sellingPriceGroups,
+            'filters'            => $request->only(['search', 'type', 'per_page']),
+            'can'                => [
+                'manage' => $isAdmin || (bool) $user?->can('contacts.customer_groups.view'),
+                'delete' => $isAdmin || (bool) $user?->can('contacts.customer_groups.delete'),
+            ],
         ]);
     }
 
@@ -56,7 +76,7 @@ class ContactGroupController extends Controller
         abort_unless(
             $user?->hasRole('admin') ||
             $user?->hasRole('مدير النظام') ||
-            $user?->can('contacts.customer_groups.view'),
+            $user?->can('contacts.customer_groups.delete'),
             403,
             'غير مصرح لك بحذف مجموعة جهات التعامل.'
         );

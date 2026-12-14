@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InventoryTransferController extends Controller
 {
@@ -28,21 +29,50 @@ class InventoryTransferController extends Controller
     /**
      * Display a paginated listing of inventory transfers.
      */
-    public function index(Request $request): Response
+    public function index(Request $request): Response|StreamedResponse
     {
         abort_unless($request->user()?->can('inventory.transfers_list.view'), 403, 'غير مصرح لك بعرض قائمة تحويلات المخزون.');
 
         $user = $request->user();
         $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
+        $canViewCost = $user?->can('inventory.view_cost') ?? false;
 
         $query = InventoryTransfer::query()
             ->with(['fromWarehouse.branch:id,name', 'toWarehouse.branch:id,name', 'fiscalYear:id,name', 'creator:id,name', 'receiver:id,name'])
-            ->withCount('lines');
+            ->withCount('lines')
+            ->select('inventory_transfers.*')
+            ->selectSub(
+                InventoryTransferLine::selectRaw('COALESCE(SUM(quantity), 0)')
+                    ->whereColumn('inventory_transfers.id', 'inventory_transfer_lines.inventory_transfer_id'),
+                'total_quantity'
+            );
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->where(function ($q) use ($allowedWarehouseIds) {
-                $q->whereIn('from_warehouse_id', $allowedWarehouseIds)
-                  ->orWhereIn('to_warehouse_id', $allowedWarehouseIds);
+        if ($canViewCost) {
+            $query->selectSub(
+                InventoryTransferLine::selectRaw('COALESCE(SUM(quantity * unit_cost), 0)')
+                    ->whereColumn('inventory_transfers.id', 'inventory_transfer_lines.inventory_transfer_id'),
+                'total_cost'
+            );
+        } else {
+            $query->selectRaw('0 as total_cost');
+        }
+
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->where(function ($q) use ($allowedWarehouseIds) {
+                    $q->whereIn('from_warehouse_id', $allowedWarehouseIds)
+                      ->orWhereIn('to_warehouse_id', $allowedWarehouseIds);
+                });
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('transfer_number', 'like', "%{$search}%")
+                  ->orWhere('notes', 'like', "%{$search}%");
             });
         }
 
@@ -66,13 +96,19 @@ class InventoryTransferController extends Controller
             $query->whereDate('date', '<=', $request->date_to);
         }
 
-        $transfers = $query->latest('id')->paginate(25)->withQueryString();
+        if ($request->query('export') === 'csv') {
+            return $this->exportCsv($query, $canViewCost);
+        }
+
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $transfers = $query->latest('id')->paginate($perPage)->withQueryString();
 
         return Inertia::render('Inventory/Transfers/Index', [
-            'transfers'  => $transfers,
-            'filters'    => $request->only(['from_warehouse_id', 'to_warehouse_id', 'status', 'date_from', 'date_to']),
-            'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name')->get(),
+            'transfers'     => $transfers,
+            'filters'       => $request->only(['from_warehouse_id', 'to_warehouse_id', 'status', 'date_from', 'date_to', 'search', 'per_page']),
+            'warehouses'    => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name')->get(),
             'allWarehouses' => Warehouse::select('id', 'name')->get(),
+            'canViewCost'   => $canViewCost,
         ]);
     }
 
@@ -105,6 +141,9 @@ class InventoryTransferController extends Controller
     {
         $user = $request->user();
         $fromWarehouse = Warehouse::findOrFail($request->from_warehouse_id);
+        $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
+        abort_unless(in_array($fromWarehouse->id, $allowedWarehouseIds), 403, 'غير مصرح لك بإنشاء تحويل من مستودع تابع لفرع آخر.');
+
         $branchId = $fromWarehouse->branch_id ?? $user->branch_id;
         $fiscalYear = FiscalYear::where('status', 'open')->first() ?? FiscalYear::first();
 
@@ -117,6 +156,7 @@ class InventoryTransferController extends Controller
                 'fiscal_year_id'    => $fiscalYear->id,
                 'from_warehouse_id' => $request->from_warehouse_id,
                 'to_warehouse_id'   => $request->to_warehouse_id,
+                'shipping_cost'     => (float) ($request->shipping_cost ?? 0),
                 'status'            => 'draft',
                 'notes'             => $request->notes,
                 'created_by'        => $user->id,
@@ -195,6 +235,14 @@ class InventoryTransferController extends Controller
     {
         abort_unless($request->user()?->can('inventory.transfers_list.view'), 403, 'غير مصرح لك بعرض تفاصيل التحويل.');
 
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            $allowed = $this->getAllowedWarehouseIds($user);
+            if (!in_array($transfer->from_warehouse_id, $allowed) && !in_array($transfer->to_warehouse_id, $allowed)) {
+                abort(403, 'غير مصرح لك بعرض هذا التحويل.');
+            }
+        }
+
         $transfer->load([
             'fromWarehouse.branch:id,name',
             'toWarehouse.branch:id,name',
@@ -206,8 +254,16 @@ class InventoryTransferController extends Controller
             'lines.serial:id,serial_number,imei1,imei2,status',
         ]);
 
+        $canViewCost = $user?->can('inventory.view_cost') ?? false;
+        if (!$canViewCost) {
+            foreach ($transfer->lines as $line) {
+                $line->unit_cost = 0;
+            }
+        }
+
         return Inertia::render('Inventory/Transfers/Show', [
-            'transfer' => $transfer,
+            'transfer'    => $transfer,
+            'canViewCost' => $canViewCost,
         ]);
     }
 
@@ -217,6 +273,15 @@ class InventoryTransferController extends Controller
     public function send(Request $request, InventoryTransfer $transfer): RedirectResponse
     {
         abort_unless($request->user()?->can('inventory.transfers_list.view'), 403, 'غير مصرح لك بإرسال التحويل.');
+
+        // Branch isolation: must own the source warehouse
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            $allowed = $this->getAllowedWarehouseIds($user);
+            if (empty($allowed) || !in_array($transfer->from_warehouse_id, $allowed)) {
+                abort(403, 'غير مصرح لك بإرسال تحويل من مستودع تابع لفرع آخر.');
+            }
+        }
 
         $this->transferService->send($transfer);
 
@@ -230,17 +295,105 @@ class InventoryTransferController extends Controller
     {
         abort_unless($request->user()?->can('inventory.transfers_list.view'), 403, 'غير مصرح لك باستلام التحويل.');
 
+        // Branch isolation: must own the destination warehouse
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            $allowed = $this->getAllowedWarehouseIds($user);
+            if (empty($allowed) || !in_array($transfer->to_warehouse_id, $allowed)) {
+                abort(403, 'غير مصرح لك باستلام تحويل في مستودع تابع لفرع آخر.');
+            }
+        }
+
         $this->transferService->receive($transfer, $request->user()?->id);
 
         return back()->with('success', 'تم استلام التحويل وإيداع الكميات في المستودع الوجهة بنجاح.');
     }
 
+    /**
+     * Delete transfer (Draft only; sent/received returns 422 with Arabic error message).
+     */
+    public function destroy(Request $request, InventoryTransfer $transfer): RedirectResponse
+    {
+        abort_unless($request->user()?->can('inventory.transfers_list.view'), 403, 'غير مصرح لك بحذف أمر التحويل.');
+
+        // Branch isolation on the record itself
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            $allowed = $this->getAllowedWarehouseIds($user);
+            if (empty($allowed) || (!in_array($transfer->from_warehouse_id, $allowed) && !in_array($transfer->to_warehouse_id, $allowed))) {
+                abort(403, 'غير مصرح لك بحذف تحويل تابع لفرع آخر.');
+            }
+        }
+
+        if ($transfer->status !== 'draft') {
+            abort(422, 'لا يمكن حذف أمر التحويل إلا إذا كان بحالة مسودة. التحويلات المرسلة أو المستلمة لا تُحذف حفاظاً على دقة الأرصدة وسجل الحركات.');
+        }
+
+        DB::transaction(function () use ($transfer) {
+            $transfer->lines()->delete();
+            $transfer->delete();
+        });
+
+        return redirect()->route('inventory.transfers.index')->with('success', 'تم حذف مسودة أمر التحويل بنجاح.');
+    }
+
     private function getAllowedWarehouseIds(?object $user): array
     {
-        $branchWarehouses = Warehouse::query();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $branchWarehouses->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                return Warehouse::where('branch_id', $user->branch_id)->pluck('id')->toArray();
+            }
+            return [];
         }
-        return $branchWarehouses->pluck('id')->toArray();
+        return Warehouse::pluck('id')->toArray();
+    }
+
+    private function exportCsv($query, bool $canViewCost): StreamedResponse
+    {
+        $headers = [
+            'Content-Type'        => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="inventory_transfers_' . date('Y-m-d') . '.csv"',
+        ];
+
+        return response()->stream(function () use ($query, $canViewCost) {
+            $handle = fopen('php://output', 'w');
+            fwrite($handle, "\xEF\xBB\xBF"); // UTF-8 BOM
+            fputcsv($handle, ['رقم التحويل', 'من مستودع', 'إلى مستودع', 'التاريخ', 'الحالة', 'تكلفة الشحن (SAR)', 'إجمالي التكلفة (SAR)', 'إجمالي الكمية', 'عدد البنود', 'أنشئ بواسطة', 'الملاحظات']);
+
+            $query->lazyByIdDesc(100)->each(function ($item) use ($handle, $canViewCost) {
+                $costStr = $canViewCost ? number_format((float) ($item->total_cost ?? 0), 2, '.', '') : '—';
+                fputcsv($handle, [
+                    $this->sanitizeCsvCell($item->transfer_number),
+                    $this->sanitizeCsvCell($item->fromWarehouse?->name ?? '—'),
+                    $this->sanitizeCsvCell($item->toWarehouse?->name ?? '—'),
+                    $this->sanitizeCsvCell($item->date ? substr((string)$item->date, 0, 10) : ''),
+                    match ($item->status) {
+                        'received' => 'مستلم',
+                        'sent'     => 'مرسل',
+                        default    => 'مسودة',
+                    },
+                    number_format((float) ($item->shipping_cost ?? 0), 2, '.', ''),
+                    $costStr,
+                    number_format((float) ($item->total_quantity ?? 0), 2, '.', ''),
+                    $item->lines_count ?? 0,
+                    $this->sanitizeCsvCell($item->creator?->name ?? '—'),
+                    $this->sanitizeCsvCell($item->notes ?? ''),
+                ]);
+            });
+
+            fclose($handle);
+        }, 200, $headers);
+    }
+
+    private function sanitizeCsvCell(?string $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+        $first = $value[0] ?? '';
+        if (in_array($first, ['=', '+', '-', '@', "\t", "\r"])) {
+            return "'" . $value;
+        }
+        return $value;
     }
 }

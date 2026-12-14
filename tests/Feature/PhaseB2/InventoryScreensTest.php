@@ -429,4 +429,180 @@ class InventoryScreensTest extends TestCase
         $this->assertContains($this->warehouseA->id, $warehouseIds);
         $this->assertNotContains($this->warehouseB->id, $warehouseIds);
     }
+
+    public function test_stock_vouchers_search_pagination_and_total_cost_calculation(): void
+    {
+        $admin = $this->createAdminUser();
+
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id' => $this->unit->id,
+            'cost_price' => 50,
+        ]);
+
+        // Create 2 delivery vouchers with distinct notes
+        $v1 = StockAdjustment::create([
+            'adjustment_number' => 'DLV-TEST-SEARCH-01',
+            'type' => 'delivery_voucher',
+            'date' => now()->toDateString(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id' => $this->branchA->id,
+            'warehouse_id' => $this->warehouseA->id,
+            'status' => 'posted',
+            'notes' => 'DistinctSearchKeywordSpecial',
+            'created_by' => $admin->id,
+        ]);
+
+        \App\Models\StockAdjustmentLine::create([
+            'stock_adjustment_id' => $v1->id,
+            'product_id' => $product->id,
+            'adjusted_quantity' => 4,
+            'direction' => 'out',
+            'unit_cost' => 50,
+        ]);
+
+        $v2 = StockAdjustment::create([
+            'adjustment_number' => 'DLV-TEST-SEARCH-02',
+            'type' => 'delivery_voucher',
+            'date' => now()->toDateString(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id' => $this->branchA->id,
+            'warehouse_id' => $this->warehouseA->id,
+            'status' => 'draft',
+            'notes' => 'OtherStandardVoucher',
+            'created_by' => $admin->id,
+        ]);
+
+        \App\Models\StockAdjustmentLine::create([
+            'stock_adjustment_id' => $v2->id,
+            'product_id' => $product->id,
+            'adjusted_quantity' => 2,
+            'direction' => 'out',
+            'unit_cost' => 50,
+        ]);
+
+        // 1. Test search filter on delivery vouchers
+        $searchRes = $this->actingAs($admin)->get('/inventory/vouchers/delivery?search=DistinctSearchKeywordSpecial');
+        $searchRes->assertOk();
+        $vouchersData = $searchRes->viewData('page')['props']['vouchers']['data'];
+        $this->assertCount(1, $vouchersData);
+        $this->assertEquals('DLV-TEST-SEARCH-01', $vouchersData[0]['adjustment_number']);
+        // Verify total_cost subquery: 4 * 50 = 200
+        $this->assertEquals(200, (float) $vouchersData[0]['total_cost']);
+
+        // 2. Test per_page query parameter
+        $perPageRes = $this->actingAs($admin)->get('/inventory/vouchers/delivery?per_page=15');
+        $perPageRes->assertOk();
+        $this->assertEquals(15, $perPageRes->viewData('page')['props']['vouchers']['per_page']);
+
+        // 3. Test Stocktaking sale per_page parameter
+        $saleReportRes = $this->actingAs($admin)->get('/inventory/reports/stocktaking-sale?per_page=10');
+        $saleReportRes->assertOk();
+        $this->assertEquals(10, $saleReportRes->viewData('page')['props']['balances']['per_page']);
+
+        // 4. Test Stocktaking Cost & Summary per_page
+        $costReportRes = $this->actingAs($admin)->get('/inventory/reports/stocktaking-cost?per_page=20');
+        $costReportRes->assertOk();
+        $this->assertEquals(20, $costReportRes->viewData('page')['props']['balances']['per_page']);
+
+        $summaryReportRes = $this->actingAs($admin)->get('/inventory/reports/summary?per_page=30');
+        $summaryReportRes->assertOk();
+        $this->assertEquals(30, $summaryReportRes->viewData('page')['props']['balances']['per_page']);
+
+        // 5. Test Transfers search, pagination, and total_cost
+        $transfer1 = InventoryTransfer::create([
+            'transfer_number' => 'TR-SEARCH-01',
+            'date' => now()->toDateString(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'from_warehouse_id' => $this->warehouseA->id,
+            'to_warehouse_id' => $this->warehouseB->id,
+            'status' => 'draft',
+            'notes' => 'UniqueTransferKeywordNotes',
+            'created_by' => $admin->id,
+        ]);
+
+        \App\Models\InventoryTransferLine::create([
+            'inventory_transfer_id' => $transfer1->id,
+            'product_id' => $product->id,
+            'unit_id' => $this->unit->id,
+            'quantity' => 5,
+            'unit_cost' => 40,
+        ]);
+
+        $transferSearchRes = $this->actingAs($admin)->get('/inventory/transfers?search=UniqueTransferKeywordNotes');
+        $transferSearchRes->assertOk();
+        $transfersData = $transferSearchRes->viewData('page')['props']['transfers']['data'];
+        $this->assertCount(1, $transfersData);
+        $this->assertEquals('TR-SEARCH-01', $transfersData[0]['transfer_number']);
+        $this->assertEquals(200, (float) $transfersData[0]['total_cost']);
+
+        $transferPerPageRes = $this->actingAs($admin)->get('/inventory/transfers?per_page=15');
+        $transferPerPageRes->assertOk();
+        $this->assertEquals(15, $transferPerPageRes->viewData('page')['props']['transfers']['per_page']);
+
+        // 6. Test Damaged Stock search & pagination
+        $damaged1 = DamagedStock::create([
+            'reference_number' => 'DMG-SEARCH-01',
+            'date' => now()->toDateString(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'branch_id' => $this->branchA->id,
+            'warehouse_id' => $this->warehouseA->id,
+            'status' => 'draft',
+            'notes' => 'UniqueDamagedReasonSpecial',
+            'total_cost' => 350,
+            'created_by' => $admin->id,
+        ]);
+
+        $damagedSearchRes = $this->actingAs($admin)->get('/inventory/damaged?search=UniqueDamagedReasonSpecial');
+        $damagedSearchRes->assertOk();
+        $damagedData = $damagedSearchRes->viewData('page')['props']['damagedStocks']['data'];
+        $this->assertCount(1, $damagedData);
+        $this->assertEquals('DMG-SEARCH-01', $damagedData[0]['reference_number']);
+
+        $damagedPerPageRes = $this->actingAs($admin)->get('/inventory/damaged?per_page=12');
+        $damagedPerPageRes->assertOk();
+        $this->assertEquals(12, $damagedPerPageRes->viewData('page')['props']['damagedStocks']['per_page']);
+    }
+
+    public function test_audit015_voucher_attachment_upload_and_download_uses_local_disk_and_enforces_branch_isolation(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $admin = $this->createAdminUser();
+        $product = Product::factory()->create(['unit_id' => $this->unit->id, 'cost_price' => 50]);
+        $file = \Illuminate\Http\UploadedFile::fake()->create('voucher_doc.pdf', 100, 'application/pdf');
+
+        $this->actingAs($admin)->post('/inventory/vouchers/receiving', [
+            'type'         => 'receiving_voucher',
+            'warehouse_id' => $this->warehouseA->id,
+            'date'         => now()->toDateString(),
+            'attachment'   => $file,
+            'lines'        => [[
+                'product_id'        => $product->id,
+                'adjusted_quantity' => 2,
+                'unit_cost'         => 50,
+            ]],
+        ])->assertRedirect();
+
+        $voucher = \App\Models\StockAdjustment::where('type', 'receiving_voucher')->latest('id')->firstOrFail();
+        $this->assertNotNull($voucher->attachment_path);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertExists($voucher->attachment_path);
+
+        // Authorized user in Branch A downloads successfully (200)
+        $branchAUser = \App\Models\User::factory()->create(['branch_id' => $this->branchA->id]);
+        \Spatie\Permission\Models\Permission::findOrCreate('inventory.receiving_voucher.view', 'web');
+        $branchAUser->givePermissionTo('inventory.receiving_voucher.view');
+
+        $this->actingAs($branchAUser)
+            ->get("/inventory/vouchers/{$voucher->id}/attachment")
+            ->assertOk();
+
+        // User in Branch B gets 403
+        $branchBUser = \App\Models\User::factory()->create(['branch_id' => $this->branchB->id]);
+        $branchBUser->givePermissionTo('inventory.receiving_voucher.view');
+
+        $this->actingAs($branchBUser)
+            ->get("/inventory/vouchers/{$voucher->id}/attachment")
+            ->assertForbidden();
+    }
 }

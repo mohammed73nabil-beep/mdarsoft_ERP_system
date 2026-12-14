@@ -18,7 +18,7 @@ export const menuConfig = [
     // 2. موديول المبيعات (17 عنصراً فرعياً)
     {
         key: 'sales',
-        label: 'موديول المبيعات',
+        label: 'المبيعات',
         icon: 'ShoppingCart',
         href: '/sales',
         permission: 'sales.view',
@@ -47,7 +47,7 @@ export const menuConfig = [
     // 3. موديول المشتريات (8 عناصر فرعية)
     {
         key: 'purchases',
-        label: 'موديول المشتريات',
+        label: 'المشتريات',
         icon: 'ShoppingBag',
         href: '/purchases',
         permission: 'purchases.view',

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\BranchScope;
+use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,6 +12,27 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class SaleOrderLine extends Model
 {
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        $guard = static function (self $line): void {
+            if (! $line->sale_order_id) {
+                return;
+            }
+
+            $order = SaleOrder::withoutGlobalScope(BranchScope::class)
+                ->whereKey($line->sale_order_id)
+                ->first();
+
+            if ($order && $order->hasLockedZatcaDocument()) {
+                throw new DomainException('لا يمكن إضافة أو تعديل أو حذف أسطر فاتورة مبيعات مقفلة ضريبياً لدى ZATCA.');
+            }
+        };
+
+        static::creating($guard);
+        static::updating($guard);
+        static::deleting($guard);
+    }
 
     protected $fillable = [
         'sale_order_id',

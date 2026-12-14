@@ -1,28 +1,25 @@
 import React, { useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import DataTableToolbar from '@/Components/DataTableToolbar';
+import PageHeader from '@/Components/Sales/PageHeader';
+import SummaryCards from '@/Components/Sales/SummaryCards';
+import { StatusBadge, PaymentBadge, ShipmentBadge } from '@/Components/Sales/StatusBadge';
+import FilterPanel, { FilterInput, FilterSelect, FilterDate } from '@/Components/Sales/FilterPanel';
+import RowActionsMenu from '@/Components/Sales/RowActionsMenu';
+import ModalShell from '@/Components/Sales/ModalShell';
+import Pagination from '@/Components/Sales/Pagination';
+import { formatCurrency } from '@/Components/Sales/formatCurrency';
+import { formatDate } from '@/Components/Sales/formatDate';
 import {
     ShoppingCart,
     Plus,
-    Search,
-    Filter,
-    Calendar,
-    Building2,
-    Warehouse,
-    UserCheck,
-    CreditCard,
     DollarSign,
     Clock,
     CheckCircle2,
-    Eye,
-    Trash2,
-    CornerUpLeft,
     FileText,
-    AlertCircle,
-    ChevronLeft,
-    ChevronRight,
-    ArrowUpRight,
-    X,
+    CornerUpLeft,
+    Filter,
 } from 'lucide-react';
 
 export default function SaleIndex({
@@ -32,7 +29,20 @@ export default function SaleIndex({
     branches = [],
     warehouses = [],
     customers = [],
+    paymentMethods = [],
+    treasuries = [],
+    bankAccounts = [],
+    shippingCompanies = [],
 }) {
+    // حالة طي/فتح شريط التصفية المتقدمة (زر التصفية)
+    const hasActiveFilters = Boolean(
+        filters.search || filters.branch_id || filters.warehouse_id ||
+        filters.contact_id || filters.status || filters.payment_status ||
+        filters.date_from || filters.date_to
+    );
+    const [showFilters, setShowFilters] = useState(false);
+
+    // حالة قيم الفلاتر
     const [search, setSearch] = useState(filters.search || '');
     const [branchId, setBranchId] = useState(filters.branch_id || '');
     const [warehouseId, setWarehouseId] = useState(filters.warehouse_id || '');
@@ -41,383 +51,793 @@ export default function SaleIndex({
     const [paymentStatus, setPaymentStatus] = useState(filters.payment_status || '');
     const [dateFrom, setDateFrom] = useState(filters.date_from || '');
     const [dateTo, setDateTo] = useState(filters.date_to || '');
+    const [perPage, setPerPage] = useState(Number(filters.per_page || sales.per_page || 15));
 
-    const handleFilter = (e) => {
-        if (e) e.preventDefault();
+    // نافذة سداد دفعة جديدة السريعة
+    const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+    const [selectedSaleForPayment, setSelectedSaleForPayment] = useState(null);
+    const paymentForm = useForm({
+        date: new Date().toISOString().split('T')[0],
+        amount: 0,
+        payment_method_id: paymentMethods[0]?.id || '',
+        treasury_id: treasuries[0]?.id || '',
+        bank_account_id: bankAccounts[0]?.id || '',
+        reference: '',
+        notes: '',
+    });
+
+    // نافذة إنشاء شحنة فعلية لفاتورة
+    const [shipmentModalOpen, setShipmentModalOpen] = useState(false);
+    const [selectedSaleForShipment, setSelectedSaleForShipment] = useState(null);
+    const shipmentForm = useForm({
+        sale_order_id: '',
+        shipping_company_id: shippingCompanies[0]?.id || '',
+        tracking_number: '',
+        shipping_cost: '0',
+        status: 'pending',
+        notes: '',
+    });
+
+    // قائمة الأعمدة الـ 21 حرفياً:
+    // الأعمدة الافتراضية الظاهرة: أول 12 عموداً + "بيع مستحق" + "حالة الشحن" (المجموع 14 عموداً)
+    // الأعمدة المخفية افتراضياً: الـ 7 أعمدة الباقية (مرتجعات مستحقة، أضيفت بواسطة، مجموع العناصر، شركة الشحن، ملاحظة البيع، ملاحظة الموظفين، تفاصيل الشحن)
+    const [columns, setColumns] = useState([
+        { key: 'actions', label: 'خيار', visible: true, align: 'right' },
+        { key: 'date', label: 'التاريخ', visible: true, align: 'right', accessor: s => s.date },
+        { key: 'order_number', label: 'الفاتورة رقم', visible: true, align: 'right', accessor: s => s.order_number },
+        { key: 'customer', label: 'اسم العميل', visible: true, align: 'right', accessor: s => s.contact?.name || 'عميل نقدي' },
+        { key: 'contact_phone', label: 'رقم الاتصال', visible: true, align: 'right', accessor: s => s.contact?.phone || '-' },
+        { key: 'branch', label: 'الفرع', visible: true, align: 'right', accessor: s => s.branch?.name || '-' },
+        { key: 'payment_status', label: 'حالة الدفع', visible: true, align: 'center', accessor: s => s.payment_status },
+        { key: 'payment_methods', label: 'طريقة الدفع', visible: true, align: 'right', accessor: s => s.payments?.map(p => p.payment_method?.name).filter(Boolean).join(', ') || 'نقدي' },
+        { key: 'subtotal', label: 'الإجمالي قبل الضريبة', visible: true, align: 'left', accessor: s => Number(s.subtotal || s.total_amount || 0).toFixed(2) },
+        { key: 'tax_amount', label: 'إجمالي الضريبة', visible: true, align: 'left', accessor: s => Number(s.tax_amount || 0).toFixed(2) },
+        { key: 'discount_amount', label: 'الخصم', visible: true, align: 'left', accessor: s => Number(s.discount_amount || 0).toFixed(2) },
+        { key: 'total_amount', label: 'الإجمالي', visible: true, align: 'left', accessor: s => Number(s.total_amount || 0).toFixed(2) },
+        { key: 'due_amount', label: 'بيع مستحق', visible: true, align: 'left', accessor: s => Math.max(0, Number(s.total_amount || 0) - Number(s.paid_amount || 0)).toFixed(2) },
+        { key: 'shipment_status', label: 'حالة الشحن', visible: true, align: 'center', accessor: s => s.shipments?.[0]?.status || 'لا يوجد' },
+        // الأعمدة الثانوية المخفية افتراضياً
+        { key: 'return_amount', label: 'مرتجعات البيع المستحقة', visible: false, align: 'left', accessor: s => (s.returns?.reduce((acc, r) => acc + Number(r.total_amount || 0), 0) || 0).toFixed(2) },
+        { key: 'created_by', label: 'أضيفت بواسطة', visible: false, align: 'right', accessor: s => s.user?.name || '-' },
+        { key: 'lines_count', label: 'مجموع العناصر', visible: false, align: 'center', accessor: s => s.lines_count ?? 0 },
+        { key: 'shipping_company', label: 'شركة الشحن', visible: false, align: 'right', accessor: s => s.shipping_company?.name || '-' },
+        { key: 'notes', label: 'ملاحظة البيع', visible: false, align: 'right', accessor: s => s.notes || '-' },
+        { key: 'staff_note', label: 'ملاحظة الموظفين', visible: false, align: 'right', accessor: () => '-' },
+        { key: 'shipping_details', label: 'تفاصيل الشحن', visible: false, align: 'right', accessor: s => s.shipments?.[0]?.tracking_number || '-' },
+    ]);
+
+    const isColVisible = (key) => {
+        const col = columns.find(c => c.key === key);
+        return col ? col.visible !== false : true;
+    };
+
+    const handleToggleColumn = (key) => {
+        setColumns(prev => prev.map(c => c.key === key ? { ...c, visible: !c.visible } : c));
+    };
+
+    const handlePerPageChange = (newPerPage) => {
+        setPerPage(newPerPage);
         router.get(
             '/sales/all',
-            {
-                search,
-                branch_id: branchId,
-                warehouse_id: warehouseId,
-                contact_id: contactId,
-                status,
-                payment_status: paymentStatus,
-                date_from: dateFrom,
-                date_to: dateTo,
-            },
-            { preserveState: true }
+            { search, branch_id: branchId, warehouse_id: warehouseId, contact_id: contactId, status, payment_status: paymentStatus, date_from: dateFrom, date_to: dateTo, per_page: newPerPage },
+            { preserveState: true, only: ['sales', 'filters', 'metrics'] }
+        );
+    };
+
+    const handleFilter = () => {
+        router.get(
+            '/sales/all',
+            { search, branch_id: branchId, warehouse_id: warehouseId, contact_id: contactId, status, payment_status: paymentStatus, date_from: dateFrom, date_to: dateTo, per_page: perPage },
+            { preserveState: true, only: ['sales', 'filters', 'metrics'] }
         );
     };
 
     const clearFilters = () => {
-        setSearch('');
-        setBranchId('');
-        setWarehouseId('');
-        setContactId('');
-        setStatus('');
-        setPaymentStatus('');
-        setDateFrom('');
-        setDateTo('');
-        router.get('/sales/all');
+        setSearch(''); setBranchId(''); setWarehouseId(''); setContactId('');
+        setStatus(''); setPaymentStatus(''); setDateFrom(''); setDateTo('');
+        router.get('/sales/all', {}, { only: ['sales', 'filters', 'metrics'] });
     };
 
-    const handleDelete = (id, number) => {
-        if (confirm(`هل أنت متأكد من حذف فاتورة المبيعات رقم ${number}؟`)) {
-            router.delete(`/sales/${id}`);
-        }
+    // فتح نافذة السداد
+    const openRecordPaymentModal = (sale) => {
+        const due = Math.max(0, Number(sale.total_amount || 0) - Number(sale.paid_amount || 0));
+        setSelectedSaleForPayment(sale);
+        paymentForm.setData({
+            date: new Date().toISOString().split('T')[0],
+            amount: due > 0 ? due : Number(sale.total_amount || 0),
+            payment_method_id: paymentMethods[0]?.id || '',
+            treasury_id: treasuries[0]?.id || '',
+            bank_account_id: bankAccounts[0]?.id || '',
+            reference: '',
+            notes: '',
+        });
+        setPaymentModalOpen(true);
     };
 
-    const formatCurrency = (val) => {
-        return Number(val || 0).toLocaleString('ar-SA', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }) + ' ر.س';
+    const handlePaymentSubmit = (e) => {
+        e.preventDefault();
+        if (!selectedSaleForPayment) return;
+        paymentForm.post(`/sales/${selectedSaleForPayment.id}/payments`, {
+            onSuccess: () => {
+                setPaymentModalOpen(false);
+                setSelectedSaleForPayment(null);
+                paymentForm.reset();
+            },
+        });
     };
 
-    const statusBadge = (s) => {
-        switch (s) {
-            case 'completed':
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-900/50 text-emerald-400 border border-emerald-800"><CheckCircle2 className="w-3 h-3" /> مكتملة</span>;
-            case 'shipped':
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-cyan-900/50 text-cyan-400 border border-cyan-800"><ArrowUpRight className="w-3 h-3" /> تم الشحن</span>;
-            case 'confirmed':
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-900/50 text-blue-400 border border-blue-800"><CheckCircle2 className="w-3 h-3" /> مؤكدة</span>;
-            case 'cancelled':
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-900/50 text-red-400 border border-red-800"><X className="w-3 h-3" /> ملغاة</span>;
-            default:
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">{s}</span>;
-        }
+    // فتح نافذة إنشاء الشحنة
+    const openShipmentModal = (sale) => {
+        setSelectedSaleForShipment(sale);
+        shipmentForm.setData({
+            sale_order_id: sale.id,
+            shipping_company_id: shippingCompanies[0]?.id || '',
+            tracking_number: '',
+            shipping_cost: '0',
+            status: 'pending',
+            notes: '',
+        });
+        setShipmentModalOpen(true);
     };
 
-    const paymentBadge = (p) => {
-        switch (p) {
-            case 'paid':
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-900/50 text-emerald-400 border border-emerald-800">مدفوع بالكامل</span>;
-            case 'partial':
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-900/50 text-amber-400 border border-amber-800">مدفوع جزئياً</span>;
-            case 'unpaid':
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-900/50 text-rose-400 border border-rose-800">غير مدفوع (آجل)</span>;
-            default:
-                return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">{p}</span>;
-        }
+    const handleShipmentSubmit = (e) => {
+        e.preventDefault();
+        shipmentForm.post('/sales/shipments', {
+            onSuccess: () => {
+                setShipmentModalOpen(false);
+                setSelectedSaleForShipment(null);
+                shipmentForm.reset();
+            },
+        });
+    };
+
+    // بطاقات الملخص — Tokens عبر SummaryCards
+    const summaryCards = [
+        {
+            icon: DollarSign,
+            label: 'إجمالي المبيعات',
+            value: formatCurrency(metrics.total_sales),
+            bgVar: '--color-success-light',
+            borderVar: '--color-success-border',
+            colorVar: '--color-success',
+        },
+        {
+            icon: CheckCircle2,
+            label: 'المبالغ المحصلة',
+            value: formatCurrency(metrics.total_paid),
+            bgVar: '--color-action-light',
+            borderVar: '--color-action-border',
+            colorVar: '--color-action',
+        },
+        {
+            icon: Clock,
+            label: 'المستحقات الآجلة (المتبقية)',
+            value: formatCurrency(metrics.total_unpaid),
+            bgVar: '--color-danger-light',
+            borderVar: '--color-danger-border',
+            colorVar: '--color-danger',
+            valueColor: '--color-danger',
+        },
+        {
+            icon: FileText,
+            label: 'عدد الفواتير الصادرة',
+            value: `${metrics.invoices_count || 0} فاتورة`,
+            bgVar: '--color-info-light',
+            borderVar: '--color-info-border',
+            colorVar: '--color-info',
+        },
+    ];
+
+    // حساب مجاميع الصفحة الحالية لصف الذيل (Table Totals Row)
+    const pageRows = sales.data || [];
+    const totals = {
+        subtotal: pageRows.reduce((sum, s) => sum + Number(s.subtotal || s.total_amount || 0), 0),
+        tax_amount: pageRows.reduce((sum, s) => sum + Number(s.tax_amount || 0), 0),
+        discount_amount: pageRows.reduce((sum, s) => sum + Number(s.discount_amount || 0), 0),
+        total_amount: pageRows.reduce((sum, s) => sum + Number(s.total_amount || 0), 0),
+        return_amount: pageRows.reduce((sum, s) => sum + (s.returns?.reduce((rSum, r) => rSum + Number(r.total_amount || 0), 0) || 0), 0),
+        due_amount: pageRows.reduce((sum, s) => sum + Math.max(0, Number(s.total_amount || 0) - Number(s.paid_amount || 0)), 0),
+        lines_count: pageRows.reduce((sum, s) => sum + Number(s.lines_count || 0), 0),
     };
 
     return (
         <AppLayout title="قائمة فواتير المبيعات">
             <Head title="قائمة فواتير المبيعات" />
 
-            <div className="p-6 space-y-6">
-                {/* Header */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div>
-                        <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-                            <ShoppingCart className="w-7 h-7 text-emerald-500" />
-                            فواتير ومبيعات العملاء
-                        </h1>
-                        <p className="text-slate-400 text-sm mt-1">
-                            إدارة وتتبع فواتير البيع ومبيعات الأجهزة بالسيريال والمقبوضات
-                        </p>
-                    </div>
+            {/* رأس الصفحة الموحد */}
+            <PageHeader
+                title="فواتير ومبيعات العملاء"
+                icon={ShoppingCart}
+                breadcrumb="المبيعات"
+                actions={
+                    <>
+                        {/* زر التصفية القابل للطي */}
+                        <button
+                            type="button"
+                            onClick={() => setShowFilters(!showFilters)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white text-slate-700 text-xs font-bold rounded-xl border border-slate-200 shadow-2xs hover:bg-slate-50 transition"
+                            style={showFilters ? { borderColor: 'var(--color-action)', color: 'var(--color-action)' } : {}}
+                        >
+                            <Filter className="w-4 h-4" />
+                            <span>{showFilters ? 'إخفاء التصفية' : 'التصفية'}</span>
+                        </button>
 
-                    <div className="flex items-center gap-3">
                         <Link
                             href="/sales/returns"
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium rounded-lg border border-slate-700 transition-colors"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 shadow-2xs transition"
                         >
-                            <CornerUpLeft className="w-4 h-4 text-amber-400" />
-                            مرتجع المبيعات
+                            <CornerUpLeft className="w-4 h-4" style={{ color: 'var(--color-warning)' }} />
+                            <span>مرتجع المبيعات</span>
                         </Link>
+
                         <Link
                             href="/sales/create"
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-lg shadow-lg shadow-emerald-900/30 transition-colors"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-white text-xs font-bold rounded-xl shadow-xs transition"
+                            style={{ background: 'var(--color-primary)' }}
+                            onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-primary-hover)')}
+                            onMouseLeave={e => (e.currentTarget.style.background = 'var(--color-primary)')}
                         >
                             <Plus className="w-4 h-4" />
-                            إضافة فاتورة بيع
+                            <span>إضافة فاتورة بيع</span>
                         </Link>
-                    </div>
+                    </>
+                }
+            />
+
+            {/* بطاقات الملخص */}
+            <SummaryCards cards={summaryCards} />
+
+            {/* لوحة الفلاتر المشتركة القابلة للطي عبر زر التصفية */}
+            {showFilters && (
+                <FilterPanel onSubmit={handleFilter} onReset={clearFilters}>
+                    <FilterInput
+                        label="بحث برقم الفاتورة أو العميل أو الملاحظة"
+                        value={search}
+                        onChange={e => setSearch(e.target.value)}
+                        placeholder="رقم الفاتورة، اسم العميل، ملاحظة..."
+                        colSpan="lg:col-span-2"
+                    />
+                    <FilterSelect label="الفرع" value={branchId} onChange={e => setBranchId(e.target.value)}>
+                        <option value="">كل الفروع</option>
+                        {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </FilterSelect>
+                    <FilterSelect label="المستودع" value={warehouseId} onChange={e => setWarehouseId(e.target.value)}>
+                        <option value="">كل المستودعات</option>
+                        {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                    </FilterSelect>
+                    <FilterSelect label="العميل" value={contactId} onChange={e => setContactId(e.target.value)}>
+                        <option value="">كل العملاء</option>
+                        {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </FilterSelect>
+                    <FilterSelect label="حالة السداد" value={paymentStatus} onChange={e => setPaymentStatus(e.target.value)}>
+                        <option value="">كل حالات السداد</option>
+                        <option value="paid">مدفوع بالكامل</option>
+                        <option value="partial">مدفوع جزئياً</option>
+                        <option value="unpaid">غير مدفوع (آجل)</option>
+                    </FilterSelect>
+                    <FilterSelect label="حالة الفاتورة" value={status} onChange={e => setStatus(e.target.value)}>
+                        <option value="">كل الحالات</option>
+                        <option value="completed">مكتملة</option>
+                        <option value="confirmed">مؤكدة</option>
+                        <option value="cancelled">ملغاة</option>
+                    </FilterSelect>
+                    <FilterDate label="من تاريخ" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+                    <FilterDate label="إلى تاريخ" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+                </FilterPanel>
+            )}
+
+            {/* جدول البيانات الـ 21 عموداً */}
+            <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden mb-6">
+                <DataTableToolbar
+                    title="قائمة فواتير المبيعات"
+                    filename="sales_invoices"
+                    columns={columns}
+                    onToggleColumn={handleToggleColumn}
+                    rows={pageRows}
+                    perPage={perPage}
+                    onPerPageChange={handlePerPageChange}
+                    serverExportUrl="/sales/all"
+                />
+
+                <div className="overflow-x-auto">
+                    <table className="w-full text-right text-xs">
+                        <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 whitespace-nowrap">
+                            <tr>
+                                {isColVisible('actions') && <th className="px-3 py-3 text-right">خيار</th>}
+                                {isColVisible('date') && <th className="px-3 py-3">التاريخ</th>}
+                                {isColVisible('order_number') && <th className="px-3 py-3">الفاتورة رقم</th>}
+                                {isColVisible('customer') && <th className="px-3 py-3">اسم العميل</th>}
+                                {isColVisible('contact_phone') && <th className="px-3 py-3">رقم الاتصال</th>}
+                                {isColVisible('branch') && <th className="px-3 py-3">الفرع</th>}
+                                {isColVisible('payment_status') && <th className="px-3 py-3 text-center">حالة الدفع</th>}
+                                {isColVisible('payment_methods') && <th className="px-3 py-3">طريقة الدفع</th>}
+                                {isColVisible('subtotal') && <th className="px-3 py-3 text-left">الإجمالي قبل الضريبة</th>}
+                                {isColVisible('tax_amount') && <th className="px-3 py-3 text-left">إجمالي الضريبة</th>}
+                                {isColVisible('discount_amount') && <th className="px-3 py-3 text-left">الخصم</th>}
+                                {isColVisible('total_amount') && <th className="px-3 py-3 text-left">الإجمالي</th>}
+                                {isColVisible('due_amount') && <th className="px-3 py-3 text-left">بيع مستحق</th>}
+                                {isColVisible('shipment_status') && <th className="px-3 py-3 text-center">حالة الشحن</th>}
+                                {isColVisible('return_amount') && <th className="px-3 py-3 text-left">مرتجعات البيع المستحقة</th>}
+                                {isColVisible('created_by') && <th className="px-3 py-3">أضيفت بواسطة</th>}
+                                {isColVisible('lines_count') && <th className="px-3 py-3 text-center">مجموع العناصر</th>}
+                                {isColVisible('shipping_company') && <th className="px-3 py-3">شركة الشحن</th>}
+                                {isColVisible('notes') && <th className="px-3 py-3">ملاحظة البيع</th>}
+                                {isColVisible('staff_note') && <th className="px-3 py-3">ملاحظة الموظفين</th>}
+                                {isColVisible('shipping_details') && <th className="px-3 py-3">تفاصيل الشحن</th>}
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white whitespace-nowrap">
+                            {pageRows.length === 0 ? (
+                                <tr>
+                                    <td
+                                        colSpan={columns.filter(c => c.visible !== false).length}
+                                        className="px-4 py-12 text-center text-slate-500 font-medium"
+                                    >
+                                        <ShoppingCart className="w-10 h-10 mx-auto text-slate-400 mb-2 opacity-50" />
+                                        لا توجد فواتير مبيعات مسجلة تطابق معايير البحث.
+                                    </td>
+                                </tr>
+                            ) : (
+                                pageRows.map((sale) => {
+                                    const paymentMethodNames = sale.payments?.map(p => p.payment_method?.name).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ') || 'نقدي';
+                                    const returnTotal = sale.returns?.reduce((acc, r) => acc + Number(r.total_amount || 0), 0) || 0;
+                                    const dueAmount = Math.max(0, Number(sale.total_amount || 0) - Number(sale.paid_amount || 0));
+                                    const latestShipment = sale.shipments?.[0];
+
+                                    return (
+                                        <tr key={sale.id} className="hover:bg-slate-50/60 transition">
+                                            {/* 1. خيار */}
+                                            {isColVisible('actions') && (
+                                                <td className="px-3 py-2.5 text-right">
+                                                    <RowActionsMenu
+                                                        sale={sale}
+                                                        onRecordPayment={openRecordPaymentModal}
+                                                        onOpenShipment={openShipmentModal}
+                                                    />
+                                                </td>
+                                            )}
+
+                                            {/* 2. التاريخ */}
+                                            {isColVisible('date') && (
+                                                <td className="px-3 py-2.5 text-slate-600 font-mono" dir="ltr">
+                                                    {formatDate(sale.date)}
+                                                </td>
+                                            )}
+
+                                            {/* 3. الفاتورة رقم */}
+                                            {isColVisible('order_number') && (
+                                                <td className="px-3 py-2.5 font-bold font-mono">
+                                                    <Link
+                                                        href={`/sales/${sale.id}`}
+                                                        className="hover:underline flex items-center gap-1"
+                                                        style={{ color: 'var(--color-action)' }}
+                                                    >
+                                                        <span>{sale.order_number}</span>
+                                                    </Link>
+                                                </td>
+                                            )}
+
+                                            {/* 4. اسم العميل */}
+                                            {isColVisible('customer') && (
+                                                <td className="px-3 py-2.5 font-bold text-slate-900">
+                                                    {sale.contact?.name || 'عميل نقدي'}
+                                                </td>
+                                            )}
+
+                                            {/* 5. رقم الاتصال */}
+                                            {isColVisible('contact_phone') && (
+                                                <td className="px-3 py-2.5 text-slate-600 font-mono" dir="ltr">
+                                                    {sale.contact?.phone || '-'}
+                                                </td>
+                                            )}
+
+                                            {/* 6. الفرع */}
+                                            {isColVisible('branch') && (
+                                                <td className="px-3 py-2.5 text-slate-700">
+                                                    {sale.branch?.name || '-'}
+                                                </td>
+                                            )}
+
+                                            {/* 7. حالة الدفع */}
+                                            {isColVisible('payment_status') && (
+                                                <td className="px-3 py-2.5 text-center">
+                                                    <PaymentBadge status={sale.payment_status} />
+                                                </td>
+                                            )}
+
+                                            {/* 8. طريقة الدفع */}
+                                            {isColVisible('payment_methods') && (
+                                                <td className="px-3 py-2.5 text-slate-600 font-medium">
+                                                    {paymentMethodNames}
+                                                </td>
+                                            )}
+
+                                            {/* 9. الإجمالي قبل الضريبة */}
+                                            {isColVisible('subtotal') && (
+                                                <td className="px-3 py-2.5 text-left font-mono font-bold text-slate-800" dir="ltr">
+                                                    {formatCurrency(sale.subtotal || sale.total_amount)}
+                                                </td>
+                                            )}
+
+                                            {/* 10. إجمالي الضريبة */}
+                                            {isColVisible('tax_amount') && (
+                                                <td className="px-3 py-2.5 text-left font-mono text-slate-700" dir="ltr">
+                                                    {formatCurrency(sale.tax_amount || 0)}
+                                                </td>
+                                            )}
+
+                                            {/* 11. الخصم */}
+                                            {isColVisible('discount_amount') && (
+                                                <td className="px-3 py-2.5 text-left font-mono text-slate-600" dir="ltr">
+                                                    {formatCurrency(sale.discount_amount || 0)}
+                                                </td>
+                                            )}
+
+                                            {/* 12. الإجمالي */}
+                                            {isColVisible('total_amount') && (
+                                                <td className="px-3 py-2.5 text-left font-mono font-bold text-slate-900" dir="ltr">
+                                                    {formatCurrency(sale.total_amount)}
+                                                </td>
+                                            )}
+
+                                            {/* 13. بيع مستحق (افتراضي ظاهر) */}
+                                            {isColVisible('due_amount') && (
+                                                <td
+                                                    className="px-3 py-2.5 text-left font-mono font-bold"
+                                                    dir="ltr"
+                                                    style={{ color: dueAmount > 0 ? 'var(--color-danger)' : 'var(--color-success)' }}
+                                                >
+                                                    {formatCurrency(dueAmount)}
+                                                </td>
+                                            )}
+
+                                            {/* 14. حالة الشحن (افتراضي ظاهر) */}
+                                            {isColVisible('shipment_status') && (
+                                                <td className="px-3 py-2.5 text-center">
+                                                    <ShipmentBadge status={latestShipment?.status} />
+                                                </td>
+                                            )}
+
+                                            {/* 15. مرتجعات البيع المستحقة (ثانوي مخفي افتراضياً) */}
+                                            {isColVisible('return_amount') && (
+                                                <td className="px-3 py-2.5 text-left font-mono" dir="ltr" style={{ color: 'var(--color-warning)' }}>
+                                                    {formatCurrency(returnTotal)}
+                                                </td>
+                                            )}
+
+                                            {/* 16. أضيفت بواسطة */}
+                                            {isColVisible('created_by') && (
+                                                <td className="px-3 py-2.5 text-slate-600">
+                                                    {sale.user?.name || '-'}
+                                                </td>
+                                            )}
+
+                                            {/* 17. مجموع العناصر */}
+                                            {isColVisible('lines_count') && (
+                                                <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800">
+                                                    {sale.lines_count ?? 0}
+                                                </td>
+                                            )}
+
+                                            {/* 18. شركة الشحن */}
+                                            {isColVisible('shipping_company') && (
+                                                <td className="px-3 py-2.5 text-slate-600">
+                                                    {sale.shipping_company?.name || '-'}
+                                                </td>
+                                            )}
+
+                                            {/* 19. ملاحظة البيع */}
+                                            {isColVisible('notes') && (
+                                                <td className="px-3 py-2.5 text-slate-500 max-w-xs truncate" title={sale.notes || ''}>
+                                                    {sale.notes || '-'}
+                                                </td>
+                                            )}
+
+                                            {/* 20. ملاحظة الموظفين */}
+                                            {isColVisible('staff_note') && (
+                                                <td className="px-3 py-2.5 text-slate-400">
+                                                    -
+                                                </td>
+                                            )}
+
+                                            {/* 21. تفاصيل الشحن */}
+                                            {isColVisible('shipping_details') && (
+                                                <td className="px-3 py-2.5 text-slate-600 font-mono text-xs">
+                                                    {latestShipment?.tracking_number || '-'}
+                                                </td>
+                                            )}
+                                        </tr>
+                                    );
+                                })
+                            )}
+                        </tbody>
+
+                        {/* صف مجاميع الجدول (Table Totals Row) */}
+                        {pageRows.length > 0 && (
+                            <tfoot className="bg-slate-100/90 text-slate-900 font-bold border-t-2 border-slate-300 whitespace-nowrap">
+                                <tr>
+                                    {isColVisible('actions') && <td className="px-3 py-2.5 text-right">المجموع</td>}
+                                    {isColVisible('date') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('order_number') && <td className="px-3 py-2.5 text-slate-500 font-normal">{pageRows.length} فواتير</td>}
+                                    {isColVisible('customer') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('contact_phone') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('branch') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('payment_status') && <td className="px-3 py-2.5 text-center text-slate-500 font-normal">-</td>}
+                                    {isColVisible('payment_methods') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('subtotal') && (
+                                        <td className="px-3 py-2.5 text-left font-mono font-bold" dir="ltr">
+                                            {formatCurrency(totals.subtotal)}
+                                        </td>
+                                    )}
+                                    {isColVisible('tax_amount') && (
+                                        <td className="px-3 py-2.5 text-left font-mono font-bold" dir="ltr">
+                                            {formatCurrency(totals.tax_amount)}
+                                        </td>
+                                    )}
+                                    {isColVisible('discount_amount') && (
+                                        <td className="px-3 py-2.5 text-left font-mono font-bold" dir="ltr">
+                                            {formatCurrency(totals.discount_amount)}
+                                        </td>
+                                    )}
+                                    {isColVisible('total_amount') && (
+                                        <td className="px-3 py-2.5 text-left font-mono font-bold" dir="ltr">
+                                            {formatCurrency(totals.total_amount)}
+                                        </td>
+                                    )}
+                                    {isColVisible('due_amount') && (
+                                        <td className="px-3 py-2.5 text-left font-mono font-bold" dir="ltr" style={{ color: totals.due_amount > 0 ? 'var(--color-danger)' : 'var(--color-success)' }}>
+                                            {formatCurrency(totals.due_amount)}
+                                        </td>
+                                    )}
+                                    {isColVisible('shipment_status') && <td className="px-3 py-2.5 text-center text-slate-500 font-normal">-</td>}
+                                    {isColVisible('return_amount') && (
+                                        <td className="px-3 py-2.5 text-left font-mono font-bold" dir="ltr" style={{ color: 'var(--color-warning)' }}>
+                                            {formatCurrency(totals.return_amount)}
+                                        </td>
+                                    )}
+                                    {isColVisible('created_by') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('lines_count') && (
+                                        <td className="px-3 py-2.5 text-center font-mono font-bold">
+                                            {totals.lines_count}
+                                        </td>
+                                    )}
+                                    {isColVisible('shipping_company') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('notes') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('staff_note') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                    {isColVisible('shipping_details') && <td className="px-3 py-2.5 text-slate-500 font-normal">-</td>}
+                                </tr>
+                            </tfoot>
+                        )}
+                    </table>
                 </div>
 
-                {/* Metrics */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                            <DollarSign className="w-6 h-6" />
-                        </div>
-                        <div>
-                            <span className="text-slate-400 text-xs block">إجمالي المبيعات</span>
-                            <span className="text-xl font-bold text-white block mt-0.5">
-                                {formatCurrency(metrics.total_sales)}
-                            </span>
-                        </div>
+                {/* شريط التنقل بالصفحات */}
+                <Pagination paginator={sales} label="فاتورة" />
+            </div>
+
+            {/* مودال تسجيل دفعة جديدة السريعة (ModalShell) */}
+            <ModalShell
+                open={paymentModalOpen}
+                onClose={() => setPaymentModalOpen(false)}
+                title={`تسجيل دفعة مبيعات — ${selectedSaleForPayment?.order_number || ''}`}
+            >
+                <form onSubmit={handlePaymentSubmit} className="space-y-4">
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">تاريخ الدفعة</label>
+                        <input
+                            type="date"
+                            value={paymentForm.data.date}
+                            onChange={e => paymentForm.setData('date', e.target.value)}
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                            required
+                        />
                     </div>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-                            <CheckCircle2 className="w-6 h-6" />
-                        </div>
-                        <div>
-                            <span className="text-slate-400 text-xs block">المبالغ المحصلة</span>
-                            <span className="text-xl font-bold text-white block mt-0.5">
-                                {formatCurrency(metrics.total_paid)}
-                            </span>
-                        </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">المبلغ (ر.س)</label>
+                        <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            value={paymentForm.data.amount}
+                            onChange={e => paymentForm.setData('amount', e.target.value)}
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none font-mono font-bold transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                            required
+                        />
                     </div>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
-                            <Clock className="w-6 h-6" />
-                        </div>
-                        <div>
-                            <span className="text-slate-400 text-xs block">المستحقات الآجلة</span>
-                            <span className="text-xl font-bold text-white block mt-0.5">
-                                {formatCurrency(metrics.total_unpaid)}
-                            </span>
-                        </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">طريقة الدفع</label>
+                        <select
+                            value={paymentForm.data.payment_method_id}
+                            onChange={e => paymentForm.setData('payment_method_id', e.target.value)}
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                            required
+                        >
+                            {paymentMethods.map(pm => (
+                                <option key={pm.id} value={pm.id}>{pm.name}</option>
+                            ))}
+                        </select>
                     </div>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-                            <FileText className="w-6 h-6" />
-                        </div>
+                    <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <span className="text-slate-400 text-xs block">عدد الفواتير</span>
-                            <span className="text-xl font-bold text-white block mt-0.5">
-                                {metrics.invoices_count || 0}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Filters */}
-                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-                    <form onSubmit={handleFilter} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
-                        <div className="lg:col-span-2">
-                            <label className="text-xs text-slate-400 mb-1 block">بحث برقم الفاتورة أو العميل</label>
-                            <div className="relative">
-                                <Search className="w-4 h-4 text-slate-500 absolute right-3 top-2.5" />
-                                <input
-                                    type="text"
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="رقم الفاتورة، اسم العميل..."
-                                    className="w-full bg-slate-800/80 border border-slate-700 rounded-lg pr-9 pl-3 py-1.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                                />
-                            </div>
-                        </div>
-
-                        <div>
-                            <label className="text-xs text-slate-400 mb-1 block">الفرع</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">الخزينة (نقدي)</label>
                             <select
-                                value={branchId}
-                                onChange={(e) => setBranchId(e.target.value)}
-                                className="w-full bg-slate-800/80 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                value={paymentForm.data.treasury_id}
+                                onChange={e => paymentForm.setData('treasury_id', e.target.value)}
+                                className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                                style={{ borderColor: 'var(--color-border)' }}
                             >
-                                <option value="">كل الفروع</option>
-                                {branches.map((b) => (
-                                    <option key={b.id} value={b.id}>{b.name}</option>
+                                <option value="">بدون تحديد</option>
+                                {treasuries.map(t => (
+                                    <option key={t.id} value={t.id}>{t.name}</option>
                                 ))}
                             </select>
                         </div>
-
                         <div>
-                            <label className="text-xs text-slate-400 mb-1 block">المستودع</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">الحساب البنكي (تحويل/شبكة)</label>
                             <select
-                                value={warehouseId}
-                                onChange={(e) => setWarehouseId(e.target.value)}
-                                className="w-full bg-slate-800/80 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                value={paymentForm.data.bank_account_id}
+                                onChange={e => paymentForm.setData('bank_account_id', e.target.value)}
+                                className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                                style={{ borderColor: 'var(--color-border)' }}
                             >
-                                <option value="">كل المستودعات</option>
-                                {warehouses.map((w) => (
-                                    <option key={w.id} value={w.id}>{w.name}</option>
+                                <option value="">بدون تحديد</option>
+                                {bankAccounts.map(b => (
+                                    <option key={b.id} value={b.id}>{b.bank_name}</option>
                                 ))}
                             </select>
                         </div>
+                    </div>
 
-                        <div>
-                            <label className="text-xs text-slate-400 mb-1 block">العميل</label>
-                            <select
-                                value={contactId}
-                                onChange={(e) => setContactId(e.target.value)}
-                                className="w-full bg-slate-800/80 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                            >
-                                <option value="">كل العملاء</option>
-                                {customers.map((c) => (
-                                    <option key={c.id} value={c.id}>{c.name}</option>
-                                ))}
-                            </select>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">رقم المرجع / العملية</label>
+                        <input
+                            type="text"
+                            value={paymentForm.data.reference}
+                            onChange={e => paymentForm.setData('reference', e.target.value)}
+                            placeholder="رقم إيصال الشبكة أو الحوالة..."
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                        />
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">ملاحظات</label>
+                        <textarea
+                            value={paymentForm.data.notes}
+                            onChange={e => paymentForm.setData('notes', e.target.value)}
+                            rows={2}
+                            placeholder="ملاحظات اختيارية عن الدفعة..."
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                        />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t" style={{ borderColor: 'var(--color-border-light)' }}>
+                        <button
+                            type="button"
+                            onClick={() => setPaymentModalOpen(false)}
+                            className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                        >
+                            إلغاء
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={paymentForm.processing}
+                            className="px-4 py-2 text-xs font-bold text-white rounded-xl shadow-xs transition disabled:opacity-50"
+                            style={{ background: 'var(--color-primary)' }}
+                        >
+                            {paymentForm.processing ? 'جاري التسجيل...' : 'حفظ الدفعة'}
+                        </button>
+                    </div>
+                </form>
+            </ModalShell>
+
+            {/* مودال إنشاء شحنة جديدة للفاتورة (ModalShell) */}
+            <ModalShell
+                open={shipmentModalOpen}
+                onClose={() => setShipmentModalOpen(false)}
+                title={`إنشاء شحنة جديدة — ${selectedSaleForShipment?.order_number || ''}`}
+            >
+                <form onSubmit={handleShipmentSubmit} className="space-y-4">
+                    {shipmentForm.errors.sale_order_id && (
+                        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-600 font-bold">
+                            {shipmentForm.errors.sale_order_id}
                         </div>
+                    )}
 
-                        <div>
-                            <label className="text-xs text-slate-400 mb-1 block">حالة السداد</label>
-                            <select
-                                value={paymentStatus}
-                                onChange={(e) => setPaymentStatus(e.target.value)}
-                                className="w-full bg-slate-800/80 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                            >
-                                <option value="">الكل</option>
-                                <option value="paid">مدفوع بالكامل</option>
-                                <option value="partial">مدفوع جزئياً</option>
-                                <option value="unpaid">غير مدفوع (آجل)</option>
-                            </select>
-                        </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">شركة الشحن</label>
+                        <select
+                            value={shipmentForm.data.shipping_company_id}
+                            onChange={e => shipmentForm.setData('shipping_company_id', e.target.value)}
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                        >
+                            <option value="">توصيل داخلي / بدون شركة</option>
+                            {shippingCompanies.map(sc => (
+                                <option key={sc.id} value={sc.id}>{sc.name}</option>
+                            ))}
+                        </select>
+                    </div>
 
+                    <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <label className="text-xs text-slate-400 mb-1 block">من تاريخ</label>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">رقم التتبع (Boleto/Tracking)</label>
                             <input
-                                type="date"
-                                value={dateFrom}
-                                onChange={(e) => setDateFrom(e.target.value)}
-                                className="w-full bg-slate-800/80 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                type="text"
+                                value={shipmentForm.data.tracking_number}
+                                onChange={e => shipmentForm.setData('tracking_number', e.target.value)}
+                                placeholder="رقم الشحنة أو البوليصة..."
+                                className="w-full px-3 py-2 text-xs border rounded-xl outline-none font-mono transition"
+                                style={{ borderColor: 'var(--color-border)' }}
                             />
                         </div>
 
-                        <div className="flex items-end gap-2">
-                            <button
-                                type="submit"
-                                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium py-1.5 rounded-lg transition-colors flex items-center justify-center gap-1"
-                            >
-                                <Filter className="w-3.5 h-3.5" />
-                                تصفية
-                            </button>
-                            <button
-                                type="button"
-                                onClick={clearFilters}
-                                className="bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white p-2 rounded-lg border border-slate-700 transition-colors"
-                                title="إعادة ضبط الفلاتر"
-                            >
-                                <X className="w-3.5 h-3.5" />
-                            </button>
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">تكلفة الشحن (ر.س)</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={shipmentForm.data.shipping_cost}
+                                onChange={e => shipmentForm.setData('shipping_cost', e.target.value)}
+                                className="w-full px-3 py-2 text-xs border rounded-xl outline-none font-mono transition"
+                                style={{ borderColor: 'var(--color-border)' }}
+                            />
                         </div>
-                    </form>
-                </div>
-
-                {/* Table */}
-                <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-right text-sm">
-                            <thead className="bg-slate-800/70 text-slate-400 text-xs font-medium uppercase border-b border-slate-800">
-                                <tr>
-                                    <th className="px-4 py-3">رقم الفاتورة</th>
-                                    <th className="px-4 py-3">التاريخ</th>
-                                    <th className="px-4 py-3">العميل</th>
-                                    <th className="px-4 py-3">الفرع والمستودع</th>
-                                    <th className="px-4 py-3">الأسطر</th>
-                                    <th className="px-4 py-3">الإجمالي</th>
-                                    <th className="px-4 py-3">المدفوع</th>
-                                    <th className="px-4 py-3">حالة السداد</th>
-                                    <th className="px-4 py-3">الحالة</th>
-                                    <th className="px-4 py-3 text-center">الإجراءات</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-800">
-                                {sales.data?.length === 0 ? (
-                                    <tr>
-                                        <td colSpan="10" className="px-4 py-12 text-center text-slate-500">
-                                            <ShoppingCart className="w-12 h-12 mx-auto text-slate-600 mb-2 opacity-50" />
-                                            لا توجد فواتير مبيعات مسجلة تطابق معايير البحث
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    sales.data.map((sale) => (
-                                        <tr key={sale.id} className="hover:bg-slate-800/30 transition-colors">
-                                            <td className="px-4 py-3.5 font-semibold text-white">
-                                                <Link
-                                                    href={`/sales/${sale.id}`}
-                                                    className="text-emerald-400 hover:underline flex items-center gap-1.5"
-                                                >
-                                                    <FileText className="w-4 h-4 text-emerald-500" />
-                                                    {sale.order_number}
-                                                </Link>
-                                            </td>
-                                            <td className="px-4 py-3.5 text-slate-300">
-                                                {sale.date}
-                                            </td>
-                                            <td className="px-4 py-3.5 text-slate-200">
-                                                {sale.contact?.name || 'عميل نقدي'}
-                                            </td>
-                                            <td className="px-4 py-3.5 text-xs text-slate-400">
-                                                <span className="block text-slate-200">{sale.branch?.name}</span>
-                                                <span className="block text-slate-500">{sale.warehouse?.name}</span>
-                                            </td>
-                                            <td className="px-4 py-3.5 text-slate-300 font-medium">
-                                                {sale.lines_count}
-                                            </td>
-                                            <td className="px-4 py-3.5 font-bold text-white">
-                                                {formatCurrency(sale.total_amount)}
-                                            </td>
-                                            <td className="px-4 py-3.5 text-emerald-400 font-medium">
-                                                {formatCurrency(sale.paid_amount)}
-                                            </td>
-                                            <td className="px-4 py-3.5">
-                                                {paymentBadge(sale.payment_status)}
-                                            </td>
-                                            <td className="px-4 py-3.5">
-                                                {statusBadge(sale.status)}
-                                            </td>
-                                            <td className="px-4 py-3.5 text-center">
-                                                <div className="flex items-center justify-center gap-1.5">
-                                                    <Link
-                                                        href={`/sales/${sale.id}`}
-                                                        className="p-1.5 text-slate-400 hover:text-emerald-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
-                                                        title="عرض التفاصيل والطباعة والسداد"
-                                                    >
-                                                        <Eye className="w-4 h-4" />
-                                                    </Link>
-
-                                                    <button
-                                                        onClick={() => handleDelete(sale.id, sale.order_number)}
-                                                        className="p-1.5 text-slate-400 hover:text-rose-400 bg-slate-800 hover:bg-slate-700/80 rounded border border-slate-700 transition-colors"
-                                                        title="حذف الفاتورة"
-                                                    >
-                                                        <Trash2 className="w-4 h-4" />
-                                                    </button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))
-                                )}
-                            </tbody>
-                        </table>
                     </div>
 
-                    {/* Pagination */}
-                    {sales.links && sales.total > sales.per_page && (
-                        <div className="p-4 border-t border-slate-800 flex items-center justify-between">
-                            <span className="text-xs text-slate-400">
-                                عرض {sales.from} إلى {sales.to} من أصل {sales.total} فاتورة
-                            </span>
-                            <div className="flex gap-1">
-                                {sales.links.map((link, idx) => (
-                                    <button
-                                        key={idx}
-                                        disabled={!link.url}
-                                        onClick={() => link.url && router.get(link.url, {}, { preserveState: true })}
-                                        dangerouslySetInnerHTML={{ __html: link.label }}
-                                        className={`px-3 py-1 text-xs rounded border transition-colors ${
-                                            link.active
-                                                ? 'bg-emerald-600 text-white border-emerald-500 font-bold'
-                                                : link.url
-                                                ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                                                : 'bg-slate-900 text-slate-600 border-slate-800 cursor-not-allowed'
-                                        }`}
-                                    />
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">حالة الشحنة المبدئية</label>
+                        <select
+                            value={shipmentForm.data.status}
+                            onChange={e => shipmentForm.setData('status', e.target.value)}
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                        >
+                            <option value="pending">طلب (قيد المعالجة)</option>
+                            <option value="packed">معبأة (تم التجهيز)</option>
+                            <option value="shipped">شحنها (خرجت للتسليم)</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">ملاحظات الشحنة / شخص التوصيل</label>
+                        <textarea
+                            value={shipmentForm.data.notes}
+                            onChange={e => shipmentForm.setData('notes', e.target.value)}
+                            rows={2}
+                            placeholder="بيانات المندوب أو العنوان التفصيلي للشحن..."
+                            className="w-full px-3 py-2 text-xs border rounded-xl outline-none transition"
+                            style={{ borderColor: 'var(--color-border)' }}
+                        />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t" style={{ borderColor: 'var(--color-border-light)' }}>
+                        <button
+                            type="button"
+                            onClick={() => setShipmentModalOpen(false)}
+                            className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                        >
+                            إلغاء
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={shipmentForm.processing}
+                            className="px-4 py-2 text-xs font-bold text-white rounded-xl shadow-xs transition disabled:opacity-50"
+                            style={{ background: 'var(--color-action)' }}
+                        >
+                            {shipmentForm.processing ? 'جاري الإنشاء...' : 'إنشاء الشحنة'}
+                        </button>
+                    </div>
+                </form>
+            </ModalShell>
         </AppLayout>
     );
 }

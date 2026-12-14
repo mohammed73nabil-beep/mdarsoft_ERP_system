@@ -28,6 +28,18 @@ class SalePayment extends Model
         'amount' => 'decimal:4',
     ];
 
+    protected $appends = ['note'];
+
+    public function getNoteAttribute(): ?string
+    {
+        return $this->notes;
+    }
+
+    public function setNoteAttribute($value): void
+    {
+        $this->attributes['notes'] = $value;
+    }
+
     protected static function booted(): void
     {
         static::deleted(function (SalePayment $payment) {

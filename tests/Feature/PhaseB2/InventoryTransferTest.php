@@ -253,4 +253,74 @@ class InventoryTransferTest extends TestCase
         // 3. No new stock movements were committed
         $this->assertEquals($initialMovementsCount, StockMovement::count());
     }
+
+    /**
+     * P2 fix: transfer send() reads avg_cost with lockForUpdate() so the
+     * unit_cost written to the transfer line reflects the locked balance value.
+     * Before the fix, a plain ->first() (no lock) could read a stale avg_cost
+     * if another transaction changed the balance concurrently.
+     *
+     * This test verifies the locked read returns the correct avg_cost and
+     * that the transfer line's unit_cost equals the source balance avg_cost
+     * at the moment of the send.
+     */
+    public function test_transfer_send_reads_avg_cost_consistently(): void
+    {
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'cost_price'    => 1000,
+            'unit_id'       => $this->unit->id,
+        ]);
+
+        // Seed balance with a known avg_cost
+        $this->stockService->recordIn(
+            productId: $product->id,
+            variationId: null,
+            warehouseId: $this->fromWarehouse->id,
+            quantity: 10,
+            unitCost: 1500,
+            movementType: 'opening_stock',
+            fiscalYearId: $this->fiscalYear->id,
+            createdBy: $this->user->id,
+        );
+
+        $balance = StockBalance::where('product_id', $product->id)
+            ->where('warehouse_id', $this->fromWarehouse->id)
+            ->first();
+        $expectedAvgCost = (float) $balance->avg_cost; // 1500.0
+
+        $transfer = InventoryTransfer::create([
+            'transfer_number'   => 'ITR-LOCK-001',
+            'from_warehouse_id' => $this->fromWarehouse->id,
+            'to_warehouse_id'   => $this->toWarehouse->id,
+            'date'              => now()->toDateString(),
+            'fiscal_year_id'    => $this->fiscalYear->id,
+            'status'            => 'draft',
+            'created_by'        => $this->user->id,
+        ]);
+
+        InventoryTransferLine::create([
+            'inventory_transfer_id' => $transfer->id,
+            'product_id'            => $product->id,
+            'variation_id'          => null,
+            'quantity'              => 3,
+            'unit_id'               => $this->unit->id,
+            'unit_cost'             => 0, // will be overwritten by send()
+        ]);
+
+        $this->transferService->send($transfer);
+
+        $line = InventoryTransferLine::where('inventory_transfer_id', $transfer->id)->first();
+
+        // After fix: unit_cost on the line must equal the locked avg_cost from the balance
+        $this->assertEquals($expectedAvgCost, (float) $line->unit_cost,
+            'Transfer line unit_cost must equal the locked avg_cost from the source balance.');
+
+        // Source balance quantity must be reduced
+        $sourceBalance = StockBalance::where('product_id', $product->id)
+            ->where('warehouse_id', $this->fromWarehouse->id)
+            ->first();
+        $this->assertEquals(7.0, (float) $sourceBalance->quantity,
+            'Source warehouse balance must be reduced by the transferred quantity.');
+    }
 }

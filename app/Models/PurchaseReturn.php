@@ -25,6 +25,8 @@ class PurchaseReturn extends Model
         'total_amount',
         'tax_amount',
         'status',
+        'refund_status',
+        'document',
         'notes',
     ];
 
@@ -37,6 +39,14 @@ class PurchaseReturn extends Model
     public function originalPurchase(): BelongsTo
     {
         return $this->belongsTo(PurchaseOrder::class, 'original_purchase_id');
+    }
+
+    /**
+     * Compatibility alias for originalPurchase().
+     */
+    public function purchaseOrder(): BelongsTo
+    {
+        return $this->originalPurchase();
     }
 
     public function contact(): BelongsTo

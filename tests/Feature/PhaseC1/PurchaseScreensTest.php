@@ -403,7 +403,7 @@ class PurchaseScreensTest extends TestCase
             route('purchases.reports.items')            => 'Purchases/Reports/ItemsReport',
             route('purchases.reports.products')         => 'Purchases/Reports/ProductsReport',
             route('purchases.reports.products_returns') => 'Purchases/Reports/ProductsReturnsReport',
-            route('purchases.reports.summary')          => 'Purchases/Reports/SummaryReport',
+            route('purchases.reports.summary')          => 'Purchases/Reports/PaymentsReport',
         ];
 
         foreach ($reports as $url => $component) {
@@ -462,5 +462,255 @@ class PurchaseScreensTest extends TestCase
             ->has('orders.data', 1)
             ->where('orders.data.0.id', $orderBranch1->id)
         );
+    }
+
+    public function test_purchases_index_provides_dropdown_and_modal_dependencies(): void
+    {
+        $response = $this->actingAs($this->admin)->get(route('purchases.index'));
+        $response->assertOk();
+        $response->assertInertia(fn ($page) => $page
+            ->component('Purchases/Index')
+            ->has('orders')
+            ->has('paymentMethods')
+            ->has('treasuries')
+            ->has('bankAccounts')
+        );
+    }
+
+    public function test_purchases_index_record_payment_action_and_permissions(): void
+    {
+        $this->noPermUser->update(['branch_id' => $this->branch->id]);
+
+        $order = PurchaseOrder::create([
+            'order_number'    => 'PO-PAY-001',
+            'date'            => '2026-03-01',
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 1000.00,
+            'tax_amount'      => 150.00,
+            'total_amount'    => 1150.00,
+            'paid_amount'     => 0,
+            'payment_status'  => 'unpaid',
+            'status'          => 'received',
+        ]);
+
+        // 1. Unauthorized user cannot record payment
+        $responseForbidden = $this->actingAs($this->noPermUser)->post(route('purchases.payments.store', $order->id), [
+            'date'              => '2026-03-02',
+            'amount'            => 500.00,
+            'payment_method_id' => $this->paymentMethod->id,
+        ]);
+        $responseForbidden->assertForbidden();
+
+        // 2. Admin successfully records payment from modal action
+        $responseOk = $this->actingAs($this->admin)->post(route('purchases.payments.store', $order->id), [
+            'date'              => '2026-03-02',
+            'amount'            => 500.00,
+            'payment_method_id' => $this->paymentMethod->id,
+            'reference'         => 'PAY-MODAL-01',
+        ]);
+        $responseOk->assertRedirect();
+
+        $order->refresh();
+        $this->assertEquals(500.00, (float) $order->paid_amount);
+        $this->assertSame('partial', $order->payment_status);
+
+        $payment = PurchasePayment::where('purchase_order_id', $order->id)->first();
+        $this->assertNotNull($payment);
+
+        // 3. Delete payment from view payments modal action
+        $responseDelete = $this->actingAs($this->admin)->delete(route('purchases.payments.destroy', $payment->id));
+        $responseDelete->assertRedirect();
+
+        $order->refresh();
+        $this->assertEquals(0, (float) $order->paid_amount);
+        $this->assertSame('unpaid', $order->payment_status);
+    }
+
+    public function test_purchases_index_delete_order_rules(): void
+    {
+        // 1. Confirmed without payments can be deleted (soft deleted)
+        $confirmedOrder = PurchaseOrder::create([
+            'order_number'    => 'PO-DEL-CONF',
+            'date'            => '2026-03-01',
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 500.00,
+            'total_amount'    => 575.00,
+            'status'          => 'confirmed',
+        ]);
+
+        $resDeleteOk = $this->actingAs($this->admin)->delete(route('purchases.destroy', $confirmedOrder->id));
+        $resDeleteOk->assertRedirect(route('purchases.index'));
+        $this->assertSoftDeleted('purchase_orders', ['id' => $confirmedOrder->id]);
+
+        // 2. Received order cannot be deleted
+        $receivedOrder = PurchaseOrder::create([
+            'order_number'    => 'PO-DEL-REC',
+            'date'            => '2026-03-01',
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 500.00,
+            'total_amount'    => 575.00,
+            'status'          => 'received',
+        ]);
+
+        $resDeleteFail = $this->actingAs($this->admin)->delete(route('purchases.destroy', $receivedOrder->id));
+        $resDeleteFail->assertRedirect();
+        $resDeleteFail->assertSessionHas('error');
+        $this->assertDatabaseHas('purchase_orders', ['id' => $receivedOrder->id]);
+    }
+
+    public function test_purchase_index_respects_branch_isolation(): void
+    {
+        $branchB = Branch::factory()->create();
+        $warehouseB = Warehouse::factory()->create(['branch_id' => $branchB->id]);
+
+        $orderA = PurchaseOrder::create([
+            'order_number'    => 'PO-ISO-A',
+            'date'            => now()->toDateString(),
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 300,
+            'total_amount'    => 300,
+            'status'          => 'received',
+        ]);
+        $orderB = PurchaseOrder::create([
+            'order_number'    => 'PO-ISO-B',
+            'date'            => now()->toDateString(),
+            'fiscal_year_id'  => $this->fiscalYear->id,
+            'contact_id'      => $this->supplier->id,
+            'branch_id'       => $branchB->id,
+            'warehouse_id'    => $warehouseB->id,
+            'user_id'         => $this->admin->id,
+            'subtotal'        => 300,
+            'total_amount'    => 300,
+            'status'          => 'received',
+        ]);
+
+        $userA = User::factory()->create(['branch_id' => $this->branch->id]);
+        $userA->givePermissionTo('purchases.list.view');
+
+        // القائمة تقتصر على فرع أ
+        $this->actingAs($userA)->get(route('purchases.index'))
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('orders.total', 1)
+            );
+
+        // مستخدم بلا فرع يرى 0
+        $userNoBranch = User::factory()->create(['branch_id' => null]);
+        $userNoBranch->givePermissionTo('purchases.list.view');
+        $this->actingAs($userNoBranch)->get(route('purchases.index'))
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('orders.total', 0)
+            );
+    }
+
+    public function test_receive_endpoint_accepts_scanned_serials_from_modal(): void
+    {
+        $serialProduct = Product::factory()->create([
+            'tracking_type' => 'serial',
+            'unit_id'       => $this->product->unit_id,
+        ]);
+
+        $order = PurchaseOrder::create([
+            'order_number'   => 'PO-SER-MOD-001',
+            'date'           => '2026-03-05',
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'contact_id'     => $this->supplier->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'user_id'        => $this->admin->id,
+            'subtotal'       => 2000.00,
+            'tax_amount'     => 0.00,
+            'total_amount'   => 2000.00,
+            'paid_amount'    => 0,
+            'payment_status' => 'unpaid',
+            'status'         => 'confirmed',
+        ]);
+
+        $line = $order->lines()->create([
+            'product_id'   => $serialProduct->id,
+            'unit_id'      => $serialProduct->unit_id,
+            'quantity'     => 2,
+            'unit_cost'    => 1000.00,
+            'tax_amount'   => 0.00,
+            'total_amount' => 2000.00,
+        ]);
+
+        $response = $this->actingAs($this->admin)->post(route('purchases.receive', $order->id), [
+            'receive_data' => [
+                $line->id => [
+                    'serials' => [
+                        ['serial_number' => 'SN-MOD-001', 'imei1' => '351111111111111', 'imei2' => '351111111111112'],
+                        ['serial_number' => 'SN-MOD-002', 'imei1' => '352222222222221'],
+                    ],
+                ],
+            ],
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasNoErrors();
+        $this->assertNull(session('error'), (string) session('error'));
+        $this->assertSame('received', $order->fresh()->status);
+
+        $this->assertDatabaseHas('product_serials', [
+            'product_id'    => $serialProduct->id,
+            'serial_number' => 'SN-MOD-001',
+            'imei1'         => '351111111111111',
+            'status'        => 'in_stock',
+            'warehouse_id'  => $this->warehouse->id,
+        ]);
+        $this->assertDatabaseHas('product_serials', [
+            'product_id'    => $serialProduct->id,
+            'serial_number' => 'SN-MOD-002',
+            'status'        => 'in_stock',
+        ]);
+
+        $balance = StockBalance::where('warehouse_id', $this->warehouse->id)
+            ->where('product_id', $serialProduct->id)
+            ->first();
+        $this->assertEquals(2, (float) $balance->quantity);
+    }
+
+    public function test_store_purchase_persists_uploaded_document_file(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+        $file = \Illuminate\Http\UploadedFile::fake()->create('supplier_invoice.pdf', 120, 'application/pdf');
+
+        $response = $this->actingAs($this->admin)->post(route('purchases.store'), [
+            'contact_id'    => $this->supplier->id,
+            'branch_id'     => $this->branch->id,
+            'warehouse_id'  => $this->warehouse->id,
+            'date'          => '2026-03-06',
+            'document_file' => $file,
+            'lines'         => [[
+                'product_id'      => $this->product->id,
+                'quantity'        => 1,
+                'unit_cost'       => 500,
+                'discount_amount' => 0,
+                'tax_amount'      => 0,
+                'total_amount'    => 500,
+            ]],
+        ]);
+
+        $response->assertRedirect();
+        $order = PurchaseOrder::latest('id')->first();
+        $this->assertNotNull($order->document);
+        \Illuminate\Support\Facades\Storage::disk('public')->assertExists($order->document);
     }
 }

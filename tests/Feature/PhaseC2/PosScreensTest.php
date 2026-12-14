@@ -63,6 +63,7 @@ class PosScreensTest extends TestCase
             'sales.view',
             'sales.all.view',
             'sales.create.view',
+            'shipments.create',
             'branches.view_all',
         ];
         foreach ($permissions as $perm) {
@@ -80,6 +81,7 @@ class PosScreensTest extends TestCase
 
         $this->branch1User = User::factory()->create(['branch_id' => $this->branch1->id]);
         $this->branch1User->givePermissionTo('sales.create.view');
+        $this->branch1User->givePermissionTo('shipments.create');
         $this->branch1User->givePermissionTo('sales.all.view');
     }
 
@@ -240,9 +242,20 @@ class PosScreensTest extends TestCase
 
     public function test_pos_sessions_list_requires_permission_and_returns_200(): void
     {
-        $response = $this->actingAs($this->adminUser)->get('/sales/pos-list');
+        $response = $this->actingAs($this->adminUser)->get('/sales/pos-sessions');
         $response->assertStatus(200);
         $response->assertInertia(fn ($page) => $page->component('Pos/SessionsList'));
+
+        $noPermUser = User::factory()->create(['branch_id' => $this->branch1->id]);
+        $response = $this->actingAs($noPermUser)->get('/sales/pos-sessions');
+        $response->assertStatus(403);
+    }
+
+    public function test_pos_invoices_list_requires_permission_and_returns_200(): void
+    {
+        $response = $this->actingAs($this->adminUser)->get('/sales/pos-list');
+        $response->assertStatus(200);
+        $response->assertInertia(fn ($page) => $page->component('Pos/InvoicesList'));
 
         $noPermUser = User::factory()->create(['branch_id' => $this->branch1->id]);
         $response = $this->actingAs($noPermUser)->get('/sales/pos-list');

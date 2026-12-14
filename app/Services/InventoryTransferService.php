@@ -38,7 +38,10 @@ class InventoryTransferService
             foreach ($lockedTransfer->lines as $line) {
                 $product = $line->product;
 
-                // Determine unit cost from source warehouse average cost (ADR-25)
+                // Determine unit cost from source warehouse average cost (ADR-25).
+                // Use lockForUpdate() so that the avg_cost read is consistent with the
+                // quantity deduction that follows: prevents a concurrent recordIn() from
+                // changing avg_cost between this read and the balance update in recordOut().
                 $sourceBalance = StockBalance::where('product_id', $line->product_id)
                     ->where('warehouse_id', $lockedTransfer->from_warehouse_id)
                     ->where(function ($q) use ($line) {
@@ -48,6 +51,7 @@ class InventoryTransferService
                             $q->where('variation_id', $line->variation_id);
                         }
                     })
+                    ->lockForUpdate()
                     ->first();
 
                 $unitCost = $sourceBalance ? (float) $sourceBalance->avg_cost : 0.0;

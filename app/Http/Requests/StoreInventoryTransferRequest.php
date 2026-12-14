@@ -17,6 +17,7 @@ class StoreInventoryTransferRequest extends FormRequest
             'from_warehouse_id' => ['required', 'exists:warehouses,id', 'different:to_warehouse_id'],
             'to_warehouse_id'   => ['required', 'exists:warehouses,id'],
             'date'              => ['required', 'date'],
+            'shipping_cost'     => ['nullable', 'numeric', 'min:0'],
             'notes'             => ['nullable', 'string', 'max:1000'],
             'lines'             => ['required', 'array', 'min:1'],
             'lines.*.product_id'   => ['required', 'exists:products,id'],

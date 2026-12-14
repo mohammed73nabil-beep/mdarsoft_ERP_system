@@ -35,10 +35,28 @@ class OpeningStockController extends Controller
 
         $query = OpeningStock::query()
             ->with(['branch:id,name', 'fiscalYear:id,name', 'creator:id,name'])
-            ->withCount('lines');
+            ->withCount('lines')
+            ->select('opening_stocks.*')
+            ->selectSub(
+                OpeningStockLine::selectRaw('COALESCE(SUM(quantity * unit_cost), 0)')
+                    ->whereColumn('opening_stocks.id', 'opening_stock_lines.opening_stock_id'),
+                'total_cost'
+            );
 
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $query->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                $query->where('branch_id', $user->branch_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('voucher_number', 'like', "%{$search}%")
+                  ->orWhere('notes', 'like', "%{$search}%");
+            });
         }
 
         if ($request->filled('warehouse_id')) {
@@ -58,11 +76,12 @@ class OpeningStockController extends Controller
             $query->whereDate('date', '<=', $request->date_to);
         }
 
-        $openingStocks = $query->latest('id')->paginate(25)->withQueryString();
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $openingStocks = $query->latest('id')->paginate($perPage)->withQueryString();
 
         return Inertia::render('Inventory/OpeningStock/Index', [
             'openingStocks' => $openingStocks,
-            'filters' => $request->only(['warehouse_id', 'status', 'date_from', 'date_to']),
+            'filters' => $request->only(['warehouse_id', 'status', 'date_from', 'date_to', 'search', 'per_page']),
             'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name')->get(),
         ]);
     }
@@ -77,14 +96,33 @@ class OpeningStockController extends Controller
         $user = $request->user();
         $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
 
+        $initialProduct = null;
+        if ($request->filled('product_id')) {
+            $initialProduct = Product::where('id', $request->product_id)
+                ->with([
+                    'variations:id,product_id,name,sku,cost_price',
+                    'unit:id,name,symbol',
+                    'tax:id,name,rate'
+                ])
+                ->select('id', 'name', 'sku', 'barcode', 'tracking_type', 'type', 'cost_price', 'unit_id', 'tax_id', 'tax_type')
+                ->first();
+        }
+
         $products = Product::where('is_active', true)
-            ->with(['variations:id,product_id,name,sku,cost_price', 'unit:id,name,symbol'])
-            ->select('id', 'name', 'sku', 'barcode', 'tracking_type', 'type', 'cost_price', 'unit_id')
+            ->with(['variations:id,product_id,name,sku,cost_price', 'unit:id,name,symbol', 'tax:id,name,rate'])
+            ->select('id', 'name', 'sku', 'barcode', 'tracking_type', 'type', 'cost_price', 'unit_id', 'tax_id', 'tax_type')
+            ->orderBy('name')
+            ->get();
+
+        $warehouses = Warehouse::whereIn('id', $allowedWarehouseIds)
+            ->with('branch:id,name')
+            ->select('id', 'name', 'branch_id')
             ->get();
 
         return Inertia::render('Inventory/OpeningStock/Create', [
-            'warehouses' => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name', 'branch_id')->get(),
-            'products'   => $products,
+            'warehouses'     => $warehouses,
+            'products'       => $products,
+            'initialProduct' => $initialProduct,
         ]);
     }
 
@@ -95,18 +133,35 @@ class OpeningStockController extends Controller
     {
         $user = $request->user();
         $warehouse = Warehouse::findOrFail($request->warehouse_id);
+
+        // Branch isolation: non-admin users may only post to warehouses in their own branch.
+        $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
+        abort_unless(in_array($warehouse->id, $allowedWarehouseIds), 403, 'غير مصرح لك بإجراء عمليات على هذا المستودع.');
+
         $branchId = $warehouse->branch_id ?? $user->branch_id;
 
         $fiscalYear = FiscalYear::where('status', 'open')->first()
             ?? FiscalYear::first();
 
         $openingStock = DB::transaction(function () use ($request, $user, $branchId, $fiscalYear, $warehouse) {
+            $voucherNotes = $request->notes;
+            $prefixParts = [];
+            if ($request->filled('reference_no')) {
+                $prefixParts[] = 'رقم مرجعي: ' . $request->reference_no;
+            }
+            if ($request->filled('purchase_order')) {
+                $prefixParts[] = 'طلبية شراء: ' . $request->purchase_order;
+            }
+            if (!empty($prefixParts)) {
+                $voucherNotes = implode(' | ', $prefixParts) . ($voucherNotes ? "\n" . $voucherNotes : '');
+            }
+
             $voucher = OpeningStock::create([
                 'fiscal_year_id' => $fiscalYear?->id,
                 'branch_id'      => $branchId,
                 'date'           => $request->date,
                 'status'         => 'draft',
-                'notes'          => $request->notes,
+                'notes'          => $voucherNotes,
                 'created_by'     => $user->id,
             ]);
 
@@ -206,8 +261,10 @@ class OpeningStockController extends Controller
         abort_unless($request->user()?->can('inventory.view'), 403, 'غير مصرح لك بعرض تفاصيل السند.');
 
         $user = $request->user();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id && $openingStock->branch_id !== $user->branch_id) {
-            abort(403, 'غير مصرح لك بعرض بيانات فرع آخر.');
+        if ($user && !$user->can('branches.view_all')) {
+            if (!$user->branch_id || $openingStock->branch_id !== $user->branch_id) {
+                abort(403, 'غير مصرح لك بعرض بيانات فرع آخر.');
+            }
         }
 
         $openingStock->load([
@@ -232,6 +289,13 @@ class OpeningStockController extends Controller
     {
         abort_unless($request->user()?->can('products.add_opening_stock.view'), 403, 'غير مصرح لك بترحيل السند.');
 
+        $user = $request->user();
+        if ($user && !$user->can('branches.view_all')) {
+            if (!$user->branch_id || $openingStock->branch_id !== $user->branch_id) {
+                abort(403, 'غير مصرح لك بترحيل سند تابع لفرع آخر.');
+            }
+        }
+
         $this->openingStockService->post($openingStock);
 
         return back()->with('success', 'تم ترحيل سند بضاعة أول المدة وتحديث المخزون بنجاح.');
@@ -239,10 +303,12 @@ class OpeningStockController extends Controller
 
     private function getAllowedWarehouseIds(?object $user): array
     {
-        $branchWarehouses = Warehouse::query();
-        if ($user && !$user->can('branches.view_all') && $user->branch_id) {
-            $branchWarehouses->where('branch_id', $user->branch_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if ($user->branch_id) {
+                return Warehouse::where('branch_id', $user->branch_id)->pluck('id')->toArray();
+            }
+            return [];
         }
-        return $branchWarehouses->pluck('id')->toArray();
+        return Warehouse::pluck('id')->toArray();
     }
 }

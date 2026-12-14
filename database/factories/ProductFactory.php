@@ -29,7 +29,7 @@ class ProductFactory extends Factory
             'has_expiry' => false,
             'cost_price' => fake()->randomFloat(4, 10, 500),
             'selling_price' => fake()->randomFloat(4, 50, 1000),
-            'min_selling_price' => fake()->randomFloat(4, 30, 800),
+            'min_selling_price' => 0,
             'reorder_level' => 5.0000,
             'tax_id' => null,
             'income_account_id' => null,

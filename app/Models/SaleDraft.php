@@ -26,10 +26,12 @@ class SaleDraft extends Model
         'tax_amount',
         'total_amount',
         'notes',
+        'is_held',
     ];
 
     protected $casts = [
         'date' => 'date',
+        'is_held' => 'boolean',
         'subtotal' => 'decimal:4',
         'discount_amount' => 'decimal:4',
         'tax_amount' => 'decimal:4',

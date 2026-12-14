@@ -1008,4 +1008,223 @@ class PurchaseOrderTest extends TestCase
         $this->assertEquals('209.0000', $line1->total_amount);
         $this->assertEquals('660.0000', $line2->total_amount);
     }
+
+    // ── AUDIT-004: خصم السطر + خصم الرأس + الشحن + توازن القيد ──
+    public function test_receive_subtracts_line_discount_and_balances_journal_with_shipping_and_header_discount(): void
+    {
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+        ]);
+
+        // 2 * 100 - 20 (line disc) = 180; + 40 shipping - 10 header disc = 210; + 31.5 tax = 241.5
+        $order = $this->purchaseService->create([
+            'contact_id'       => $this->supplier->id,
+            'branch_id'        => $this->branch->id,
+            'warehouse_id'     => $this->warehouse->id,
+            'date'             => now()->toDateString(),
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'shipping_charges' => 40,
+            'discount_type'    => 'fixed',
+            'discount_rate'    => 10,
+            'lines'            => [[
+                'product_id'      => $product->id,
+                'variation_id'    => null,
+                'quantity'        => 2,
+                'unit_id'         => $this->unit->id,
+                'unit_cost'       => 100,
+                'discount_amount' => 20,
+                'tax_amount'      => 31.5,
+                'total_amount'    => 211.5,
+            ]],
+        ]);
+
+        $received = $this->purchaseService->receive($order);
+        $line = $received->lines->first();
+        $this->assertEquals('105.00', number_format((float) $line->landed_unit_cost, 2, '.', ''));
+
+        $je = \App\Models\JournalEntry::where('journalable_type', 'PurchaseOrder')
+            ->where('journalable_id', $received->id)
+            ->with('lines')
+            ->first();
+        $this->assertNotNull($je);
+        $this->assertEquals(
+            round((float) $je->lines->sum('debit'), 4),
+            round((float) $je->lines->sum('credit'), 4)
+        );
+    }
+
+    public function test_receive_balances_journal_when_landed_unit_cost_rounding_creates_residual(): void
+    {
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+        ]);
+
+        // 3 * 100 + 10 shipping = 310 -> 310 / 3 = 103.33 -> 103.33 * 3 = 309.99 vs AP 310.00
+        $order = $this->purchaseService->create([
+            'contact_id'       => $this->supplier->id,
+            'branch_id'        => $this->branch->id,
+            'warehouse_id'     => $this->warehouse->id,
+            'date'             => now()->toDateString(),
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'shipping_charges' => 10,
+            'lines'            => [[
+                'product_id'      => $product->id,
+                'variation_id'    => null,
+                'quantity'        => 3,
+                'unit_id'         => $this->unit->id,
+                'unit_cost'       => 100,
+                'discount_amount' => 0,
+                'tax_amount'      => 0,
+                'total_amount'    => 300,
+            ]],
+        ]);
+
+        $received = $this->purchaseService->receive($order);
+        $je = \App\Models\JournalEntry::where('journalable_type', 'PurchaseOrder')
+            ->where('journalable_id', $received->id)
+            ->with('lines')
+            ->first();
+        $this->assertNotNull($je);
+        $this->assertEquals(
+            round((float) $je->lines->sum('debit'), 4),
+            round((float) $je->lines->sum('credit'), 4)
+        );
+    }
+
+    // ── AUDIT-010: منع استلام سيريال موجود بالمخزون أو مُرجع للمورد ──
+    public function test_receive_rejects_already_stocked_serial_and_returned_to_supplier_serial(): void
+    {
+        $product = Product::factory()->create([
+            'tracking_type' => 'serial',
+            'unit_id'       => $this->unit->id,
+        ]);
+
+        $serial1 = ProductSerial::create([
+            'product_id'    => $product->id,
+            'serial_number' => 'SN-DUP-TEST-1',
+            'status'        => 'in_stock',
+            'warehouse_id'  => $this->warehouse->id,
+            'cost_price'    => 100,
+        ]);
+
+        $order1 = $this->purchaseService->create([
+            'contact_id'     => $this->supplier->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'date'           => now()->toDateString(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'lines'          => [[
+                'product_id'   => $product->id,
+                'quantity'     => 1,
+                'unit_cost'    => 100,
+                'total_amount' => 100,
+            ]],
+        ]);
+
+        $this->purchaseService->receive($order1, [
+            $order1->lines->first()->id => ['serial_ids' => [$serial1->id]],
+        ]);
+
+        $order2 = $this->purchaseService->create([
+            'contact_id'     => $this->supplier->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'date'           => now()->toDateString(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'lines'          => [[
+                'product_id'   => $product->id,
+                'quantity'     => 1,
+                'unit_cost'    => 100,
+                'total_amount' => 100,
+            ]],
+        ]);
+
+        $caughtDuplicate = false;
+        try {
+            $this->purchaseService->receive($order2, [
+                $order2->lines->first()->id => ['serial_ids' => [$serial1->id]],
+            ]);
+        } catch (InvalidArgumentException) {
+            $caughtDuplicate = true;
+        }
+        $this->assertTrue($caughtDuplicate, 'Should reject serial already received in another active PO / in_stock.');
+
+        $returnedSerial = ProductSerial::create([
+            'product_id'    => $product->id,
+            'serial_number' => 'SN-RET-TERMINAL',
+            'status'        => 'returned_to_supplier',
+            'warehouse_id'  => $this->warehouse->id,
+            'cost_price'    => 100,
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->purchaseService->receive($order2, [
+            $order2->lines->first()->id => ['serial_ids' => [$returnedSerial->id]],
+        ]);
+    }
+
+    public function test_audit012_purchase_return_rejects_unreceived_order_and_over_return(): void
+    {
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+        ]);
+
+        // Unreceived (confirmed/draft) order cannot be returned
+        $unreceivedOrder = $this->purchaseService->create([
+            'contact_id'     => $this->supplier->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'date'           => now()->toDateString(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'lines'          => [[
+                'product_id'   => $product->id,
+                'quantity'     => 4,
+                'unit_cost'    => 100,
+                'total_amount' => 400,
+            ]],
+        ]);
+
+        $caughtUnreceived = false;
+        try {
+            $this->purchaseService->createReturn([
+                'original_purchase_id' => $unreceivedOrder->id,
+                'branch_id'            => $this->branch->id,
+                'warehouse_id'         => $this->warehouse->id,
+                'date'                 => now()->toDateString(),
+                'fiscal_year_id'       => $this->fiscalYear->id,
+                'lines'                => [[
+                    'original_line_id' => $unreceivedOrder->lines->first()->id,
+                    'product_id'       => $product->id,
+                    'quantity'         => 1,
+                    'unit_cost'        => 100,
+                    'total_amount'     => 100,
+                ]],
+            ]);
+        } catch (InvalidArgumentException) {
+            $caughtUnreceived = true;
+        }
+        $this->assertTrue($caughtUnreceived, 'Purchase return must reject unreceived purchase order.');
+
+        // Receive it, then verify exceeding received quantity is rejected
+        $this->purchaseService->receive($unreceivedOrder);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->purchaseService->createReturn([
+            'original_purchase_id' => $unreceivedOrder->id,
+            'branch_id'            => $this->branch->id,
+            'warehouse_id'         => $this->warehouse->id,
+            'date'                 => now()->toDateString(),
+            'fiscal_year_id'       => $this->fiscalYear->id,
+            'lines'                => [[
+                'original_line_id' => $unreceivedOrder->lines->first()->id,
+                'product_id'       => $product->id,
+                'quantity'         => 5, // only 4 received
+                'unit_cost'        => 100,
+                'total_amount'     => 500,
+            ]],
+        ]);
+    }
 }

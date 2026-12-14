@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    'zatca' => [
+        'endpoints' => [
+            'developer'  => env('ZATCA_DEVELOPER_URL'),
+            'simulation' => env('ZATCA_SIMULATION_URL'),
+            'core'       => env('ZATCA_CORE_URL'),
+        ],
+    ],
+
 ];

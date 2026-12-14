@@ -222,6 +222,30 @@ class StockService
 
             $this->dispatchDeferredJournalEntry($movement);
 
+            $product = \App\Models\Product::find($productId);
+            if ($product && (float) $product->reorder_level > 0 && $newQty <= (float) $product->reorder_level) {
+                $warehouse = \App\Models\Warehouse::find($warehouseId);
+                $branchId = $warehouse?->branch_id ? (int) $warehouse->branch_id : null;
+                $dateBucket = now()->format('Y-m-d');
+                DB::afterCommit(function () use ($product, $warehouse, $newQty, $branchId, $dateBucket): void {
+                    event(new \App\Events\ErpDomainEvent(
+                        eventKey: 'inventory.low_stock',
+                        variables: [
+                            'product_name' => $product->name,
+                            'sku' => $product->sku ?? '',
+                            'warehouse_name' => $warehouse?->name ?? '',
+                            'current_qty' => (string) $newQty,
+                            'reorder_level' => (string) $product->reorder_level,
+                        ],
+                        branchId: $branchId,
+                        actionUrl: "/products/{$product->id}",
+                        requiredPermission: 'products.view',
+                        type: 'warning',
+                        dedupKey: "inventory.low_stock:{$product->id}:{$warehouse?->id}:{$dateBucket}",
+                    ));
+                });
+            }
+
             return $movement;
         });
     }
@@ -264,12 +288,19 @@ class StockService
     }
 
     /**
-     * Deferred journal entry call point (Phase D).
+     * Deferred journal entry call point (Phase D2).
+     *
+     * Document-level journal entries (sale_cogs, purchase_inventory,
+     * opening_stock, stock_adjustment, damaged_stock, returns) are
+     * posted atomically at the document service layer via AccountingService
+     * so that taxes, discounts, AR/AP, and idempotency keys stay unified.
      */
     protected function dispatchDeferredJournalEntry(StockMovement $movement): void
     {
-        // Placeholder for Phase D:
-        // When accounting module (journal_entries) is implemented, dispatch event here:
-        // event(new StockMovementRecordedForAccounting($movement));
+        // Document-level entries are handled by AccountingService inside each
+        // operational service transaction (SaleService, PurchaseService,
+        // StockAdjustmentService, OpeningStockService, DamagedStockService).
+        // Internal warehouse transfers (transfer_in/transfer_out) are net-zero
+        // on the Inventory account (1140).
     }
 }

@@ -533,4 +533,98 @@ class PosCheckoutTest extends TestCase
         // Post-check reconciliation: stock:reconcile MUST exit with code 0 (100% clean)
         $this->artisan('stock:reconcile')->assertExitCode(0);
     }
+
+    public function test_pos_split_payment_routes_to_independent_accounts_and_expected_cash_counts_only_cash_type(): void
+    {
+        $cashParent = \App\Models\Account::where('code', '1110')->first()
+            ?? \App\Models\Account::where('is_header', true)->first();
+
+        $makeLeaf = function (string $code, string $name) use ($cashParent) {
+            return \App\Models\Account::create([
+                'code'      => $code,
+                'name'      => $name,
+                'type'      => 'asset',
+                'nature'    => 'debit',
+                'parent_id' => $cashParent?->id,
+                'level'     => ($cashParent?->level ?? 3) + 1,
+                'is_parent' => false,
+                'is_header' => false,
+                'is_active' => true,
+            ]);
+        };
+
+        $visaAcc   = $makeLeaf('11319', 'فيزا POS');
+        $tabbyAcc  = $makeLeaf('11398', 'تابي POS');
+        $tamaraAcc = $makeLeaf('11399', 'تمارا POS');
+
+        // Custom-named cash method (no "كاش"/"نقد"/"cash" in name) to prove expected_cash uses type === 'cash'
+        $customCash = \App\Models\PaymentMethod::create([
+            'name'       => 'صندوق المعرض الرئيسي',
+            'type'       => 'cash',
+            'account_id' => $this->treasury->account_id,
+            'is_active'  => true,
+        ]);
+        $visaMethod   = \App\Models\PaymentMethod::create(['name' => 'فيزا', 'type' => 'network', 'account_id' => $visaAcc->id, 'is_active' => true]);
+        $tabbyMethod  = \App\Models\PaymentMethod::create(['name' => 'تابي', 'type' => 'other', 'account_id' => $tabbyAcc->id, 'is_active' => true]);
+        $tamaraMethod = \App\Models\PaymentMethod::create(['name' => 'تمارا', 'type' => 'other', 'account_id' => $tamaraAcc->id, 'is_active' => true]);
+
+        $product = $this->makeRegularProduct(['selling_price' => 1000]);
+        $this->stockService->recordIn($product->id, null, $this->warehouse->id, 5, 600, 'opening_stock');
+
+        $order = $this->checkoutService->checkout([
+            'lines' => [
+                ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 1000],
+            ],
+            'payments' => [
+                ['payment_method_id' => $customCash->id, 'amount' => 200],
+                ['payment_method_id' => $this->networkMethod->id, 'amount' => 300],
+                ['payment_method_id' => $visaMethod->id, 'amount' => 150],
+                ['payment_method_id' => $tabbyMethod->id, 'amount' => 200],
+                ['payment_method_id' => $tamaraMethod->id, 'amount' => 150],
+            ],
+        ], $this->cashier);
+
+        $payments = $order->payments()->with('paymentMethod')->get();
+        $this->assertCount(5, $payments);
+
+        foreach ($payments as $pmt) {
+            if ($pmt->paymentMethod->type === 'cash') {
+                $this->assertEquals($this->treasury->id, $pmt->treasury_id);
+            } else {
+                $this->assertNull($pmt->treasury_id);
+            }
+
+            $entry = \App\Models\JournalEntry::where('journalable_type', 'SalePayment')
+                ->where('journalable_id', $pmt->id)
+                ->where('entry_subtype', 'customer_payment')
+                ->with('lines')
+                ->firstOrFail();
+
+            $debitLine = $entry->lines->firstWhere('debit', '>', 0);
+            $this->assertEquals((int) $pmt->paymentMethod->account_id, (int) $debitLine->account_id);
+        }
+
+        // Grant sales.create.view to cashier for HTTP POS screen & session close endpoints
+        \Spatie\Permission\Models\Permission::findOrCreate('sales.create.view', 'web');
+        $this->cashier->givePermissionTo('sales.create.view');
+        $this->actingAs($this->cashier);
+        $response = $this->get('/sales/pos');
+        $response->assertStatus(200);
+        $shiftSummary = $response->viewData('page')['props']['shiftSummary'];
+        $this->assertEquals(200.0, (float) $shiftSummary['net_cash']);
+        $this->assertEquals(700.0, (float) $shiftSummary['expected_cash']);
+
+        // Close session and verify expected_closing & difference persist using cash-only total
+        $closeResponse = $this->post("/sales/pos/{$this->session->id}/close", [
+            'actual_closing' => 690.00,
+            'notes'          => 'إغلاق تجريبي',
+        ]);
+        $closeResponse->assertRedirect();
+
+        $this->session->refresh();
+        $this->assertEquals('closed', $this->session->status);
+        $this->assertEquals(700.0, (float) $this->session->expected_closing);
+        $this->assertEquals(690.0, (float) $this->session->actual_closing);
+        $this->assertEquals(-10.0, (float) $this->session->difference);
+    }
 }

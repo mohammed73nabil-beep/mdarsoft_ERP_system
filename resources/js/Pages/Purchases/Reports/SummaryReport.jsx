@@ -63,14 +63,28 @@ export default function PurchasesSummaryReport({
                         </div>
                     </div>
 
-                    <button
-                        type="button"
-                        onClick={() => window.print()}
-                        className="inline-flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-xl border border-slate-700 transition"
-                    >
-                        <Printer className="w-4 h-4 text-sky-400" />
-                        طباعة الملخص
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <Link
+                            href="/purchases/reports/summary"
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white shadow-sm"
+                        >
+                            ملخص فواتير المشتريات
+                        </Link>
+                        <Link
+                            href="/purchases/reports/payments"
+                            className="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700 transition"
+                        >
+                            سجل المدفوعات (سندات الصرف)
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => window.print()}
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-xl border border-slate-700 transition"
+                        >
+                            <Printer className="w-4 h-4 text-sky-400" />
+                            طباعة الملخص
+                        </button>
+                    </div>
                 </div>
 
                 {/* Summary Metrics */}

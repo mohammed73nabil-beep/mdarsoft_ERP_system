@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '../../../Layouts/AppLayout';
 import {
@@ -8,20 +8,62 @@ import {
     DollarSign,
     Package,
     RotateCcw,
-    Barcode,
-    Warehouse as WarehouseIcon
+    Warehouse as WarehouseIcon,
+    Download,
+    Printer,
+    ChevronDown,
+    ChevronUp
 } from 'lucide-react';
+import DataTableToolbar from '@/Components/DataTableToolbar';
 
-export default function SummaryReport({ balances, filters, warehouses, categories, summary }) {
-    const [warehouseId, setWarehouseId] = useState(filters?.warehouse_id || '');
+export default function SummaryReport({
+    products,
+    warehouses = [],
+    categories = [],
+    filters = {},
+    canViewCost = false,
+    columnTotals = {},
+    grandTotals = { total_quantity: 0, total_cost: 0 },
+}) {
     const [categoryId, setCategoryId] = useState(filters?.category_id || '');
     const [search, setSearch] = useState(filters?.search || '');
+    const [perPage, setPerPage] = useState(Number(filters?.per_page || 25));
+    const [showFilter, setShowFilter] = useState(true);
 
-    const applyFilters = () => {
+    // Dynamic columns definition
+    const columns = useMemo(() => {
+        const base = [
+            { key: 'sku', label: 'رمز الصنف (SKU)', visible: true },
+            { key: 'name', label: 'اسم الصنف', visible: true },
+            { key: 'category', label: 'التصنيف', visible: true },
+            { key: 'unit', label: 'الوحدة', visible: true },
+        ];
+
+        warehouses.forEach((wh) => {
+            base.push({
+                key: `wh_${wh.id}`,
+                label: wh.name,
+                visible: true,
+                isWarehouse: true,
+                warehouseId: wh.id,
+            });
+        });
+
+        base.push({ key: 'total_quantity', label: 'إجمالي الكمية', visible: true });
+
+        if (canViewCost) {
+            base.push({ key: 'unit_cost', label: 'سعر التكلفة', visible: true });
+            base.push({ key: 'total_valuation', label: 'إجمالي التقييم', visible: true });
+        }
+
+        return base;
+    }, [warehouses, canViewCost]);
+
+    const applyFilters = (customPerPage = perPage) => {
         router.get('/inventory/reports/summary', {
-            warehouse_id: warehouseId,
             category_id: categoryId,
             search: search,
+            per_page: customPerPage,
             page: 1,
         }, {
             preserveState: true,
@@ -29,248 +71,375 @@ export default function SummaryReport({ balances, filters, warehouses, categorie
         });
     };
 
+    const handlePerPageChange = (newPerPage) => {
+        setPerPage(newPerPage);
+        applyFilters(newPerPage);
+    };
+
     const resetFilters = () => {
-        setWarehouseId('');
         setCategoryId('');
         setSearch('');
+        setPerPage(25);
         router.get('/inventory/reports/summary');
     };
 
+    const getExportUrl = () => {
+        const params = new URLSearchParams();
+        if (categoryId) params.append('category_id', categoryId);
+        if (search) params.append('search', search);
+        params.append('export', 'csv');
+        return `/inventory/reports/summary?${params.toString()}`;
+    };
+
     return (
-        <AppLayout title="ملخص تقرير المخزون">
+        <AppLayout title="ملخص تقرير المخزون (الجدول المتقاطع)">
             <Head title="ملخص تقرير المخزون" />
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            {/* Header & Sub-Navigation Tabs */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
                 <div>
-                    <div className="flex items-center gap-2 text-sm text-slate-400 mb-1">
-                        <Link href="/inventory" className="hover:text-white transition">المخازن</Link>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#475467] mb-1">
+                        <Link href="/inventory" className="hover:text-[#2167B2] transition">المخازن</Link>
                         <span>/</span>
-                        <span className="text-white font-bold">تقارير الجرد</span>
+                        <span className="text-[#172033] font-bold">تقارير الجرد</span>
                     </div>
-                    <h2 className="text-2xl font-black text-white flex items-center gap-2">
-                        <BarChart3 className="text-emerald-500" size={26} />
-                        <span>ملخص أرصدة المخازن الشامل (Inventory Summary)</span>
+                    <h2 className="text-xl font-extrabold text-[#172033] flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
+                            <BarChart3 size={20} />
+                        </div>
+                        <span>ملخص المخزون كجدول متقاطع (Matrix Stock Summary)</span>
                     </h2>
+                    <p className="text-xs text-[#475467] mt-1">
+                        توزيع أرصدة كافة الأصناف عبر جميع المستودعات المصرح بها في شاشة متقاطعة واحدة
+                    </p>
                 </div>
 
-                {/* Sub Navigation Tabs */}
-                <div className="flex flex-wrap items-center gap-1.5 bg-slate-900 border border-slate-800 p-1.5 rounded-xl text-xs">
+                {/* Sub-nav Tabs */}
+                <div className="flex flex-wrap items-center gap-2 bg-[#F8FAFC] p-1.5 rounded-xl border border-[#D5DEE8]">
                     <Link
                         href="/inventory/reports/stocktaking-cost"
-                        className="px-3 py-1.5 rounded-lg font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                        className="px-3.5 py-1.5 text-xs font-bold rounded-lg text-[#475467] hover:text-[#172033] transition"
                     >
                         الجرد بالتكلفة
                     </Link>
                     <Link
                         href="/inventory/reports/stocktaking-sale"
-                        className="px-3 py-1.5 rounded-lg font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                        className="px-3.5 py-1.5 text-xs font-bold rounded-lg text-[#475467] hover:text-[#172033] transition"
                     >
                         الجرد بسعر البيع
                     </Link>
                     <Link
                         href="/inventory/reports/stocktaking-no-price"
-                        className="px-3 py-1.5 rounded-lg font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                        className="px-3.5 py-1.5 text-xs font-bold rounded-lg text-[#475467] hover:text-[#172033] transition"
                     >
-                        استمارة الجرد الميداني
+                        جرد بدون أسعار
                     </Link>
                     <Link
                         href="/inventory/reports/summary"
-                        className="px-3 py-1.5 rounded-lg font-bold bg-emerald-600 text-white shadow"
+                        className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-white text-[#2167B2] shadow-sm border border-[#D5DEE8]"
                     >
-                        ملخص الأرصدة
+                        ملخص الأرصدة المتقاطع
                     </Link>
                 </div>
             </div>
 
-            {/* Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
+            {/* KPI Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+                <div className="bg-white rounded-xl border border-[#D5DEE8] p-4 flex items-center justify-between shadow-sm">
+                    <div>
+                        <div className="text-xs text-[#475467] font-semibold mb-1">إجمالي كميات المخزون بالمستودعات</div>
+                        <div className="text-2xl font-black text-[#172033]">
+                            {Number(grandTotals.total_quantity || 0).toLocaleString()}
+                        </div>
+                    </div>
+                    <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-[#2167B2]">
                         <Package size={24} />
                     </div>
-                    <div>
-                        <span className="text-xs text-slate-400 block">إجمالي الوحدات المتوفرة</span>
-                        <span className="text-2xl font-black text-white font-mono">{summary.total_quantity}</span>
-                    </div>
                 </div>
 
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                        <DollarSign size={24} />
-                    </div>
-                    <div>
-                        <span className="text-xs text-slate-400 block">إجمالي تقييم التكلفة</span>
-                        <div className="flex items-center gap-1 font-mono text-emerald-400 font-black text-2xl">
-                            <span>{Number(summary.total_cost || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
-                            <span className="text-xs text-slate-400 font-sans">SAR</span>
+                {canViewCost && (
+                    <div className="bg-white rounded-xl border border-[#D5DEE8] p-4 flex items-center justify-between shadow-sm">
+                        <div>
+                            <div className="text-xs text-[#475467] font-semibold mb-1">إجمالي تقييم المخزون (سعر التكلفة)</div>
+                            <div className="text-2xl font-black text-emerald-700">
+                                {Number(grandTotals.total_cost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR
+                            </div>
+                        </div>
+                        <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                            <DollarSign size={24} />
                         </div>
                     </div>
-                </div>
+                )}
 
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400">
-                        <DollarSign size={24} />
-                    </div>
+                <div className="bg-white rounded-xl border border-[#D5DEE8] p-4 flex items-center justify-between shadow-sm">
                     <div>
-                        <span className="text-xs text-slate-400 block">إجمالي القيمة البيعية</span>
-                        <div className="flex items-center gap-1 font-mono text-purple-400 font-black text-2xl">
-                            <span>{Number(summary.total_sale || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
-                            <span className="text-xs text-slate-400 font-sans">SAR</span>
+                        <div className="text-xs text-[#475467] font-semibold mb-1">عدد المستودعات النشطة</div>
+                        <div className="text-2xl font-black text-[#172033]">
+                            {warehouses.length}
                         </div>
+                    </div>
+                    <div className="w-12 h-12 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-center text-purple-600">
+                        <WarehouseIcon size={24} />
                     </div>
                 </div>
             </div>
 
-            {/* Filter Panel */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 mb-6 shadow-xl">
-                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                    <div>
-                        <label className="block text-xs font-bold text-slate-400 mb-1">المستودع / المخزن</label>
-                        <select
-                            value={warehouseId}
-                            onChange={(e) => setWarehouseId(e.target.value)}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-sm focus:border-emerald-500 focus:outline-none"
-                        >
-                            <option value="">جميع المخازن المصرح بها</option>
-                            {warehouses?.map((w) => (
-                                <option key={w.id} value={w.id}>{w.name}</option>
-                            ))}
-                        </select>
+            {/* Filter Section (Ultra Soft Collapsible Style) */}
+            <div className="bg-white rounded-xl border border-[#D5DEE8] mb-6 shadow-sm overflow-hidden">
+                <button
+                    type="button"
+                    onClick={() => setShowFilter(!showFilter)}
+                    className="w-full flex items-center justify-between p-4 bg-white hover:bg-slate-50 transition border-b border-[#D5DEE8]/50 text-right"
+                >
+                    <div className="flex items-center gap-2 text-sm font-bold text-[#172033]">
+                        <Filter size={16} className="text-[#2167B2]" />
+                        <span>التصفية</span>
                     </div>
+                    {showFilter ? <ChevronUp size={16} className="text-[#475467]" /> : <ChevronDown size={16} className="text-[#475467]" />}
+                </button>
+                {showFilter && (
+                    <div className="p-4 bg-white">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                                <label className="block text-xs font-bold text-[#475467] mb-1">التصنيف</label>
+                                <select
+                                    value={categoryId}
+                                    onChange={(e) => setCategoryId(e.target.value)}
+                                    className="w-full bg-[#F8FAFC] border border-[#D5DEE8] rounded-lg px-3 py-2 text-xs font-semibold text-[#172033] focus:ring-1 focus:ring-[#2167B2]"
+                                >
+                                    <option value="">كافة التصنيفات</option>
+                                    {categories.map((c) => (
+                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
+                                </select>
+                            </div>
 
-                    <div>
-                        <label className="block text-xs font-bold text-slate-400 mb-1">تصنيف المنتجات</label>
-                        <select
-                            value={categoryId}
-                            onChange={(e) => setCategoryId(e.target.value)}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-sm focus:border-emerald-500 focus:outline-none"
-                        >
-                            <option value="">جميع التصنيفات</option>
-                            {categories?.map((c) => (
-                                <option key={c.id} value={c.id}>{c.name}</option>
-                            ))}
-                        </select>
-                    </div>
+                            <div>
+                                <label className="block text-xs font-bold text-[#475467] mb-1">بحث بالاسم أو الرمز (SKU)</label>
+                                <div className="relative">
+                                    <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#475467]" />
+                                    <input
+                                        type="text"
+                                        placeholder="بحث..."
+                                        value={search}
+                                        onChange={(e) => setSearch(e.target.value)}
+                                        onKeyDown={(e) => e.key === 'Enter' && applyFilters()}
+                                        className="w-full bg-[#F8FAFC] border border-[#D5DEE8] rounded-lg pr-9 pl-3 py-2 text-xs font-semibold text-[#172033] focus:ring-1 focus:ring-[#2167B2]"
+                                    />
+                                </div>
+                            </div>
 
-                    <div>
-                        <label className="block text-xs font-bold text-slate-400 mb-1">بحث بالاسم أو الباركود أو SKU</label>
-                        <input
-                            type="text"
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && applyFilters()}
-                            placeholder="اكتب واضغط Enter..."
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-sm focus:border-emerald-500 focus:outline-none"
-                        />
+                            <div className="flex items-end gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => applyFilters()}
+                                    className="flex-1 bg-[#2167B2] text-white rounded-lg px-4 py-2 text-xs font-bold hover:bg-[#1a5390] transition shadow-sm"
+                                >
+                                    تطبيق الفلتر
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={resetFilters}
+                                    className="p-2 border border-[#D5DEE8] rounded-lg text-[#475467] hover:bg-slate-50 transition"
+                                    title="إعادة تعيين"
+                                >
+                                    <RotateCcw size={16} />
+                                </button>
+                            </div>
+                        </div>
                     </div>
+                )}
+            </div>
 
-                    <div className="flex items-end gap-2">
-                        <button
-                            type="button"
-                            onClick={applyFilters}
-                            className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold transition"
-                        >
-                            <Filter size={16} />
-                            <span>تصفية</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={resetFilters}
-                            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl transition"
-                            title="إعادة تعيين"
-                        >
-                            <RotateCcw size={18} />
-                        </button>
-                    </div>
+            {/* Toolbar: Actions & Export */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-2">
+                    <span className="text-xs text-[#475467] font-semibold">عرض:</span>
+                    <select
+                        value={perPage}
+                        onChange={(e) => handlePerPageChange(Number(e.target.value))}
+                        className="bg-white border border-[#D5DEE8] rounded-lg px-2.5 py-1 text-xs font-bold text-[#172033]"
+                    >
+                        <option value={10}>10</option>
+                        <option value={25}>25</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                    </select>
+                    <span className="text-xs text-[#475467]">صنف لكل صفحة</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <a
+                        href={getExportUrl()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-white border border-[#D5DEE8] rounded-lg text-[#172033] hover:bg-slate-50 transition shadow-sm"
+                    >
+                        <Download size={14} className="text-[#2167B2]" />
+                        <span>تصدير CSV (كامل الخادم)</span>
+                    </a>
+                    <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-white border border-[#D5DEE8] rounded-lg text-[#172033] hover:bg-slate-50 transition shadow-sm"
+                    >
+                        <Printer size={14} className="text-[#475467]" />
+                        <span>طباعة</span>
+                    </button>
                 </div>
             </div>
 
-            {/* Table */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+            {/* Cross-Tab Matrix Table */}
+            <div className="bg-white rounded-xl border border-[#D5DEE8] overflow-hidden shadow-sm">
                 <div className="overflow-x-auto">
-                    <table className="w-full text-right text-sm">
-                        <thead className="bg-slate-950/60 text-slate-400 text-xs font-bold border-b border-slate-800">
-                            <tr>
-                                <th className="p-4">#</th>
-                                <th className="p-4">المخزن</th>
-                                <th className="p-4">الفرع</th>
-                                <th className="p-4">رمز الصنف (SKU)</th>
-                                <th className="p-4">اسم الصنف</th>
-                                <th className="p-4">التتبع</th>
-                                <th className="p-4">الكمية</th>
-                                <th className="p-4">متوسط التكلفة</th>
-                                <th className="p-4">إجمالي التكلفة</th>
-                                <th className="p-4">سعر البيع</th>
-                                <th className="p-4">إجمالي البيع</th>
+                    <table className="w-full text-right border-collapse text-xs">
+                        <thead>
+                            <tr className="bg-inv-table-header-dark text-white">
+                                <th className="py-3 px-3 font-extrabold w-10 text-center border-l border-white/20">#</th>
+                                <th className="py-3 px-3 font-extrabold border-l border-white/20">رمز الصنف</th>
+                                <th className="py-3 px-3 font-extrabold min-w-[160px] border-l border-white/20">اسم الصنف</th>
+                                <th className="py-3 px-3 font-extrabold border-l border-white/20">التصنيف</th>
+                                <th className="py-3 px-3 font-extrabold border-l border-white/20">الوحدة</th>
+
+                                {/* Warehouse Dynamic Columns */}
+                                {warehouses.map((wh) => (
+                                    <th key={wh.id} className="py-3 px-3 font-extrabold text-center bg-[#184677] border-l border-white/20">
+                                        <div className="flex items-center justify-center gap-1 text-white">
+                                            <WarehouseIcon size={12} />
+                                            <span>{wh.name}</span>
+                                        </div>
+                                    </th>
+                                ))}
+
+                                <th className="py-3 px-3 font-extrabold text-center bg-[#153e6b] font-black border-l border-white/20">
+                                    إجمالي الكمية
+                                </th>
+
+                                {canViewCost && (
+                                    <>
+                                        <th className="py-3 px-3 font-extrabold text-left border-l border-white/20">سعر التكلفة</th>
+                                        <th className="py-3 px-3 font-extrabold text-left bg-[#12365e]">إجمالي التقييم</th>
+                                    </>
+                                )}
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-800/60 text-slate-200">
-                            {balances.data?.length === 0 ? (
+                        <tbody className="divide-y divide-[#D5DEE8]">
+                            {products?.data?.length === 0 ? (
                                 <tr>
-                                    <td colSpan="11" className="text-center p-8 text-slate-500">
-                                        لا توجد بيانات مطابقة للفلاتر المحددة.
+                                    <td colSpan={6 + warehouses.length + (canViewCost ? 2 : 0)} className="text-center py-10 text-[#475467]">
+                                        لا توجد بيانات مطابقة لمعايير البحث
                                     </td>
                                 </tr>
                             ) : (
-                                balances.data?.map((b, idx) => (
-                                    <tr key={b.id} className="hover:bg-slate-800/30">
-                                        <td className="p-4 text-slate-500 font-mono">{balances.from + idx}</td>
-                                        <td className="p-4 font-medium text-slate-300">{b.warehouse?.name}</td>
-                                        <td className="p-4 text-xs text-slate-400">{b.warehouse?.branch?.name || '-'}</td>
-                                        <td className="p-4 font-mono text-xs text-slate-400">{b.product?.sku}</td>
-                                        <td className="p-4 font-bold text-white">
-                                            {b.product?.name}
-                                            {b.variation && (
-                                                <span className="text-xs text-blue-400 block font-normal">({b.variation.name})</span>
-                                            )}
+                                products?.data?.map((prod, idx) => (
+                                    <tr key={prod.id} className="hover:bg-slate-50/80 transition font-semibold text-[#172033]">
+                                        <td className="py-3 px-3 text-center text-[#475467] font-normal">
+                                            {(products.current_page - 1) * products.per_page + idx + 1}
                                         </td>
-                                        <td className="p-4">
-                                            {b.product?.tracking_type === 'serial' ? (
-                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                                                    <Barcode size={12} />
-                                                    سيريال
-                                                </span>
-                                            ) : (
-                                                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-400">
-                                                    كمية
-                                                </span>
-                                            )}
+                                        <td className="py-3 px-3 font-mono text-xs text-[#2167B2]">
+                                            {prod.sku || '—'}
                                         </td>
-                                        <td className="p-4 font-mono font-bold text-white">{b.current_stock}</td>
-                                        <td className="p-4 font-mono">
-                                            {Number(b.unit_cost || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} SAR
+                                        <td className="py-3 px-3 font-bold">
+                                            <Link
+                                                href={`/inventory/reports/product-ledger/${prod.id}`}
+                                                className="hover:text-[#2167B2] hover:underline"
+                                                title="عرض كرت الصنف وحركاته"
+                                            >
+                                                {prod.name}
+                                            </Link>
                                         </td>
-                                        <td className="p-4 font-mono font-bold text-emerald-400">
-                                            {Number(b.total_cost || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} SAR
+                                        <td className="py-3 px-3 text-[#475467]">
+                                            {prod.category?.name || '—'}
                                         </td>
-                                        <td className="p-4 font-mono">
-                                            {Number(b.unit_sale_price || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} SAR
+                                        <td className="py-3 px-3 text-[#475467]">
+                                            {prod.unit?.name || '—'}
                                         </td>
-                                        <td className="p-4 font-mono font-bold text-purple-400">
-                                            {Number(b.total_sale || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} SAR
+
+                                        {/* Quantities per Warehouse */}
+                                        {warehouses.map((wh) => {
+                                            const qty = prod.warehouse_quantities?.[wh.id] ?? 0;
+                                            return (
+                                                <td key={wh.id} className={`py-3 px-3 text-center border-r border-slate-100 ${qty > 0 ? 'font-bold text-[#172033]' : 'text-slate-300'}`}>
+                                                    {qty > 0 ? Number(qty).toLocaleString() : '0'}
+                                                </td>
+                                            );
+                                        })}
+
+                                        {/* Total Quantity */}
+                                        <td className="py-3 px-3 text-center font-black bg-slate-50 text-[#172033]">
+                                            {Number(prod.total_quantity || 0).toLocaleString()}
                                         </td>
+
+                                        {canViewCost && (
+                                            <>
+                                                <td className="py-3 px-3 text-left font-mono text-[#475467]">
+                                                    {Number(prod.unit_cost || 0).toFixed(2)} SAR
+                                                </td>
+                                                <td className="py-3 px-3 text-left font-mono font-bold text-emerald-700 bg-emerald-50/30">
+                                                    {Number(prod.total_valuation || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR
+                                                </td>
+                                            </>
+                                        )}
                                     </tr>
                                 ))
                             )}
                         </tbody>
+
+                        {/* tfoot: Totals Row */}
+                        {products?.data?.length > 0 && (
+                            <tfoot>
+                                <tr className="bg-[#F8FAFC] border-t-2 border-[#D5DEE8] font-black text-[#172033]">
+                                    <td colSpan={5} className="py-3 px-4 text-right">
+                                        الإجمالي العام للمخزون المصرح:
+                                    </td>
+
+                                    {/* Warehouse Column Totals */}
+                                    {warehouses.map((wh) => (
+                                        <td key={wh.id} className="py-3 px-3 text-center text-[#2167B2] border-r border-slate-200">
+                                            {Number(columnTotals[wh.id] || 0).toLocaleString()}
+                                        </td>
+                                    ))}
+
+                                    {/* Grand Total Quantity */}
+                                    <td className="py-3 px-3 text-center bg-slate-200/60 font-black text-slate-900">
+                                        {Number(grandTotals.total_quantity || 0).toLocaleString()}
+                                    </td>
+
+                                    {canViewCost && (
+                                        <>
+                                            <td className="py-3 px-3 text-left text-[#475467] font-normal">—</td>
+                                            <td className="py-3 px-3 text-left font-mono font-black text-emerald-800 bg-emerald-100/50">
+                                                {Number(grandTotals.total_cost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR
+                                            </td>
+                                        </>
+                                    )}
+                                </tr>
+                            </tfoot>
+                        )}
                     </table>
                 </div>
 
-                {/* Pagination */}
-                {balances.links && balances.links.length > 3 && (
-                    <div className="p-4 border-t border-slate-800 flex justify-center gap-1">
-                        {balances.links.map((link, key) => (
-                            <Link
-                                key={key}
-                                href={link.url || '#'}
-                                dangerouslySetInnerHTML={{ __html: link.label }}
-                                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                                    link.active
-                                        ? 'bg-emerald-600 text-white'
-                                        : 'bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700'
-                                } ${!link.url ? 'opacity-40 cursor-not-allowed' : ''}`}
-                            />
-                        ))}
+                {/* Pagination Controls */}
+                {products?.links && products.links.length > 3 && (
+                    <div className="flex items-center justify-between px-4 py-3 border-t border-[#D5DEE8] bg-[#F8FAFC]">
+                        <div className="text-xs text-[#475467]">
+                            عرض من {products.from || 0} إلى {products.to || 0} من أصل {products.total} صنف
+                        </div>
+                        <div className="flex items-center gap-1">
+                            {products.links.map((link, i) => (
+                                <button
+                                    key={i}
+                                    disabled={!link.url || link.active}
+                                    onClick={() => link.url && router.visit(link.url, { preserveScroll: true, preserveState: true })}
+                                    dangerouslySetInnerHTML={{ __html: link.label }}
+                                    className={`px-3 py-1 text-xs rounded-lg font-bold transition ${
+                                        link.active
+                                            ? 'bg-[#2167B2] text-white'
+                                            : !link.url
+                                            ? 'text-slate-300 cursor-not-allowed'
+                                            : 'bg-white border border-[#D5DEE8] text-[#172033] hover:bg-slate-50'
+                                    }`}
+                                />
+                            ))}
+                        </div>
                     </div>
                 )}
             </div>

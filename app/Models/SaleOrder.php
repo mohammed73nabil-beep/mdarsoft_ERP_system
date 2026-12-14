@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Traits\BelongsToBranch;
+use App\Traits\HasZatcaDocumentProtection;
 use App\Traits\ValidatesFiscalYear;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,7 +13,17 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class SaleOrder extends Model
 {
-    use HasFactory, SoftDeletes, BelongsToBranch, ValidatesFiscalYear;
+    use HasFactory, SoftDeletes, BelongsToBranch, ValidatesFiscalYear, HasZatcaDocumentProtection;
+
+    public static function zatcaDocumentType(): string
+    {
+        return ZatcaDocument::DOCUMENT_TYPE_SALE_ORDER;
+    }
+
+    protected static function zatcaOperationalAllowedFields(): array
+    {
+        return ['paid_amount', 'payment_status'];
+    }
 
     protected static function booted(): void
     {
@@ -34,16 +45,22 @@ class SaleOrder extends Model
         'contact_id',
         'branch_id',
         'warehouse_id',
+        'import_batch_id',
         'user_id',
         'representative_id',
         'shipping_company_id',
         'discount_id',
+        'payment_term_number',
+        'payment_term_type',
+        'cost_center_id',
+        'selling_price_group_id',
         'subtotal',
         'discount_type',
         'discount_value',
         'discount_amount',
         'tax_amount',
         'shipping_amount',
+        'shipping_address',
         'total_amount',
         'paid_amount',
         'payment_status',
@@ -55,7 +72,11 @@ class SaleOrder extends Model
         'qr_code',
         'zatca_status',
         'zatca_submitted_at',
+        'zatca_portal_mode',
+        'zatca_error',
         'notes',
+        'staff_notes',
+        'document_path',
     ];
 
     protected $casts = [
@@ -115,6 +136,16 @@ class SaleOrder extends Model
         return $this->belongsTo(Discount::class);
     }
 
+    public function costCenter(): BelongsTo
+    {
+        return $this->belongsTo(CostCenter::class);
+    }
+
+    public function sellingPriceGroup(): BelongsTo
+    {
+        return $this->belongsTo(SellingPriceGroup::class, 'selling_price_group_id');
+    }
+
     public function sourceDraft(): BelongsTo
     {
         return $this->belongsTo(SaleDraft::class, 'source_draft_id');
@@ -143,5 +174,10 @@ class SaleOrder extends Model
     public function shipments(): HasMany
     {
         return $this->hasMany(Shipment::class);
+    }
+
+    public function importBatch(): BelongsTo
+    {
+        return $this->belongsTo(ImportBatch::class, 'import_batch_id');
     }
 }

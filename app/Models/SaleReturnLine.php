@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\BranchScope;
+use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,6 +12,27 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class SaleReturnLine extends Model
 {
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        $guard = static function (self $line): void {
+            if (! $line->sale_return_id) {
+                return;
+            }
+
+            $saleReturn = SaleReturn::withoutGlobalScope(BranchScope::class)
+                ->whereKey($line->sale_return_id)
+                ->first();
+
+            if ($saleReturn && $saleReturn->hasLockedZatcaDocument()) {
+                throw new DomainException('لا يمكن إضافة أو تعديل أو حذف أسطر مرتجع مبيعات مقفل ضريبياً لدى ZATCA.');
+            }
+        };
+
+        static::creating($guard);
+        static::updating($guard);
+        static::deleting($guard);
+    }
 
     protected $fillable = [
         'sale_return_id',
