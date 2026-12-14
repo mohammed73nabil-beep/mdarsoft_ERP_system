@@ -1,5 +1,8 @@
 *.log
+*.zip
+*.rar
 .DS_Store
+Thumbs.db
 .env
 .env.backup
 .env.production
@@ -13,14 +16,12 @@
 /.zed
 /auth.json
 /node_modules
-/public/build
 /public/hot
 /public/storage
 /storage/*.key
 /storage/pail
+/storage/app/private
+/storage/app/public
 /vendor
 Homestead.json
 Homestead.yaml
-Thumbs.db
-*.zip
-*.rar
