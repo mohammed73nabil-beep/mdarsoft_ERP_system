@@ -9,15 +9,22 @@ use App\Http\Requests\UpdateZatcaComplianceRequest;
 use App\Models\Branch;
 use App\Models\SaleOrder;
 use App\Models\SaleReturn;
+use App\Models\Scopes\BranchScope;
 use App\Models\ZatcaBranchConfig;
+use App\Models\ZatcaDocument;
+use App\Models\ZatcaEgsUnit;
 use App\Models\ZatcaSetting;
 use App\Services\JournalService;
+use App\Services\Zatca\ZatcaDocumentRouter;
+use App\Services\Zatca\ZatcaDocumentSyncService;
+use App\Services\Zatca\ZatcaSubmissionSupport;
 use App\Services\ZatcaService;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ZakatController extends Controller
@@ -256,9 +263,14 @@ class ZakatController extends Controller
         abort_unless($user?->can('zakat.sync'), 403, 'غير مصرح لك بمزامنة الفواتير.');
         $this->authorizeBranchId($user, (int) $saleOrder->branch_id);
 
+        $egsUnitId = $request->filled('egs_unit_id') ? (int) $request->input('egs_unit_id') : null;
+        if ($egsUnitId !== null) {
+            $this->authorizeEgsUnitForBranch($user, $egsUnitId, (int) $saleOrder->branch_id);
+        }
+
         try {
-            $result = $this->zatcaService->syncInvoice($saleOrder);
-        } catch (DomainException $e) {
+            $result = $this->zatcaService->syncInvoice($saleOrder, $egsUnitId);
+        } catch (DomainException|RuntimeException $e) {
             return back()->withErrors(['error' => $e->getMessage()]);
         }
 
@@ -273,10 +285,14 @@ class ZakatController extends Controller
     {
         $user = $request->user();
         $ids  = $request->validated()['invoice_ids'];
+        $egsUnitId = $request->filled('egs_unit_id') ? (int) $request->input('egs_unit_id') : null;
 
         $orders = SaleOrder::whereIn('id', $ids)->get();
         foreach ($orders as $order) {
             $this->authorizeBranchId($user, (int) $order->branch_id);
+            if ($egsUnitId !== null) {
+                $this->authorizeEgsUnitForBranch($user, $egsUnitId, (int) $order->branch_id);
+            }
         }
 
         $successCount = 0;
@@ -285,14 +301,14 @@ class ZakatController extends Controller
 
         foreach ($orders as $order) {
             try {
-                $res = $this->zatcaService->syncInvoice($order);
+                $res = $this->zatcaService->syncInvoice($order, $egsUnitId);
                 if ($res['success']) {
                     $successCount++;
                 } else {
                     $failCount++;
                     $lastError = $res['message'];
                 }
-            } catch (DomainException $e) {
+            } catch (DomainException|RuntimeException $e) {
                 $failCount++;
                 $lastError = $e->getMessage();
             }
@@ -315,9 +331,14 @@ class ZakatController extends Controller
         abort_unless($user?->can('zakat.sync'), 403, 'غير مصرح لك بمزامنة المرتجعات.');
         $this->authorizeBranchId($user, (int) $saleReturn->branch_id);
 
+        $egsUnitId = $request->filled('egs_unit_id') ? (int) $request->input('egs_unit_id') : null;
+        if ($egsUnitId !== null) {
+            $this->authorizeEgsUnitForBranch($user, $egsUnitId, (int) $saleReturn->branch_id);
+        }
+
         try {
-            $result = $this->zatcaService->syncReturn($saleReturn);
-        } catch (DomainException $e) {
+            $result = $this->zatcaService->syncReturn($saleReturn, $egsUnitId);
+        } catch (DomainException|RuntimeException $e) {
             return back()->withErrors(['error' => $e->getMessage()]);
         }
 
@@ -326,6 +347,57 @@ class ZakatController extends Controller
         }
 
         return back()->with('success', $result['message']);
+    }
+
+    public function reconcileUncertain(Request $request, ZatcaDocument $zatcaDocument): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('zakat.sync'), 403, 'غير مصرح لك بمصالحة مستندات ZATCA.');
+        $this->authorizeBranchId($user, (int) $zatcaDocument->branch_id);
+
+        $branch = Branch::withoutGlobalScope(BranchScope::class)->find($zatcaDocument->branch_id);
+        if (! $branch || (int) $branch->business_id !== (int) $zatcaDocument->business_id) {
+            abort(403, 'رفض عزل المنشآت: المستند الضريبي لا يتبع منشأة الفرع.');
+        }
+
+        $validated = $request->validate([
+            'action' => ['required', 'in:retry_same_xml,confirm_accepted'],
+            'note'   => ['nullable', 'string', 'max:500'],
+        ]);
+
+        try {
+            $resolved = app(ZatcaDocumentRouter::class)->reconcileUncertain(
+                document: $zatcaDocument,
+                resolutionAction: $validated['action'],
+                expectedBusinessId: (int) $zatcaDocument->business_id,
+                expectedBranchId: (int) $zatcaDocument->branch_id,
+                portalNote: $validated['note'] ?? null,
+            );
+        } catch (DomainException|RuntimeException $e) {
+            return back()->withErrors(['error' => $e->getMessage()]);
+        }
+
+        // Refresh commercial document summary without touching accounting/lines
+        $commercialDoc = $resolved->document_type === ZatcaDocument::DOCUMENT_TYPE_SALE_ORDER
+            ? SaleOrder::withoutGlobalScope(BranchScope::class)->find($resolved->document_id)
+            : SaleReturn::withoutGlobalScope(BranchScope::class)->find($resolved->document_id);
+
+        if ($commercialDoc) {
+            $syncService = app(ZatcaDocumentSyncService::class);
+            $commercialDoc->update([
+                'zatca_status'       => $syncService->mapZatcaStatusToLegacy($resolved->status),
+                'zatca_submitted_at' => $resolved->submitted_at ?? $resolved->accepted_at ?? now(),
+                'zatca_error'        => in_array($resolved->status, ZatcaSubmissionSupport::TERMINAL_ACCEPTED_STATUSES, true)
+                    ? null
+                    : $resolved->error_message,
+            ]);
+        }
+
+        if (! in_array($resolved->status, ZatcaSubmissionSupport::TERMINAL_ACCEPTED_STATUSES, true)) {
+            return back()->withErrors(['error' => $resolved->error_message ?: "انتهت المصالحة بحالة ({$resolved->status})."]);
+        }
+
+        return back()->with('success', "تمت مصالحة المستند ({$resolved->uuid}) بنجاح ({$resolved->status}).");
     }
 
     public function updateCompliance(UpdateZatcaComplianceRequest $request): RedirectResponse
@@ -389,6 +461,33 @@ class ZakatController extends Controller
         if (! $user->can('branches.view_all') && (int) $user->branch_id !== $branchId) {
             abort(403, 'غير مصرح لك بتنفيذ هذه العملية على فرع آخر.');
         }
+
+        if ($user->branch_id) {
+            $userBusinessId = (int) Branch::withoutGlobalScope(BranchScope::class)->where('id', $user->branch_id)->value('business_id');
+            $targetBusinessId = (int) Branch::withoutGlobalScope(BranchScope::class)->where('id', $branchId)->value('business_id');
+            if ($userBusinessId > 0 && $targetBusinessId > 0 && $userBusinessId !== $targetBusinessId) {
+                abort(403, 'رفض عزل المنشآت: غير مصرح لك بالوصول إلى فرع تابع لمنشأة أخرى.');
+            }
+        }
+    }
+
+    private function authorizeEgsUnitForBranch($user, int $egsUnitId, int $targetBranchId): void
+    {
+        $unit = ZatcaEgsUnit::find($egsUnitId);
+        if (! $unit) {
+            abort(422, 'وحدة EGS المحددة غير موجودة.');
+        }
+
+        $targetBranch = Branch::withoutGlobalScope(BranchScope::class)->find($targetBranchId);
+        if (! $targetBranch || (int) $unit->branch_id !== $targetBranchId || (int) $unit->business_id !== (int) $targetBranch->business_id) {
+            abort(403, 'رفض عزل المنشآت/الفروع: وحدة EGS المحددة لا تتبع فرع أو منشأة المستند.');
+        }
+
+        if (! $unit->is_active) {
+            abort(422, 'وحدة EGS المحددة معطّلة.');
+        }
+
+        $this->authorizeBranchId($user, (int) $unit->branch_id);
     }
 
     private function exportSales($rows, string $format): StreamedResponse

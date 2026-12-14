@@ -478,6 +478,7 @@ Route::get('/tax-zakat', [\App\Http\Controllers\ZakatController::class, 'index']
 Route::post('/tax-zakat/sales/{saleOrder}/sync', [\App\Http\Controllers\ZakatController::class, 'syncInvoice'])->whereNumber('saleOrder')->name('zakat.sales.sync');
 Route::post('/tax-zakat/sales/bulk-sync', [\App\Http\Controllers\ZakatController::class, 'bulkSyncInvoices'])->name('zakat.sales.bulk_sync');
 Route::post('/tax-zakat/returns/{saleReturn}/sync', [\App\Http\Controllers\ZakatController::class, 'syncReturn'])->whereNumber('saleReturn')->name('zakat.returns.sync');
+Route::post('/tax-zakat/documents/{zatcaDocument}/reconcile', [\App\Http\Controllers\ZakatController::class, 'reconcileUncertain'])->whereNumber('zatcaDocument')->name('zakat.documents.reconcile');
 Route::post('/tax-zakat/settings/compliance', [\App\Http\Controllers\ZakatController::class, 'updateCompliance'])->name('zakat.settings.compliance');
 Route::post('/tax-zakat/settings/auto-sync', [\App\Http\Controllers\ZakatController::class, 'updateAutoSync'])->name('zakat.settings.auto_sync');
 Route::post('/tax-zakat/simulation/cancel', [\App\Http\Controllers\ZakatController::class, 'cancelSimulationSync'])->name('zakat.simulation.cancel');

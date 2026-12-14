@@ -8,8 +8,13 @@ use App\Models\SaleOrder;
 use App\Models\SaleReturn;
 use App\Models\Scopes\BranchScope;
 use App\Models\ZatcaBranchConfig;
+use App\Models\ZatcaDocument;
+use App\Models\ZatcaEgsCertificate;
+use App\Models\ZatcaEgsUnit;
 use App\Models\ZatcaSetting;
 use App\Models\ZatcaSyncLog;
+use App\Services\Zatca\ZatcaDocumentSyncService;
+use App\Services\Zatca\ZatcaSubmissionSupport;
 use App\Support\ZatcaTlv;
 use DomainException;
 use Illuminate\Http\Client\ConnectionException;
@@ -172,11 +177,35 @@ class ZatcaService
      *
      * @return array{order: SaleOrder, success: bool, message: string}
      */
-    public function syncInvoice(SaleOrder $order): array
+    public function syncInvoice(SaleOrder $order, ?int $egsUnitId = null): array
     {
+        $orderForScope = SaleOrder::withoutGlobalScope(BranchScope::class)
+            ->with('branch')
+            ->findOrFail($order->id);
+
+        $businessId = (int) ($orderForScope->branch?->business_id ?? 0);
+        $branchId = (int) $orderForScope->branch_id;
+        if ($businessId <= 0 || $branchId <= 0) {
+            throw new DomainException('تعذر تحديد المنشأة أو الفرع المرتبط بفاتورة المبيعات.');
+        }
+
+        if ($unit = $this->findActivePhase2Unit($businessId, $branchId, $egsUnitId)) {
+            $zatcaDoc = app(ZatcaDocumentSyncService::class)->syncSaleOrder(
+                order: $orderForScope,
+                egsUnitId: $unit->id,
+                userId: Auth::id(),
+            );
+
+            return [
+                'order'   => $orderForScope->fresh(),
+                'success' => in_array($zatcaDoc->status, ZatcaSubmissionSupport::TERMINAL_ACCEPTED_STATUSES, true),
+                'message' => $this->formatPhase2SyncMessage($orderForScope->order_number, $zatcaDoc),
+            ];
+        }
+
         return DB::transaction(function () use ($order) {
             $order = SaleOrder::withoutGlobalScope(BranchScope::class)
-                ->with(['contact', 'branch', 'lines'])
+                ->with(['contact', 'branch.business', 'lines'])
                 ->whereKey($order->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -224,7 +253,7 @@ class ZatcaService
             }
 
             $uuid = $order->zatca_uuid ?: (string) Str::uuid();
-            $business = Business::first();
+            $business = $order->branch?->business ?? ($order->branch?->business_id ? Business::find($order->branch->business_id) : null);
             $sellerName = $branchConfig->organization_name ?: ($business?->name ?? 'ERP');
             $vatNumber  = $branchConfig->vat_number ?: ($business?->tax_number ?? '');
             $isoTime    = ($order->created_at ?? now())->toIso8601String();
@@ -316,11 +345,35 @@ class ZatcaService
      *
      * @return array{return: SaleReturn, success: bool, message: string}
      */
-    public function syncReturn(SaleReturn $saleReturn): array
+    public function syncReturn(SaleReturn $saleReturn, ?int $egsUnitId = null): array
     {
+        $returnForScope = SaleReturn::withoutGlobalScope(BranchScope::class)
+            ->with('branch')
+            ->findOrFail($saleReturn->id);
+
+        $businessId = (int) ($returnForScope->branch?->business_id ?? 0);
+        $branchId = (int) $returnForScope->branch_id;
+        if ($businessId <= 0 || $branchId <= 0) {
+            throw new DomainException('تعذر تحديد المنشأة أو الفرع المرتبط بمرتجع المبيعات.');
+        }
+
+        if ($unit = $this->findActivePhase2Unit($businessId, $branchId, $egsUnitId)) {
+            $zatcaDoc = app(ZatcaDocumentSyncService::class)->syncSaleReturn(
+                saleReturn: $returnForScope,
+                egsUnitId: $unit->id,
+                userId: Auth::id(),
+            );
+
+            return [
+                'return'  => $returnForScope->fresh(),
+                'success' => in_array($zatcaDoc->status, ZatcaSubmissionSupport::TERMINAL_ACCEPTED_STATUSES, true),
+                'message' => $this->formatPhase2SyncMessage($returnForScope->return_number, $zatcaDoc),
+            ];
+        }
+
         return DB::transaction(function () use ($saleReturn) {
             $saleReturn = SaleReturn::withoutGlobalScope(BranchScope::class)
-                ->with(['originalSale', 'contact', 'branch'])
+                ->with(['originalSale', 'contact', 'branch.business'])
                 ->whereKey($saleReturn->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -356,7 +409,7 @@ class ZatcaService
             }
 
             $uuid = $saleReturn->zatca_uuid ?: (string) Str::uuid();
-            $business = Business::first();
+            $business = $saleReturn->branch?->business ?? ($saleReturn->branch?->business_id ? Business::find($saleReturn->branch->business_id) : null);
             $sellerName = $branchConfig->organization_name ?: ($business?->name ?? 'ERP');
             $vatNumber  = $branchConfig->vat_number ?: ($business?->tax_number ?? '');
             $isoTime    = ($saleReturn->created_at ?? now())->toIso8601String();
@@ -538,5 +591,58 @@ class ZatcaService
             'error_message'    => $errorMessage,
             'user_id'          => Auth::id(),
         ]);
+    }
+
+    private function findActivePhase2Unit(int $businessId, int $branchId, ?int $egsUnitId = null): ?ZatcaEgsUnit
+    {
+        if ($egsUnitId !== null) {
+            $unit = ZatcaEgsUnit::where('id', $egsUnitId)->first();
+            if (! $unit) {
+                throw new DomainException("وحدة EGS المحددة ({$egsUnitId}) غير موجودة.");
+            }
+            if ((int) $unit->business_id !== $businessId || (int) $unit->branch_id !== $branchId) {
+                throw new DomainException('رفض عزل المنشآت/الفروع: وحدة EGS المحددة لا تتبع منشأة أو فرع المستند.');
+            }
+            if (! $unit->is_active) {
+                throw new DomainException('وحدة EGS المحددة معطّلة.');
+            }
+
+            return $unit;
+        }
+
+        $units = ZatcaEgsUnit::where('business_id', $businessId)
+            ->where('branch_id', $branchId)
+            ->where('is_active', true)
+            ->with('currentProductionCertificate')
+            ->orderByRaw('CASE WHEN onboarding_status = ? THEN 0 ELSE 1 END', [ZatcaEgsUnit::STATUS_ACTIVE])
+            ->orderByDesc('id')
+            ->get();
+
+        foreach ($units as $unit) {
+            $cert = $unit->currentProductionCertificate;
+            if (
+                $cert
+                && $cert->status === ZatcaEgsCertificate::STATUS_ACTIVE
+                && (string) $cert->portal_mode === (string) $unit->portal_mode
+                && ($cert->expires_at === null || $cert->expires_at->isFuture())
+            ) {
+                return $unit;
+            }
+        }
+
+        return null;
+    }
+
+    private function formatPhase2SyncMessage(string $docNumber, ZatcaDocument $zatcaDoc): string
+    {
+        if (in_array($zatcaDoc->status, ZatcaSubmissionSupport::TERMINAL_ACCEPTED_STATUSES, true)) {
+            return "تمت مزامنة المستند ({$docNumber}) مع ZATCA بنجاح ({$zatcaDoc->status}).";
+        }
+
+        if ($zatcaDoc->status === ZatcaDocument::STATUS_UNCERTAIN) {
+            return "المستند ({$docNumber}) في حالة غير مؤكدة (uncertain) ويتطلب مصالحة يدوية عبر reconcileUncertain().";
+        }
+
+        return $zatcaDoc->error_message ?: "تعذرت مزامنة المستند ({$docNumber}) مع ZATCA ({$zatcaDoc->status}).";
     }
 }

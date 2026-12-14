@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Exceptions\MissingAccountException;
+use App\Jobs\SyncZatcaDocumentJob;
 use App\Models\Account;
 use App\Models\BankAccount;
+use App\Models\Branch;
 use App\Models\ContactLedgerEntry;
 use App\Models\Discount;
 use App\Models\FiscalYear;
@@ -27,9 +29,14 @@ use App\Models\SaleReturnPayment;
 use App\Models\Scopes\BranchScope;
 use App\Models\Tax;
 use App\Models\Treasury;
+use App\Models\ZatcaEgsCertificate;
+use App\Models\ZatcaEgsUnit;
+use App\Models\ZatcaSetting;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
+use Throwable;
 
 class SaleService
 {
@@ -541,6 +548,8 @@ class SaleService
                     type: 'success',
                     dedupKey: "sale_order.created:{$freshOrder->id}",
                 ));
+
+                $this->dispatchZatcaSyncIfEligible($freshOrder);
             });
 
             return $freshOrder;
@@ -1075,6 +1084,8 @@ class SaleService
                     type: 'warning',
                     dedupKey: "sale_return.created:{$freshReturn->id}",
                 ));
+
+                $this->dispatchZatcaSyncIfEligible($freshReturn);
             });
 
             return $freshReturn;
@@ -1533,5 +1544,83 @@ class SaleService
 
             return $draft->fresh('lines');
         });
+    }
+
+    /**
+     * Dispatch ZATCA Phase 2 sync job after transaction commit ONLY for finalized documents
+     * when auto-sync ('instant') is enabled and an active EGS unit with a valid Production CSID exists.
+     * Wrapped in try/catch so POS/sales/accounting can never fail due to queue or ZATCA configuration.
+     */
+    private function dispatchZatcaSyncIfEligible(SaleOrder|SaleReturn $doc): void
+    {
+        try {
+            if (in_array($doc->status, ['draft', 'cancelled'], true)) {
+                return;
+            }
+
+            if ($doc instanceof SaleOrder && ! in_array($doc->status, ['confirmed', 'final', 'completed'], true)) {
+                return;
+            }
+
+            if ($doc instanceof SaleReturn && $doc->status !== 'confirmed') {
+                return;
+            }
+
+            if (ZatcaSetting::query()->value('auto_sync_schedule') !== 'instant') {
+                return;
+            }
+
+            $branch = Branch::withoutGlobalScope(BranchScope::class)->find($doc->branch_id);
+            if (! $branch || ! $branch->business_id) {
+                return;
+            }
+
+            $units = ZatcaEgsUnit::where('business_id', $branch->business_id)
+                ->where('branch_id', $branch->id)
+                ->where('is_active', true)
+                ->with('currentProductionCertificate')
+                ->orderByRaw('CASE WHEN onboarding_status = ? THEN 0 ELSE 1 END', [ZatcaEgsUnit::STATUS_ACTIVE])
+                ->orderByDesc('id')
+                ->get();
+
+            $eligibleUnit = null;
+            foreach ($units as $unit) {
+                $cert = $unit->currentProductionCertificate;
+                if (
+                    $cert
+                    && $cert->status === ZatcaEgsCertificate::STATUS_ACTIVE
+                    && (string) $cert->portal_mode === (string) $unit->portal_mode
+                    && ($cert->expires_at === null || $cert->expires_at->isFuture())
+                ) {
+                    $eligibleUnit = $unit;
+                    break;
+                }
+            }
+
+            if (! $eligibleUnit) {
+                return;
+            }
+
+            if ($eligibleUnit->portal_mode === 'core' && ! config('zatca.allow_production_calls', false)) {
+                return;
+            }
+
+            SyncZatcaDocumentJob::dispatch(
+                documentType: $doc::zatcaDocumentType(),
+                documentId: (int) $doc->id,
+                businessId: (int) $branch->business_id,
+                branchId: (int) $branch->id,
+                egsUnitId: (int) $eligibleUnit->id,
+                portalMode: (string) $eligibleUnit->portal_mode,
+                userId: $doc->user_id ? (int) $doc->user_id : null,
+            );
+        } catch (Throwable $e) {
+            Log::warning('ZATCA auto-sync dispatch skipped after commit', [
+                'document_type' => $doc::zatcaDocumentType(),
+                'document_id'   => $doc->id,
+                'branch_id'     => $doc->branch_id,
+                'error'         => $e->getMessage(),
+            ]);
+        }
     }
 }
