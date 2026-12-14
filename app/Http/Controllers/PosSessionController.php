@@ -279,6 +279,7 @@ class PosSessionController extends Controller
                 ->get();
 
             $paymentMethods = \App\Models\PaymentMethod::where('is_active', true)
+                ->whereNotIn('type', ['credit', 'check'])
                 ->select('id', 'name', 'type')
                 ->get();
 
@@ -308,11 +309,13 @@ class PosSessionController extends Controller
                 ->get();
 
             $rawProducts = \App\Models\Product::where('is_active', true)
-                ->select('id', 'name', 'sku', 'barcode', 'selling_price', 'min_selling_price', 'tax_id', 'category_id', 'unit_id', 'tracking_type')
+                ->select('id', 'name', 'sku', 'barcode', 'type', 'selling_price', 'min_selling_price', 'tax_id', 'category_id', 'unit_id', 'tracking_type')
                 ->with([
                     'unit:id,name,symbol',
                     'category:id,name',
                     'tax:id,name,rate',
+                    'variations' => fn ($q) => $q->where('is_active', true)
+                        ->select('id', 'product_id', 'name', 'sku', 'barcode', 'selling_price'),
                 ])
                 ->get();
 
@@ -323,6 +326,13 @@ class PosSessionController extends Controller
                 ->selectRaw('product_id, SUM(quantity) as total_qty')
                 ->groupBy('product_id')
                 ->pluck('total_qty', 'product_id');
+
+            $stockByVariation = \App\Models\StockBalance::whereIn('product_id', $productIds)
+                ->where('warehouse_id', $openSession->warehouse_id)
+                ->whereNotNull('variation_id')
+                ->selectRaw('variation_id, SUM(quantity) as total_qty')
+                ->groupBy('variation_id')
+                ->pluck('total_qty', 'variation_id');
 
             $serialProductIds = $rawProducts
                 ->where('tracking_type', 'serial')
@@ -337,8 +347,13 @@ class PosSessionController extends Controller
                     ->groupBy('product_id')
                 : collect();
 
-            $products = $rawProducts->map(function ($product) use ($stockByProduct, $serialsByProduct) {
+            $products = $rawProducts->map(function ($product) use ($stockByProduct, $stockByVariation, $serialsByProduct) {
                 $product->stock_balance = (float) ($stockByProduct[$product->id] ?? 0);
+                if ($product->type === 'variable') {
+                    $product->variations->each(function ($variation) use ($stockByVariation) {
+                        $variation->stock_balance = (float) ($stockByVariation[$variation->id] ?? 0);
+                    });
+                }
                 $product->available_serials = $product->tracking_type === 'serial'
                     ? ($serialsByProduct->get($product->id) ?? collect())->values()
                     : [];
@@ -346,19 +361,8 @@ class PosSessionController extends Controller
                 return $product;
             });
 
-            $sessionSales = SaleOrder::where('pos_session_id', $openSession->id)->get(['id', 'total_amount', 'paid_amount']);
-            $salesIds = $sessionSales->pluck('id');
-
-            $breakdown = \App\Models\SalePayment::whereIn('sale_order_id', $salesIds)
-                ->join('payment_methods', 'sale_payments.payment_method_id', '=', 'payment_methods.id')
-                ->groupBy('payment_methods.id', 'payment_methods.name')
-                ->selectRaw('payment_methods.id, payment_methods.name, CAST(SUM(sale_payments.amount) AS DECIMAL(12,2)) as total')
-                ->get()
-                ->map(fn ($item) => [
-                    'id'    => $item->id,
-                    'name'  => $item->name,
-                    'total' => (float) $item->total,
-                ]);
+            $cashSummary = $this->calculateSessionCashSummary($openSession);
+            $salesIds = $cashSummary['sales_ids'];
 
             // Products sold in session (Screen 1 details)
             $productsSold = \App\Models\SaleOrderLine::whereIn('sale_order_id', $salesIds)
@@ -387,31 +391,19 @@ class PosSessionController extends Controller
                     'total_amount'   => (float) $it->total_amount,
                 ]);
 
-            // المرتجعات المؤكدة لفواتير هذه الوردية وخصم المرتجع النقدي من كاش الوردية
-            $sessionReturns = \App\Models\SaleReturn::whereIn('original_sale_id', $salesIds)
-                ->where('status', 'confirmed')
-                ->get();
-            $totalReturns = (float) $sessionReturns->sum('total_amount');
-            $cashReturns = (float) $sessionReturns->where('refund_method', 'cash')->sum('total_amount');
-
-            $cashPayment = $breakdown->first(fn ($item) => str_contains($item['name'], 'كاش') || str_contains($item['name'], 'نقد') || strtolower($item['name']) === 'cash');
-            $cashSales = $cashPayment ? (float) $cashPayment['total'] : 0.0;
-            $netCash = max(0, $cashSales - $cashReturns);
-            $expectedCashInDrawer = (float) $openSession->opening_balance + $netCash;
-
             $shiftSummary = [
                 'session_number'        => $openSession->session_number,
                 'opened_at'             => $openSession->opened_at,
-                'opening_balance'       => (float) $openSession->opening_balance,
-                'invoices_count'        => (int) $sessionSales->count(),
-                'total_sales'           => (float) $sessionSales->sum('total_amount'),
-                'total_paid'            => (float) $sessionSales->sum('paid_amount'),
-                'total_returns'         => $totalReturns,
-                'cash_returns'          => $cashReturns,
-                'net_sales'             => (float) $sessionSales->sum('total_amount') - $totalReturns,
-                'net_cash'              => $netCash,
-                'expected_cash'         => $expectedCashInDrawer,
-                'payment_breakdown'     => $breakdown,
+                'opening_balance'       => $cashSummary['opening_balance'],
+                'invoices_count'        => $cashSummary['invoices_count'],
+                'total_sales'           => $cashSummary['total_sales'],
+                'total_paid'            => $cashSummary['total_paid'],
+                'total_returns'         => $cashSummary['total_returns'],
+                'cash_returns'          => $cashSummary['cash_returns'],
+                'net_sales'             => $cashSummary['net_sales'],
+                'net_cash'              => $cashSummary['net_cash'],
+                'expected_cash'         => $cashSummary['expected_cash'],
+                'payment_breakdown'     => $cashSummary['payment_breakdown'],
                 'products_sold'         => $productsSold,
                 'brands_sold'           => $brandsSold,
             ];
@@ -422,7 +414,7 @@ class PosSessionController extends Controller
             'shiftSummary'       => $shiftSummary ?? null,
             'branches'           => $branchesQuery->get(),
             'warehouses'         => Warehouse::select('id', 'name', 'branch_id')->get(),
-            'treasuries'         => Treasury::select('id', 'name', 'branch_id')->get(),
+            'treasuries'         => Treasury::where('is_active', true)->select('id', 'name', 'branch_id')->get(),
             'fiscalYears'        => FiscalYear::where('status', 'open')->select('id', 'name')->get(),
             'customers'          => $customers,
             'products'           => $products,
@@ -473,6 +465,18 @@ class PosSessionController extends Controller
         ]);
 
         $user = $request->user();
+
+        if ($user && ! $user->can('branches.view_all') && (! $user->branch_id || (int) $validated['branch_id'] !== (int) $user->branch_id)) {
+            abort(403, 'غير مصرح لك بفتح جلسة نقطة بيع لفرع آخر.');
+        }
+
+        $treasury = Treasury::where('id', $validated['treasury_id'])
+            ->where('branch_id', $validated['branch_id'])
+            ->where('is_active', true)
+            ->first();
+        if (! $treasury) {
+            return back()->withErrors(['treasury_id' => 'الخزينة المحددة غير نشطة أو لا تتبع الفرع المحدد.']);
+        }
 
         // Check if fiscal year is open
         $fiscalYear = FiscalYear::findOrFail($validated['fiscal_year_id']);
@@ -535,6 +539,8 @@ class PosSessionController extends Controller
             'actual_closing.min'      => 'الرصيد الفعلي يجب أن يكون صفراً أو أكثر.',
         ]);
 
+        $cashSummary = $this->calculateSessionCashSummary($posSession);
+        $posSession->expected_closing = $cashSummary['expected_cash'];
         $posSession->close($validated['actual_closing'], $validated['notes'] ?? null);
 
         return redirect()->route('sales.pos.sessions')
@@ -556,22 +562,18 @@ class PosSessionController extends Controller
             ->orderByDesc('id')
             ->get(['id', 'order_number', 'date', 'contact_id', 'total_amount', 'paid_amount', 'payment_status', 'user_id']);
 
+        $cashSummary = $this->calculateSessionCashSummary($posSession);
+
         $sessionMetrics = [
-            'total_sales'    => (float) $sales->sum('total_amount'),
-            'total_paid'     => (float) $sales->sum('paid_amount'),
-            'invoices_count' => (int) $sales->count(),
+            'total_sales'    => $cashSummary['total_sales'],
+            'total_paid'     => $cashSummary['total_paid'],
+            'invoices_count' => $cashSummary['invoices_count'],
+            'expected_cash'  => $cashSummary['expected_cash'],
+            'net_cash'       => $cashSummary['net_cash'],
+            'cash_returns'   => $cashSummary['cash_returns'],
         ];
 
-        $paymentBreakdown = \App\Models\SalePayment::whereIn('sale_order_id', $sales->pluck('id'))
-            ->join('payment_methods', 'sale_payments.payment_method_id', '=', 'payment_methods.id')
-            ->groupBy('payment_methods.id', 'payment_methods.name')
-            ->selectRaw('payment_methods.id, payment_methods.name, CAST(SUM(sale_payments.amount) AS DECIMAL(12,2)) as total')
-            ->get()
-            ->map(fn ($item) => [
-                'id'    => $item->id,
-                'name'  => $item->name,
-                'total' => (float) $item->total,
-            ]);
+        $paymentBreakdown = $cashSummary['payment_breakdown'];
 
         return Inertia::render('Pos/SessionShow', [
             'session'          => $posSession,
@@ -579,6 +581,51 @@ class PosSessionController extends Controller
             'sessionMetrics'   => $sessionMetrics,
             'paymentBreakdown' => $paymentBreakdown,
         ]);
+    }
+
+    /**
+     * حساب ملخص النقدية المتوقع في الدرج وتوزيع المدفوعات للجلسة بشكل موحد.
+     */
+    private function calculateSessionCashSummary(PosSession $session): array
+    {
+        $sessionSales = SaleOrder::where('pos_session_id', $session->id)->get(['id', 'total_amount', 'paid_amount']);
+        $salesIds = $sessionSales->pluck('id');
+
+        $breakdown = \App\Models\SalePayment::whereIn('sale_order_id', $salesIds)
+            ->join('payment_methods', 'sale_payments.payment_method_id', '=', 'payment_methods.id')
+            ->groupBy('payment_methods.id', 'payment_methods.name', 'payment_methods.type')
+            ->selectRaw('payment_methods.id, payment_methods.name, payment_methods.type, CAST(SUM(sale_payments.amount) AS DECIMAL(12,2)) as total')
+            ->get()
+            ->map(fn ($item) => [
+                'id'    => $item->id,
+                'name'  => $item->name,
+                'type'  => $item->type,
+                'total' => (float) $item->total,
+            ]);
+
+        $sessionReturns = \App\Models\SaleReturn::whereIn('original_sale_id', $salesIds)
+            ->where('status', 'confirmed')
+            ->get();
+        $totalReturns = (float) $sessionReturns->sum('total_amount');
+        $cashReturns  = (float) $sessionReturns->where('refund_method', 'cash')->sum('total_amount');
+
+        $cashSales = (float) $breakdown->filter(fn ($item) => ($item['type'] ?? null) === 'cash')->sum('total');
+        $netCash   = $cashSales - $cashReturns;
+        $openingBalance = (float) ($session->opening_balance ?? 0);
+
+        return [
+            'sales_ids'         => $salesIds,
+            'opening_balance'   => $openingBalance,
+            'invoices_count'    => (int) $sessionSales->count(),
+            'total_sales'       => (float) $sessionSales->sum('total_amount'),
+            'total_paid'        => (float) $sessionSales->sum('paid_amount'),
+            'total_returns'     => $totalReturns,
+            'cash_returns'      => $cashReturns,
+            'net_sales'         => (float) $sessionSales->sum('total_amount') - $totalReturns,
+            'net_cash'          => $netCash,
+            'expected_cash'     => $openingBalance + $netCash,
+            'payment_breakdown' => $breakdown,
+        ];
     }
 
     /**

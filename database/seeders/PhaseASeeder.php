@@ -279,7 +279,19 @@ class PhaseASeeder extends Seeder
             'brands.view', 'brands.create', 'brands.edit', 'brands.delete',
             'units.view', 'units.create', 'units.edit', 'units.delete',
             'warranties.view', 'warranties.create', 'warranties.edit', 'warranties.delete',
-            'accounting.view', 'journal.create', 'journal.post', 'journal.reverse',
+            'accounts.create', 'accounts.edit', 'accounts.delete',
+            'contacts.create', 'contacts.edit', 'contacts.delete',
+            'accounting.view', 'accounting.settings.view', 'accounting.settings.edit', 'accounting.operations.view', 'accounting.operations.post', 'accounting.reports.view', 'accounting.reports.builder', 'accounting.budgets.view', 'accounting.budgets.create', 'accounting.budgets.edit', 'accounting.budgets.approve', 'accounting.budgets.delete', 'journal.view', 'journal.create', 'journal.edit', 'journal.delete', 'journal.post', 'journal.reverse', 'journal.print',
+            'vouchers.edit', 'vouchers.delete', 'vouchers.print',
+            'bank_transfers.view', 'bank_transfers.create', 'bank_transfers.edit',
+            'bank_transfers.post', 'bank_transfers.cancel', 'bank_transfers.delete', 'bank_transfers.print',
+            'checks.execute', 'checks.edit_action', 'checks.cancel', 'checks.print',
+            'expenses.edit', 'expenses.delete', 'expenses.print',
+            'expenses.categories.create', 'expenses.categories.edit', 'expenses.categories.delete',
+            'zakat.sync', 'zakat.onboarding', 'zakat.settings',
+            'notification_templates.view', 'notification_templates.create', 'notification_templates.edit', 'notification_templates.delete',
+            'notifications.view',
+            'email_reports.view', 'email_reports.create', 'email_reports.edit', 'email_reports.delete', 'email_reports.send',
         ];
 
         // Also add permissions from menu.config.js if exists

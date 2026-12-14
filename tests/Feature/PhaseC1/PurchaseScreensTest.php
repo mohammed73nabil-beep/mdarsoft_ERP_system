@@ -619,4 +619,98 @@ class PurchaseScreensTest extends TestCase
                 ->where('orders.total', 0)
             );
     }
+
+    public function test_receive_endpoint_accepts_scanned_serials_from_modal(): void
+    {
+        $serialProduct = Product::factory()->create([
+            'tracking_type' => 'serial',
+            'unit_id'       => $this->product->unit_id,
+        ]);
+
+        $order = PurchaseOrder::create([
+            'order_number'   => 'PO-SER-MOD-001',
+            'date'           => '2026-03-05',
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'contact_id'     => $this->supplier->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'user_id'        => $this->admin->id,
+            'subtotal'       => 2000.00,
+            'tax_amount'     => 0.00,
+            'total_amount'   => 2000.00,
+            'paid_amount'    => 0,
+            'payment_status' => 'unpaid',
+            'status'         => 'confirmed',
+        ]);
+
+        $line = $order->lines()->create([
+            'product_id'   => $serialProduct->id,
+            'unit_id'      => $serialProduct->unit_id,
+            'quantity'     => 2,
+            'unit_cost'    => 1000.00,
+            'tax_amount'   => 0.00,
+            'total_amount' => 2000.00,
+        ]);
+
+        $response = $this->actingAs($this->admin)->post(route('purchases.receive', $order->id), [
+            'receive_data' => [
+                $line->id => [
+                    'serials' => [
+                        ['serial_number' => 'SN-MOD-001', 'imei1' => '351111111111111', 'imei2' => '351111111111112'],
+                        ['serial_number' => 'SN-MOD-002', 'imei1' => '352222222222221'],
+                    ],
+                ],
+            ],
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasNoErrors();
+        $this->assertNull(session('error'), (string) session('error'));
+        $this->assertSame('received', $order->fresh()->status);
+
+        $this->assertDatabaseHas('product_serials', [
+            'product_id'    => $serialProduct->id,
+            'serial_number' => 'SN-MOD-001',
+            'imei1'         => '351111111111111',
+            'status'        => 'in_stock',
+            'warehouse_id'  => $this->warehouse->id,
+        ]);
+        $this->assertDatabaseHas('product_serials', [
+            'product_id'    => $serialProduct->id,
+            'serial_number' => 'SN-MOD-002',
+            'status'        => 'in_stock',
+        ]);
+
+        $balance = StockBalance::where('warehouse_id', $this->warehouse->id)
+            ->where('product_id', $serialProduct->id)
+            ->first();
+        $this->assertEquals(2, (float) $balance->quantity);
+    }
+
+    public function test_store_purchase_persists_uploaded_document_file(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+        $file = \Illuminate\Http\UploadedFile::fake()->create('supplier_invoice.pdf', 120, 'application/pdf');
+
+        $response = $this->actingAs($this->admin)->post(route('purchases.store'), [
+            'contact_id'    => $this->supplier->id,
+            'branch_id'     => $this->branch->id,
+            'warehouse_id'  => $this->warehouse->id,
+            'date'          => '2026-03-06',
+            'document_file' => $file,
+            'lines'         => [[
+                'product_id'      => $this->product->id,
+                'quantity'        => 1,
+                'unit_cost'       => 500,
+                'discount_amount' => 0,
+                'tax_amount'      => 0,
+                'total_amount'    => 500,
+            ]],
+        ]);
+
+        $response->assertRedirect();
+        $order = PurchaseOrder::latest('id')->first();
+        $this->assertNotNull($order->document);
+        \Illuminate\Support\Facades\Storage::disk('public')->assertExists($order->document);
+    }
 }

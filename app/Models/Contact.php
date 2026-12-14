@@ -168,4 +168,35 @@ class Contact extends Model
         // Both: net receivable / payable
         return $sumDebit - $sumCredit;
     }
+
+    protected static function booted(): void
+    {
+        static::created(function (Contact $contact): void {
+            \Illuminate\Support\Facades\DB::afterCommit(function () use ($contact): void {
+                $typeLabel = match ($contact->type) {
+                    'customer' => 'عميل',
+                    'supplier' => 'مورد',
+                    default => 'عميل ومورد',
+                };
+                $route = $contact->type === 'supplier'
+                    ? "/contacts/suppliers/{$contact->id}"
+                    : "/contacts/customers/{$contact->id}";
+                $perm = $contact->type === 'supplier' ? 'contacts.suppliers.view' : 'contacts.customers.view';
+
+                event(new \App\Events\ErpDomainEvent(
+                    eventKey: 'contact.created',
+                    variables: [
+                        'contact_name' => $contact->name,
+                        'contact_type' => $typeLabel,
+                        'phone' => $contact->phone ?? '',
+                    ],
+                    branchId: null,
+                    actionUrl: $route,
+                    requiredPermission: $perm,
+                    type: 'info',
+                    dedupKey: "contact.created:{$contact->id}",
+                ));
+            });
+        });
+    }
 }

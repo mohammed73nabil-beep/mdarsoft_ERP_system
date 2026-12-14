@@ -21,6 +21,7 @@ import {
     FileText,
     AlertCircle,
     ChevronDown,
+    ChevronUp,
     X,
     Columns,
     Printer,
@@ -45,6 +46,7 @@ export default function PurchaseIndex({
 
     // Filters state
     const [search, setSearch] = useState(filters.search || '');
+    const [showFilters, setShowFilters] = useState(false);
     const [branchId, setBranchId] = useState(filters.branch_id || '');
     const [warehouseId, setWarehouseId] = useState(filters.warehouse_id || '');
     const [contactId, setContactId] = useState(filters.contact_id || '');
@@ -438,7 +440,20 @@ export default function PurchaseIndex({
                 </div>
 
                 {/* Filters */}
-                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-xs print:hidden">
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-xs print:hidden space-y-4">
+                    <div className="flex items-center justify-between">
+                        <button
+                            type="button"
+                            onClick={() => setShowFilters(!showFilters)}
+                            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-xl border transition cursor-pointer"
+                            style={showFilters ? { background: '#2563eb', color: '#fff', borderColor: '#2563eb' } : { background: '#fff', color: '#1e293b', borderColor: '#cbd5e1' }}
+                        >
+                            <Filter className="w-4 h-4" />
+                            <span>التصفية المتقدمة</span>
+                            {showFilters ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                    </div>
+                    {showFilters && (
                     <form onSubmit={handleFilter} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
                         <div className="lg:col-span-2">
                             <div className="relative">
@@ -531,6 +546,7 @@ export default function PurchaseIndex({
                             </button>
                         </div>
                     </form>
+                    )}
                 </div>
 
                 {/* Table Actions Toolbar (Export, Print, Column Visibility) */}

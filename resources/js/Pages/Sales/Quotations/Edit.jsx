@@ -1,6 +1,7 @@
 import React from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import SearchableSelect from '@/Components/SearchableSelect';
 import {
     FileText,
     Plus,
@@ -95,91 +96,95 @@ export default function QuotationEdit({
         <AppLayout title={`تعديل عرض السعر ${quotation.quotation_number}`}>
             <Head title={`تعديل عرض السعر ${quotation.quotation_number}`} />
 
-            <div className="p-6 max-w-5xl mx-auto space-y-6">
+            <div className="max-w-5xl mx-auto space-y-5">
                 <div>
                     <Link
                         href={`/sales/quotations/${quotation.id}`}
-                        className="inline-flex items-center gap-1.5 text-slate-400 hover:text-white text-sm mb-2 transition-colors"
+                        className="inline-flex items-center gap-1.5 text-slate-600 hover:text-[#1E6CB6] text-sm font-semibold mb-2 transition-colors"
                     >
                         <ArrowRight className="w-4 h-4" />
                         العودة لتفاصيل عرض السعر
                     </Link>
-                    <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-                        <FileText className="w-7 h-7 text-blue-500" />
-                        تعديل عرض السعر: {quotation.quotation_number}
+                    <h1 className="text-2xl font-black text-slate-900 flex items-center gap-2">
+                        <FileText className="w-7 h-7 text-[#1E6CB6]" />
+                        <span>تعديل عرض السعر: {quotation.quotation_number}</span>
                     </h1>
                 </div>
 
                 {errors.status && (
-                    <div className="p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-sm">
+                    <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-sm font-semibold">
                         {errors.status}
                     </div>
                 )}
                 {errors.error && (
-                    <div className="p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-sm">
+                    <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-sm font-semibold">
                         {errors.error}
                     </div>
                 )}
 
-                <form onSubmit={handleSubmit} className="space-y-6">
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg grid grid-cols-1 md:grid-cols-4 gap-4">
+                <form onSubmit={handleSubmit} className="space-y-5">
+                    <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm grid grid-cols-1 md:grid-cols-4 gap-4">
                         <div>
-                            <label className="text-xs text-slate-400 mb-1 block">الفرع *</label>
+                            <label className="text-xs font-bold text-slate-700 mb-1.5 block">الفرع *</label>
                             <select
                                 value={data.branch_id}
                                 onChange={(e) => setData('branch_id', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                             >
                                 {branches.map((b) => (
                                     <option key={b.id} value={b.id}>{b.name}</option>
                                 ))}
                             </select>
-                            {errors.branch_id && <span className="text-rose-400 text-xs mt-1 block">{errors.branch_id}</span>}
+                            {errors.branch_id && <span className="text-rose-600 text-xs mt-1 block font-semibold">{errors.branch_id}</span>}
                         </div>
 
                         <div>
-                            <label className="text-xs text-slate-400 mb-1 block">العميل</label>
-                            <select
+                            <label className="text-xs font-bold text-slate-700 mb-1.5 block">العميل</label>
+                            <SearchableSelect
                                 value={data.contact_id}
-                                onChange={(e) => setData('contact_id', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
-                            >
-                                <option value="">عميل محتمل</option>
-                                {customers.map((c) => (
-                                    <option key={c.id} value={c.id}>{c.name}</option>
-                                ))}
-                            </select>
+                                onChange={(val) => setData('contact_id', val)}
+                                emptyOptionLabel="عميل محتمل"
+                                emptyOptionValue=""
+                                placeholder="اختر العميل..."
+                                searchPlaceholder="ابحث عن العميل بالاسم أو الجوال..."
+                                options={customers.map((c) => ({
+                                    value: c.id,
+                                    label: c.name,
+                                    subLabel: c.phone || '',
+                                    searchText: `${c.name} ${c.phone || ''}`,
+                                }))}
+                            />
                         </div>
 
                         <div>
-                            <label className="text-xs text-slate-400 mb-1 block">تاريخ العرض *</label>
+                            <label className="text-xs font-bold text-slate-700 mb-1.5 block">تاريخ العرض *</label>
                             <input
                                 type="date"
                                 value={data.date}
                                 onChange={(e) => setData('date', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 font-mono focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                             />
-                            {errors.date && <span className="text-rose-400 text-xs mt-1 block">{errors.date}</span>}
+                            {errors.date && <span className="text-rose-600 text-xs mt-1 block font-semibold">{errors.date}</span>}
                         </div>
 
                         <div>
-                            <label className="text-xs text-slate-400 mb-1 block">تاريخ الانتهاء</label>
+                            <label className="text-xs font-bold text-slate-700 mb-1.5 block">تاريخ الانتهاء</label>
                             <input
                                 type="date"
                                 value={data.expiry_date}
                                 onChange={(e) => setData('expiry_date', e.target.value)}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 font-mono focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition"
                             />
                         </div>
                     </div>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
-                        <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-                            <h2 className="text-sm font-semibold text-white">البنود المقترحة</h2>
+                    <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+                        <div className="flex justify-between items-center border-b border-slate-200 pb-3">
+                            <h2 className="text-sm font-bold text-slate-900">البنود المقترحة</h2>
                             <button
                                 type="button"
                                 onClick={addLine}
-                                className="text-xs px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-medium flex items-center gap-1"
+                                className="text-xs px-3 py-1.5 bg-[#1E6CB6] hover:bg-[#15528A] text-white rounded-xl font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
                             >
                                 <Plus className="w-3.5 h-3.5" />
                                 إضافة سطر
@@ -187,46 +192,49 @@ export default function QuotationEdit({
                         </div>
 
                         {data.lines.map((l, idx) => (
-                            <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end bg-slate-800/40 p-3 rounded-lg border border-slate-700/60">
+                            <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                                 <div className="md:col-span-6">
-                                    <label className="text-xs text-slate-400 mb-1 block">المنتج</label>
-                                    <select
+                                    <label className="text-xs font-bold text-slate-700 mb-1.5 block">المنتج</label>
+                                    <SearchableSelect
                                         value={l.product_id}
-                                        onChange={(e) => handleProductChange(idx, e.target.value)}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
-                                    >
-                                        <option value="">اختر المنتج...</option>
-                                        {products.map((p) => (
-                                            <option key={p.id} value={p.id}>{p.name} ({p.selling_price} ر.س)</option>
-                                        ))}
-                                    </select>
+                                        onChange={(val) => handleProductChange(idx, val)}
+                                        placeholder="اختر المنتج..."
+                                        searchPlaceholder="ابحث بالاسم أو SKU أو الباركود..."
+                                        buttonClassName="bg-white rounded-xl px-3 py-2"
+                                        options={products.map((p) => ({
+                                            value: p.id,
+                                            label: `${p.name} (${p.selling_price} ر.س)`,
+                                            subLabel: [p.sku ? `SKU: ${p.sku}` : '', p.barcode ? `باركود: ${p.barcode}` : ''].filter(Boolean).join(' | '),
+                                            searchText: `${p.name} ${p.sku || ''} ${p.barcode || ''}`,
+                                        }))}
+                                    />
                                 </div>
 
                                 <div className="md:col-span-2">
-                                    <label className="text-xs text-slate-400 mb-1 block">الكمية</label>
+                                    <label className="text-xs font-bold text-slate-700 mb-1.5 block">الكمية</label>
                                     <input
                                         type="number"
                                         min="1"
                                         value={l.quantity}
                                         onChange={(e) => handleLineChange(idx, 'quantity', e.target.value)}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 font-mono focus:outline-none focus:border-[#1E6CB6]"
                                     />
                                 </div>
 
                                 <div className="md:col-span-2">
-                                    <label className="text-xs text-slate-400 mb-1 block">السعر</label>
+                                    <label className="text-xs font-bold text-slate-700 mb-1.5 block">السعر</label>
                                     <input
                                         type="number"
                                         min="0"
                                         value={l.unit_price}
                                         onChange={(e) => handleLineChange(idx, 'unit_price', e.target.value)}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 font-mono focus:outline-none focus:border-[#1E6CB6]"
                                     />
                                 </div>
 
                                 <div className="md:col-span-1">
-                                    <span className="text-xs text-slate-400 block mb-1">الإجمالي</span>
-                                    <span className="text-sm font-bold text-white block py-1.5">
+                                    <span className="text-xs font-bold text-slate-600 block mb-1.5">الإجمالي</span>
+                                    <span className="text-sm font-black text-slate-900 font-mono block py-1.5">
                                         {Number(l.total_amount).toFixed(2)}
                                     </span>
                                 </div>
@@ -235,7 +243,8 @@ export default function QuotationEdit({
                                     <button
                                         type="button"
                                         onClick={() => removeLine(idx)}
-                                        className="text-slate-500 hover:text-rose-400 p-1.5"
+                                        className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition cursor-pointer"
+                                        title="حذف السطر"
                                     >
                                         <Trash2 className="w-4 h-4" />
                                     </button>
@@ -243,10 +252,10 @@ export default function QuotationEdit({
                             </div>
                         ))}
 
-                        <div className="flex justify-between items-center pt-4 border-t border-slate-800">
+                        <div className="flex flex-wrap justify-between items-center gap-4 pt-4 border-t border-slate-200">
                             <div>
-                                <span className="text-xs text-slate-400 block">المجموع الإجمالي للعرض</span>
-                                <span className="text-xl font-bold text-blue-400">
+                                <span className="text-xs font-semibold text-slate-500 block">المجموع الإجمالي للعرض</span>
+                                <span className="text-xl font-black text-[#1E6CB6] font-mono">
                                     {grandTotal.toFixed(2)} ر.س
                                 </span>
                             </div>
@@ -254,7 +263,7 @@ export default function QuotationEdit({
                             <button
                                 type="submit"
                                 disabled={processing}
-                                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow-lg shadow-blue-900/30 flex items-center gap-2"
+                                className="px-6 py-2.5 bg-[#1E6CB6] hover:bg-[#15528A] disabled:opacity-60 text-white font-bold rounded-xl shadow-xs flex items-center gap-2 transition cursor-pointer"
                             >
                                 <Save className="w-4 h-4" />
                                 حفظ التعديلات
@@ -266,4 +275,3 @@ export default function QuotationEdit({
         </AppLayout>
     );
 }
-

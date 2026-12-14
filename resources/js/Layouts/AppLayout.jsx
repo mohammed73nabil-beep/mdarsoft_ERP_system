@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useLayoutEffect, useEffect, useRef } from 'react';
 import { Link, usePage } from '@inertiajs/react';
 import {
     LayoutDashboard,
@@ -19,6 +19,7 @@ import {
     BarChart3,
     HardHat,
     BellRing,
+    Mail,
     Settings,
     Landmark,
     HeartHandshake,
@@ -35,6 +36,25 @@ import {
     Building2,
 } from 'lucide-react';
 import { menuConfig, filterMenuByPermissions } from '../config/menu.config';
+import NotificationBell from '../Components/NotificationBell';
+import {
+    HeaderNavButtons,
+    RouteBreadcrumbBar,
+    QuickRoutePalette,
+} from '../Components/Navigation/NavigationControls';
+import {
+    getSavedSidebarOpen,
+    saveSidebarOpen,
+    getSavedOpenSubmenus,
+    saveOpenSubmenus,
+    getSidebarScrollTop,
+    setSidebarScrollTop,
+    getSidebarSearchCache,
+    setSidebarSearchCache,
+    matchMenuRoute,
+    recordVisitedUrl,
+    normalizePath,
+} from '../utils/navigation';
 
 // خريطة أيقونات Lucide
 const iconMap = {
@@ -56,6 +76,7 @@ const iconMap = {
     BarChart3,
     HardHat,
     BellRing,
+    Mail,
     Settings,
     Landmark,
     HeartHandshake,
@@ -70,13 +91,66 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
             const meta = document.querySelector('meta[name="csrf-token"]');
             if (meta) meta.setAttribute('content', props.csrf_token);
         }
-    }, [props?.csrf_token]);
-    const [sidebarOpen, setSidebarOpen] = useState(true);
+        if (typeof window !== 'undefined') {
+            window.__ERP_BUSINESS__ = {
+                ...(props?.company || {}),
+                branch_name: props?.active_branch?.name || '',
+            };
+        }
+    }, [props?.csrf_token, props?.company, props?.active_branch]);
+    const [sidebarOpen, setSidebarOpen] = useState(() => getSavedSidebarOpen());
     const [mobileOpen, setMobileOpen] = useState(false);
-    const [searchTerm, setSearchTerm] = useState('');
-    const [openSubmenus, setOpenSubmenus] = useState({});
+    const [searchTerm, setSearchTerm] = useState(() => getSidebarSearchCache());
+    const [openSubmenus, setOpenSubmenus] = useState(() => getSavedOpenSubmenus());
     const [quickAddOpen, setQuickAddOpen] = useState(false);
-    const quickAddRef = React.useRef(null);
+    const [paletteOpen, setPaletteOpen] = useState(false);
+    const [dismissedMsg, setDismissedMsg] = useState(null);
+    const quickAddRef = useRef(null);
+    const sidebarNavRef = useRef(null);
+    const mainRef = useRef(null);
+
+    // Record visited Inertia URL for Back/Forward navigation
+    useEffect(() => {
+        recordVisitedUrl(url);
+        setMobileOpen(false);
+        if (mainRef.current) {
+            mainRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    }, [url]);
+
+    // Persist sidebar open/collapse state
+    useEffect(() => {
+        saveSidebarOpen(sidebarOpen);
+    }, [sidebarOpen]);
+
+    // Persist open submenus state
+    useEffect(() => {
+        saveOpenSubmenus(openSubmenus);
+    }, [openSubmenus]);
+
+    // Persist sidebar search term across route changes
+    useEffect(() => {
+        setSidebarSearchCache(searchTerm);
+    }, [searchTerm]);
+
+    // Restore sidebar scroll position immediately before paint so it never jumps
+    useLayoutEffect(() => {
+        if (sidebarNavRef.current) {
+            sidebarNavRef.current.scrollTop = getSidebarScrollTop();
+        }
+    }, [url]);
+
+    const flashSuccess = props?.flash?.success || null;
+    const flashError = props?.flash?.error || null;
+    const firstValidationError = props?.errors && Object.keys(props.errors).length > 0
+        ? Object.values(props.errors)[0]
+        : null;
+    const activeMessage = flashError || firstValidationError || flashSuccess;
+    const isErrorMsg = Boolean(flashError || firstValidationError);
+
+    React.useEffect(() => {
+        setDismissedMsg(null);
+    }, [flashSuccess, flashError, firstValidationError]);
 
     React.useEffect(() => {
         const handleOutside = (e) => {
@@ -120,30 +194,66 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
         return filterMenuByPermissions(menuConfig, userPermissions);
     }, [userPermissions]);
 
+    // مطابقة المسار النشط بدقة (تشمل المسارات الفرعية ومعاملات البحث)
+    const { activeParent, activeChild } = useMemo(
+        () => matchMenuRoute(activeMenuItems, url),
+        [activeMenuItems, url]
+    );
+
+    // فتح القائمة الفرعية النشطة تلقائياً وإغلاق غيرها عند الانتقال لمسار فرعي
+    useEffect(() => {
+        if (activeParent?.key && activeParent.children?.length > 0) {
+            setOpenSubmenus((prev) => {
+                const keys = Object.keys(prev).filter((k) => prev[k]);
+                if (keys.length === 1 && keys[0] === activeParent.key) return prev;
+                return { [activeParent.key]: true };
+            });
+        }
+    }, [activeParent?.key]);
+
     const toggleSubmenu = (key) => {
-        setOpenSubmenus(prev => ({ ...prev, [key]: !prev[key] }));
+        setOpenSubmenus((prev) => (prev[key] ? {} : { [key]: true }));
     };
 
-    const filteredMenu = activeMenuItems.filter(item =>
-        item.label.includes(searchTerm) || (item.children && item.children.some(s => s.label.includes(searchTerm)))
-    );
+    const normalizedSearch = searchTerm.trim();
+    const filteredMenu = useMemo(() => {
+        if (!normalizedSearch) return activeMenuItems;
+        return activeMenuItems
+            .map((item) => {
+                const parentMatches = item.label.includes(normalizedSearch);
+                const matchingChildren = (item.children || []).filter((s) =>
+                    s.label.includes(normalizedSearch)
+                );
+                if (parentMatches) {
+                    return item;
+                }
+                if (matchingChildren.length > 0) {
+                    return { ...item, children: matchingChildren };
+                }
+                return null;
+            })
+            .filter(Boolean);
+    }, [activeMenuItems, normalizedSearch]);
 
     const renderNavItems = (isMobile = false) => (
         filteredMenu.map((item) => {
             const Icon = iconMap[item.icon] || LayoutDashboard;
             const hasChildren = item.children && item.children.length > 0;
-            const isChildActive = hasChildren && item.children.some(c => url === c.href);
-            const isActive = url === item.href || isChildActive;
-            const isOpen = openSubmenus[item.key] ?? isChildActive;
+            const isActive = activeParent?.key === item.key;
+            const isOpen = normalizedSearch
+                ? hasChildren
+                : (openSubmenus[item.key] ?? isActive);
+            const isCollapsedDesktop = !sidebarOpen && !isMobile;
 
             return (
                 <div key={item.key} className="space-y-1">
                     <div
                         onClick={() => {
-                            if (hasChildren && (sidebarOpen || isMobile)) {
+                            if (hasChildren && !isCollapsedDesktop) {
                                 toggleSubmenu(item.key);
                             }
                         }}
+                        title={isCollapsedDesktop ? item.label : undefined}
                         className={`group relative flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-semibold transition-all duration-200 cursor-pointer ${
                             isActive
                                 ? 'bg-[#1E6CB6] text-white shadow-md shadow-blue-900/30 border-r-4 border-[#F97316]'
@@ -151,9 +261,9 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                         }`}
                     >
                         <Link
-                            href={hasChildren ? '#' : item.href}
+                            href={hasChildren && !isCollapsedDesktop ? '#' : item.href}
                             onClick={(e) => {
-                                if (hasChildren) {
+                                if (hasChildren && !isCollapsedDesktop) {
                                     e.preventDefault();
                                 } else if (isMobile) {
                                     setMobileOpen(false);
@@ -191,7 +301,7 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                     {(sidebarOpen || isMobile) && hasChildren && isOpen && (
                         <div className="pr-7 pl-2 py-1 space-y-1 border-r-2 border-[#1E3A5F]/80 mr-4">
                             {item.children.map((sub) => {
-                                const subActive = url === sub.href;
+                                const subActive = activeChild?.key === sub.key || normalizePath(url) === normalizePath(sub.href);
                                 return (
                                     <Link
                                         key={sub.key}
@@ -253,6 +363,13 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                             </div>
                         </div>
                     </Link>
+
+                    <div className="hidden md:block mr-2">
+                        <HeaderNavButtons
+                            currentUrl={url}
+                            onOpenPalette={() => setPaletteOpen(true)}
+                        />
+                    </div>
                 </div>
 
                 {/* اختصارات الشريط العلوي + المستخدم */}
@@ -305,6 +422,7 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                     )}
 
                     <div className="flex items-center gap-3">
+                        {currentUser && <NotificationBell />}
                         <div className="flex items-center gap-2.5 pr-2">
                             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#0B1F3A] to-[#1E6CB6] flex items-center justify-center font-bold text-sm text-white shadow-2xs ring-2 ring-blue-100">
                                 {(currentUser?.name || 'م').substring(0, 2)}
@@ -360,7 +478,11 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                     )}
 
                     {/* قائمة الوحدات المفعّلة وقوائمها الفرعية */}
-                    <nav className="flex-1 overflow-y-auto p-2 space-y-1.5 sidebar-scroll">
+                    <nav
+                        ref={sidebarNavRef}
+                        onScroll={(e) => setSidebarScrollTop(e.currentTarget.scrollTop)}
+                        className="flex-1 overflow-y-auto p-2 space-y-1.5 sidebar-scroll"
+                    >
                         {renderNavItems(false)}
                     </nav>
 
@@ -427,10 +549,59 @@ export default function AppLayout({ children, title = 'نظام ERP المحاس
                 )}
 
                 {/* المحتوى الرئيسي Main Content Area */}
-                <main className="flex-1 overflow-y-auto bg-[#F1F5F9] p-4 sm:p-6 lg:p-8">
-                    {children}
+                <main ref={mainRef} className="flex-1 overflow-y-auto bg-[#F1F5F9] p-4 sm:p-6 lg:p-8">
+                    <RouteBreadcrumbBar
+                        menuItems={activeMenuItems}
+                        currentUrl={url}
+                        pageTitle={title}
+                        activeParent={activeParent}
+                        activeChild={activeChild}
+                    />
+                    {activeMessage && dismissedMsg !== activeMessage && (
+                        <div
+                            style={{
+                                marginBottom: '16px',
+                                padding: '12px 16px',
+                                borderRadius: '10px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '12px',
+                                fontSize: '14px',
+                                fontWeight: 700,
+                                background: isErrorMsg ? '#fef2f2' : '#ecfdf5',
+                                color: isErrorMsg ? '#b91c1c' : '#047857',
+                                border: isErrorMsg ? '1px solid #fecaca' : '1px solid #a7f3d0',
+                            }}
+                        >
+                            <span>{activeMessage}</span>
+                            <button
+                                type="button"
+                                onClick={() => setDismissedMsg(activeMessage)}
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    cursor: 'pointer',
+                                    color: 'inherit',
+                                    fontWeight: 800,
+                                    fontSize: '16px',
+                                }}
+                            >
+                                ×
+                            </button>
+                        </div>
+                    )}
+                    <div key={normalizePath(url)} className="erp-page-enter">
+                        {children}
+                    </div>
                 </main>
             </div>
+
+            <QuickRoutePalette
+                isOpen={paletteOpen}
+                onClose={() => setPaletteOpen(false)}
+                menuItems={activeMenuItems}
+            />
         </div>
     );
 }

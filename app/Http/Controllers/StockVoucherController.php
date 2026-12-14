@@ -139,7 +139,7 @@ class StockVoucherController extends Controller
 
         $attachmentPath = null;
         if ($request->hasFile('attachment')) {
-            $attachmentPath = $request->file('attachment')->store('vouchers', 'public');
+            $attachmentPath = $request->file('attachment')->store('inventory-attachments', 'local');
         }
 
         $voucher = DB::transaction(function () use ($request, $user, $branchId, $fiscalYear, $warehouse, $attachmentPath) {
@@ -422,7 +422,7 @@ class StockVoucherController extends Controller
 
         $attachmentPath = null;
         if ($request->hasFile('attachment')) {
-            $attachmentPath = $request->file('attachment')->store('vouchers', 'public');
+            $attachmentPath = $request->file('attachment')->store('inventory-attachments', 'local');
         }
 
         $voucher = DB::transaction(function () use ($request, $user, $branchId, $fiscalYear, $warehouse, $attachmentPath) {
@@ -643,23 +643,25 @@ class StockVoucherController extends Controller
             abort(403, 'مسار الملف غير صالح.');
         }
 
-        $disk    = \Illuminate\Support\Facades\Storage::disk('local');
-        $baseDir = 'inventory-attachments';
-        $realBase = realpath(storage_path("app/{$baseDir}"));
-        $storedPath = $voucher->attachment_path; // e.g. "inventory-attachments/uuid.pdf"
+        $storedPath = str_replace('\\', '/', ltrim($voucher->attachment_path, '/\\'));
+        $candidates = [
+            ['disk' => 'local',  'prefix' => 'inventory-attachments/'],
+            ['disk' => 'public', 'prefix' => 'vouchers/'],
+        ];
 
-        $absolutePath = $disk->path($storedPath);
-        $realPath     = realpath($absolutePath);
-
-        if (!$realPath || !str_starts_with($realPath, $realBase . DIRECTORY_SEPARATOR)) {
-            abort(403, 'مسار الملف غير صالح.');
+        foreach ($candidates as $candidate) {
+            if (! str_starts_with($storedPath, $candidate['prefix'])) {
+                continue;
+            }
+            $disk = \Illuminate\Support\Facades\Storage::disk($candidate['disk']);
+            $base = realpath($disk->path(rtrim($candidate['prefix'], '/')));
+            $realPath = realpath($disk->path($storedPath));
+            if ($base && $realPath && str_starts_with($realPath, $base . DIRECTORY_SEPARATOR) && $disk->exists($storedPath)) {
+                return response()->download($realPath, basename($storedPath));
+            }
         }
 
-        if (!$disk->exists($storedPath)) {
-            abort(404, 'الملف غير موجود على القرص.');
-        }
-
-        return response()->download($absolutePath, basename($storedPath));
+        abort(404, 'الملف غير موجود على القرص.');
     }
 
     private function getAllowedWarehouseIds(?object $user): array

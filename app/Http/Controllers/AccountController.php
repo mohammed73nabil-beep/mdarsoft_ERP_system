@@ -2,10 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\ClosedFiscalYearException;
+use App\Exceptions\MissingAccountException;
 use App\Http\Requests\StoreAccountRequest;
 use App\Http\Requests\UpdateAccountRequest;
 use App\Models\Account;
 use App\Models\Branch;
+use App\Models\FiscalYear;
+use App\Services\AccountingService;
 use App\Services\JournalService;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -22,6 +26,7 @@ class AccountController extends Controller
 {
     public function __construct(
         private readonly JournalService $journalService,
+        private readonly AccountingService $accountingService,
     ) {}
 
     public function index(Request $request): Response|StreamedResponse
@@ -44,8 +49,10 @@ class AccountController extends Controller
         // استخدام JournalService كمرجع محاسبي معتمد لحساب الأرصدة بدقة 4 منازل عشرية وعزل الفروع
         $directStats = $this->journalService->accountBalancesSummary($selectedBranchId);
 
+        $existingTables = $this->existingTables(['journal_lines', 'treasuries', 'bank_accounts', 'payment_methods', 'taxes', 'products']);
+
         // معرفة الحسابات المرتبطة بقيود (على مستوى المؤسسة لحماية التعديل والحذف)
-        $journalAccountCounts = Schema::hasTable('journal_lines')
+        $journalAccountCounts = isset($existingTables['journal_lines'])
             ? DB::table('journal_lines')
                 ->selectRaw('account_id, COUNT(*) as cnt')
                 ->groupBy('account_id')
@@ -53,7 +60,7 @@ class AccountController extends Controller
                 ->all()
             : [];
 
-        $linkedAccountIds = $this->collectOperationalAccountIds();
+        $linkedAccountIds = $this->collectOperationalAccountIds($existingTables);
 
         // بناء الشجرة الخماسية كاملة في الذاكرة دون استعلامات متكررة (Zero N+1)
         $groupedByParent = $accounts->groupBy(fn (Account $acc) => $acc->parent_id ? (int) $acc->parent_id : 0);
@@ -128,6 +135,8 @@ class AccountController extends Controller
                     'name_ar'                   => $account->name_ar ?: $account->name,
                     'name_en'                   => $account->name_en,
                     'type'                      => $account->type,
+                    'sub_account_type'          => $account->sub_account_type,
+                    'account_detail'            => $account->account_detail,
                     'nature'                    => $account->nature,
                     'level'                     => (int) $account->level,
                     'is_header'                 => $isSummary,
@@ -206,6 +215,8 @@ class AccountController extends Controller
                 'name_ar'                   => $account->name_ar ?: $account->name,
                 'name_en'                   => $account->name_en,
                 'type'                      => $account->type,
+                'sub_account_type'          => $account->sub_account_type,
+                'account_detail'            => $account->account_detail,
                 'nature'                    => $account->nature,
                 'level'                     => (int) $account->level,
                 'is_header'                 => $isSummary,
@@ -244,8 +255,6 @@ class AccountController extends Controller
             'active_count'   => $flatAccounts->where('is_active', true)->count(),
         ];
 
-        $canMutate = (bool) ($user && ($user->can('accounts.view') || $user->can('accounting.view')));
-
         return Inertia::render('Accounts/Index', [
             'accountsTree' => $accountsTree,
             'flatAccounts' => $flatAccounts,
@@ -263,10 +272,10 @@ class AccountController extends Controller
                 ? route('accounting.ledger', [], false)
                 : null,
             'can'          => [
-                'create'            => $canMutate,
-                'edit'              => $canMutate,
-                'delete'            => $canMutate,
-                'toggle_active'     => $canMutate,
+                'create'            => (bool) ($user && $user->can('accounts.create')),
+                'edit'              => (bool) ($user && $user->can('accounts.edit')),
+                'delete'            => (bool) ($user && $user->can('accounts.delete')),
+                'toggle_active'     => (bool) ($user && $user->can('accounts.edit')),
                 'view_all_branches' => $canViewAllBranches,
             ],
         ]);
@@ -275,7 +284,7 @@ class AccountController extends Controller
     public function store(StoreAccountRequest $request): RedirectResponse
     {
         abort_unless(
-            $request->user()?->can('accounts.view') || $request->user()?->can('accounting.view'),
+            $request->user()?->can('accounts.create'),
             403,
             'غير مصرح لك بإضافة حساب.'
         );
@@ -300,9 +309,49 @@ class AccountController extends Controller
         $validated['level'] = $level;
         $validated['is_active'] = $validated['is_active'] ?? true;
 
+        $openingBalance = round((float) ($validated['opening_balance'] ?? 0), 4);
+        $openingBalanceType = $validated['opening_balance_type'] ?? $validated['nature'];
+        $asOfDate = $validated['as_of_date'] ?? now()->toDateString();
+        $requestedBranchId = isset($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+        unset($validated['opening_balance'], $validated['opening_balance_type'], $validated['as_of_date'], $validated['branch_id']);
+
         try {
-            DB::transaction(fn () => Account::create($validated));
-        } catch (DomainException $e) {
+            DB::transaction(function () use ($validated, $openingBalance, $openingBalanceType, $asOfDate, $requestedBranchId, $request) {
+                $account = Account::create($validated);
+
+                if ($openingBalance > 0) {
+                    $user = $request->user();
+                    $canViewAllBranches = (bool) ($user && $user->can('branches.view_all'));
+                    $branchId = $canViewAllBranches && $requestedBranchId
+                        ? $requestedBranchId
+                        : ($user?->branch_id ? (int) $user->branch_id : (int) Branch::query()->where('is_active', true)->orderBy('id')->value('id'));
+
+                    if (!$branchId) {
+                        throw new DomainException('يجب تحديد الفرع لتسجيل الرصيد الافتتاحي.');
+                    }
+
+                    $fiscalYear = FiscalYear::query()
+                        ->where('start_date', '<=', $asOfDate)
+                        ->where('end_date', '>=', $asOfDate)
+                        ->orderByDesc('id')
+                        ->first()
+                        ?? FiscalYear::query()->where('status', 'open')->orderByDesc('id')->first();
+
+                    if (!$fiscalYear || $fiscalYear->isClosed()) {
+                        throw new ClosedFiscalYearException();
+                    }
+
+                    $this->accountingService->postAccountOpeningBalance(
+                        account: $account,
+                        amount: $openingBalance,
+                        balanceType: $openingBalanceType,
+                        branchId: $branchId,
+                        fiscalYearId: $fiscalYear->id,
+                        date: $asOfDate,
+                    );
+                }
+            });
+        } catch (ClosedFiscalYearException|MissingAccountException|DomainException $e) {
             return redirect()->back()->withErrors(['error' => $e->getMessage()]);
         }
 
@@ -312,7 +361,7 @@ class AccountController extends Controller
     public function update(UpdateAccountRequest $request, Account $account): RedirectResponse
     {
         abort_unless(
-            $request->user()?->can('accounts.view') || $request->user()?->can('accounting.view'),
+            $request->user()?->can('accounts.edit'),
             403,
             'غير مصرح لك بتعديل حساب.'
         );
@@ -348,7 +397,7 @@ class AccountController extends Controller
     public function toggleActive(Request $request, Account $account): RedirectResponse
     {
         abort_unless(
-            $request->user()?->can('accounts.view') || $request->user()?->can('accounting.view'),
+            $request->user()?->can('accounts.edit'),
             403,
             'غير مصرح لك بتغيير حالة الحساب.'
         );
@@ -367,7 +416,7 @@ class AccountController extends Controller
     public function destroy(Account $account): RedirectResponse
     {
         abort_unless(
-            request()->user()?->can('accounts.view') || request()->user()?->can('accounting.view'),
+            request()->user()?->can('accounts.delete'),
             403,
             'غير مصرح لك بحذف حساب.'
         );
@@ -383,18 +432,36 @@ class AccountController extends Controller
         return redirect()->back()->with('success', 'تم حذف الحساب المحاسبي بنجاح.');
     }
 
-    private function collectOperationalAccountIds(): array
+    /**
+     * Batch-check table existence in a single query to avoid repeated information_schema queries.
+     *
+     * @param  array<int, string>  $tables
+     * @return array<string, int|string>
+     */
+    private function existingTables(array $tables): array
     {
+        return DB::table('information_schema.tables')
+            ->whereRaw('table_schema = schema()')
+            ->whereIn('table_name', $tables)
+            ->pluck('table_name')
+            ->flip()
+            ->all();
+    }
+
+    private function collectOperationalAccountIds(?array $existingTables = null): array
+    {
+        $existingTables ??= $this->existingTables(['treasuries', 'bank_accounts', 'payment_methods', 'taxes', 'products']);
+
         $ids = [];
         foreach (['treasuries', 'bank_accounts', 'payment_methods', 'taxes'] as $table) {
-            if (Schema::hasTable($table)) {
+            if (isset($existingTables[$table])) {
                 foreach (DB::table($table)->whereNotNull('account_id')->pluck('account_id') as $accId) {
                     $ids[(int) $accId] = true;
                 }
             }
         }
 
-        if (Schema::hasTable('products')) {
+        if (isset($existingTables['products'])) {
             $prodRows = DB::table('products')
                 ->where(fn ($q) => $q
                     ->whereNotNull('income_account_id')
@@ -503,6 +570,146 @@ class AccountController extends Controller
             fclose($handle);
         }, $filename, [
             'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    public function collectedInvoices(Request $request): Response|StreamedResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user?->can('accounts.collected_invoices.view') || $user?->can('accounts.view'),
+            403,
+            'غير مصرح لك بعرض الفواتير المحصلة.'
+        );
+
+        $canViewAllBranches = (bool) ($user && $user->can('branches.view_all'));
+        $selectedBranchId = $canViewAllBranches
+            ? ($request->filled('branch_id') ? (int) $request->input('branch_id') : null)
+            : ($user?->branch_id ? (int) $user->branch_id : -1);
+
+        $baseQuery = \App\Models\SaleOrder::withoutGlobalScope(\App\Models\Scopes\BranchScope::class)
+            ->where('paid_amount', '>', 0)
+            ->whereNotIn('status', ['cancelled', 'draft']);
+
+        if ($selectedBranchId === -1) {
+            $baseQuery->whereRaw('1 = 0');
+        } elseif ($selectedBranchId !== null && $selectedBranchId > 0) {
+            $baseQuery->where('branch_id', $selectedBranchId);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim((string) $request->input('search'));
+            $baseQuery->where(function ($q) use ($search) {
+                $q->where('order_number', 'like', "%{$search}%")
+                  ->orWhereHas('contact', function ($cq) use ($search) {
+                      $cq->where('name', 'like', "%{$search}%")
+                         ->orWhere('phone', 'like', "%{$search}%");
+                  });
+            });
+        }
+
+        if ($request->filled('payment_status') && in_array($request->input('payment_status'), ['paid', 'partial'], true)) {
+            $baseQuery->where('payment_status', $request->input('payment_status'));
+        }
+
+        if ($request->filled('date_from')) {
+            $baseQuery->whereDate('date', '>=', $request->input('date_from'));
+        }
+        if ($request->filled('date_to')) {
+            $baseQuery->whereDate('date', '<=', $request->input('date_to'));
+        }
+
+        if ($request->query('export') === 'csv') {
+            $exportRows = (clone $baseQuery)
+                ->with(['contact:id,name', 'branch:id,name', 'payments.paymentMethod:id,name'])
+                ->orderByDesc('date')
+                ->orderByDesc('id')
+                ->get();
+
+            return response()->streamDownload(function () use ($exportRows) {
+                $handle = fopen('php://output', 'w');
+                fwrite($handle, "\xEF\xBB\xBF");
+                fputcsv($handle, ['رقم الفاتورة', 'التاريخ', 'العميل', 'الفرع', 'الإجمالي', 'المحصّل', 'المتبقي', 'حالة الدفع', 'طرق الدفع']);
+
+                foreach ($exportRows as $inv) {
+                    $total = round((float) $inv->total_amount, 2);
+                    $paid = round((float) $inv->paid_amount, 2);
+                    $rem = round(max(0, $total - $paid), 2);
+                    $methods = $inv->payments->pluck('paymentMethod.name')->filter()->unique()->implode('، ') ?: '—';
+                    fputcsv($handle, [
+                        $this->sanitizeCsvCell($inv->order_number),
+                        is_string($inv->date) ? $inv->date : $inv->date?->format('Y-m-d'),
+                        $this->sanitizeCsvCell($inv->contact?->name ?? 'عميل نقدي عام'),
+                        $this->sanitizeCsvCell($inv->branch?->name ?? '—'),
+                        number_format($total, 2, '.', ''),
+                        number_format($paid, 2, '.', ''),
+                        number_format($rem, 2, '.', ''),
+                        $inv->payment_status === 'paid' ? 'محصلة بالكامل' : 'محصلة جزئياً',
+                        $this->sanitizeCsvCell($methods),
+                    ]);
+                }
+
+                fclose($handle);
+            }, 'collected_invoices_' . now()->format('Y-m-d') . '.csv', [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+            ]);
+        }
+
+        $agg = (clone $baseQuery)
+            ->selectRaw('
+                COUNT(*) as invoices_count,
+                COALESCE(SUM(total_amount), 0) as sum_total,
+                COALESCE(SUM(paid_amount), 0) as sum_paid,
+                COALESCE(SUM(GREATEST(total_amount - paid_amount, 0)), 0) as sum_remaining
+            ')
+            ->first();
+
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $paginator = (clone $baseQuery)
+            ->with(['contact:id,name,phone', 'branch:id,name', 'payments.paymentMethod:id,name'])
+            ->orderByDesc('date')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString()
+            ->through(function ($inv) {
+                $total = round((float) $inv->total_amount, 2);
+                $paid = round((float) $inv->paid_amount, 2);
+                return [
+                    'id'               => $inv->id,
+                    'order_number'     => $inv->order_number,
+                    'date'             => is_string($inv->date) ? $inv->date : $inv->date?->format('Y-m-d'),
+                    'customer_name'    => $inv->contact?->name ?? 'عميل نقدي عام',
+                    'branch_name'      => $inv->branch?->name ?? '—',
+                    'total_amount'     => $total,
+                    'paid_amount'      => $paid,
+                    'remaining_amount' => round(max(0, $total - $paid), 2),
+                    'payment_status'   => $inv->payment_status,
+                    'payment_methods'  => $inv->payments->pluck('paymentMethod.name')->filter()->unique()->implode('، ') ?: '—',
+                ];
+            });
+
+        return Inertia::render('Accounts/CollectedInvoices', [
+            'invoices' => $paginator,
+            'summary'  => [
+                'invoices_count'   => (int) ($agg->invoices_count ?? 0),
+                'total_amount'     => round((float) ($agg->sum_total ?? 0), 2),
+                'paid_amount'      => round((float) ($agg->sum_paid ?? 0), 2),
+                'remaining_amount' => round((float) ($agg->sum_remaining ?? 0), 2),
+            ],
+            'branches' => $canViewAllBranches
+                ? Branch::query()->where('is_active', true)->orderBy('id')->get(['id', 'name'])
+                : [],
+            'filters'  => [
+                'search'         => (string) $request->input('search', ''),
+                'branch_id'      => $selectedBranchId && $selectedBranchId > 0 ? (string) $selectedBranchId : '',
+                'payment_status' => (string) $request->input('payment_status', ''),
+                'date_from'      => (string) $request->input('date_from', ''),
+                'date_to'        => (string) $request->input('date_to', ''),
+                'per_page'       => $perPage,
+            ],
+            'can'      => [
+                'view_all_branches' => $canViewAllBranches,
+            ],
         ]);
     }
 

@@ -11,7 +11,7 @@ class UpdateAccountRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return (bool) ($this->user()?->can('accounts.view') || $this->user()?->can('accounting.view'));
+        return (bool) $this->user()?->can('accounts.edit');
     }
 
     public function rules(): array
@@ -26,6 +26,8 @@ class UpdateAccountRequest extends FormRequest
             'name_ar' => ['nullable', 'string', 'max:191'],
             'name_en' => ['nullable', 'string', 'max:191'],
             'type' => ['required', Rule::in(['asset', 'liability', 'equity', 'revenue', 'expense'])],
+            'sub_account_type' => ['nullable', 'string', 'max:100'],
+            'account_detail' => ['nullable', 'string', 'max:100'],
             'nature' => ['nullable', Rule::in(['debit', 'credit'])],
             'parent_id' => ['nullable', 'exists:accounts,id'],
             'is_header' => ['nullable', 'boolean'],

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Head, Link, useForm, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import ModalShell from '@/Components/Sales/ModalShell';
+import SearchableSelect from '@/Components/SearchableSelect';
 import { formatCurrency } from '@/Components/Sales/formatCurrency';
 import {
     ShoppingCart,
@@ -251,17 +252,30 @@ export default function SaleCreate({
         const updatedLines = [...data.lines];
 
         if (product) {
-            let price = Number(product.selling_price || 0);
-            // Check selling price group
-            if (data.selling_price_group_id) {
-                const prices = product.price_group_prices || product.priceGroupPrices || [];
-                const found = prices.find(
-                    (p) => String(p.selling_price_group_id) === String(data.selling_price_group_id)
-                );
-                if (found && Number(found.price) > 0) {
-                    price = Number(found.price);
+            // Resolve price helper for product + variation + price group
+            const resolvePrice = (product, variationId, groupId) => {
+                let price = Number(product.selling_price || 0);
+                if (variationId && product.variations?.length > 0) {
+                    const v = product.variations.find((item) => String(item.id) === String(variationId));
+                    if (v && Number(v.selling_price) > 0) {
+                        price = Number(v.selling_price);
+                    }
                 }
-            }
+                if (groupId) {
+                    const prices = product.price_group_prices || product.priceGroupPrices || [];
+                    const found = prices.find(
+                        (p) => String(p.selling_price_group_id) === String(groupId) &&
+                               (!variationId || String(p.variation_id) === String(variationId))
+                    );
+                    if (found && Number(found.price) > 0) {
+                        price = Number(found.price);
+                    }
+                }
+                return price;
+            };
+
+            const defaultVariationId = product.variations?.length > 0 ? product.variations[0].id : '';
+            const price = resolvePrice(product, defaultVariationId, data.selling_price_group_id);
 
             const tax = taxes.find((t) => t.id === product.tax_id);
             const rate = tax ? Number(tax.rate) : 0;
@@ -273,7 +287,7 @@ export default function SaleCreate({
             updatedLines[index] = {
                 ...updatedLines[index],
                 product_id: product.id,
-                variation_id: '',
+                variation_id: defaultVariationId,
                 unit_id: product.unit_id || '',
                 unit_price: price,
                 original_price: price,
@@ -298,6 +312,54 @@ export default function SaleCreate({
                 serial_ids: [],
             };
         }
+
+        setData('lines', updatedLines);
+    };
+
+    // Handle variation selection on a line
+    const handleVariationChange = (index, variationId) => {
+        const updatedLines = [...data.lines];
+        const line = updatedLines[index];
+        const product = products.find((p) => p.id === Number(line.product_id));
+        if (!product) return;
+
+        let newPrice = Number(product.selling_price || 0);
+        if (variationId && product.variations?.length > 0) {
+            const v = product.variations.find((item) => String(item.id) === String(variationId));
+            if (v && Number(v.selling_price) > 0) {
+                newPrice = Number(v.selling_price);
+            }
+        }
+        if (data.selling_price_group_id) {
+            const prices = product.price_group_prices || product.priceGroupPrices || [];
+            const found = prices.find(
+                (p) => String(p.selling_price_group_id) === String(data.selling_price_group_id) &&
+                       (!variationId || String(p.variation_id) === String(variationId))
+            );
+            if (found && Number(found.price) > 0) {
+                newPrice = Number(found.price);
+            }
+        }
+
+        const qty = Number(line.quantity || 1);
+        let disc = Number(line.discount_value || 0);
+        if (line.discount_type === 'percentage') {
+            disc = (newPrice * qty * disc) / 100;
+        }
+        const subtotal = Math.max(0, newPrice * qty - disc);
+        const tax = taxes.find((t) => t.id === Number(line.tax_id));
+        const rate = tax ? Number(tax.rate) : 0;
+        const taxAmount = (subtotal * rate) / 100;
+
+        updatedLines[index] = {
+            ...line,
+            variation_id: variationId,
+            unit_price: newPrice,
+            original_price: newPrice,
+            discount_amount: disc,
+            tax_amount: taxAmount,
+            total_amount: subtotal + taxAmount,
+        };
 
         setData('lines', updatedLines);
     };
@@ -398,6 +460,14 @@ export default function SaleCreate({
                 }
             }
 
+            const defaultVariationId = product.variations?.length > 0 ? product.variations[0].id : '';
+            if (defaultVariationId) {
+                const v = product.variations.find((item) => String(item.id) === String(defaultVariationId));
+                if (v && Number(v.selling_price) > 0) {
+                    price = Number(v.selling_price);
+                }
+            }
+
             const tax = taxes.find((t) => t.id === product.tax_id);
             const rate = tax ? Number(tax.rate) : 0;
             const qty = 1;
@@ -408,7 +478,7 @@ export default function SaleCreate({
                 ...data.lines,
                 {
                     product_id: product.id,
-                    variation_id: '',
+                    variation_id: defaultVariationId,
                     unit_id: product.unit_id || '',
                     quantity: qty,
                     unit_price: price,
@@ -451,16 +521,21 @@ export default function SaleCreate({
     const grandTotal = Math.max(0, linesSubtotal - headerDiscount + shipping);
 
     // Multi-payment management
+    const selectablePaymentMethods = (paymentMethods || []).filter((m) => !['credit', 'check'].includes(m.type));
+    const branchTreasuries = (treasuries || []).filter((t) => !data.branch_id || String(t.branch_id) === String(data.branch_id));
+    const branchBankAccounts = (bankAccounts || []).filter((b) => !data.branch_id || String(b.branch_id) === String(data.branch_id));
+
     const addPaymentRow = () => {
         const currentPaid = (data.payments || []).reduce((acc, p) => acc + Number(p.amount || 0), 0);
         const remaining = Math.max(0, grandTotal - currentPaid);
+        const defaultMethod = selectablePaymentMethods[0];
         setData('payments', [
             ...(data.payments || []),
             {
                 amount: remaining,
-                payment_method_id: paymentMethods[0]?.id || '',
-                treasury_id: treasuries[0]?.id || '',
-                bank_account_id: bankAccounts[0]?.id || '',
+                payment_method_id: defaultMethod?.id || '',
+                treasury_id: defaultMethod?.type === 'cash' ? (branchTreasuries[0]?.id || '') : '',
+                bank_account_id: defaultMethod?.type === 'bank' ? (branchBankAccounts[0]?.id || '') : '',
                 reference: '',
                 notes: '',
             },
@@ -473,7 +548,22 @@ export default function SaleCreate({
 
     const updatePaymentRow = (index, field, value) => {
         const updated = [...(data.payments || [])];
-        updated[index][field] = value;
+        updated[index] = { ...updated[index], [field]: value };
+
+        if (field === 'payment_method_id') {
+            const method = selectablePaymentMethods.find((m) => String(m.id) === String(value));
+            if (method?.type === 'cash') {
+                updated[index].treasury_id = updated[index].treasury_id || branchTreasuries[0]?.id || '';
+                updated[index].bank_account_id = '';
+            } else if (method?.type === 'bank') {
+                updated[index].treasury_id = '';
+                updated[index].bank_account_id = updated[index].bank_account_id || branchBankAccounts[0]?.id || '';
+            } else {
+                updated[index].treasury_id = '';
+                updated[index].bank_account_id = '';
+            }
+        }
+
         setData('payments', updated);
     };
 
@@ -593,7 +683,18 @@ export default function SaleCreate({
                                 <label className="text-xs font-bold text-slate-800 mb-1.5 block">الفرع *</label>
                                 <select
                                     value={data.branch_id}
-                                    onChange={(e) => setData('branch_id', e.target.value)}
+                                    onChange={(e) => {
+                                        const newBranchId = e.target.value;
+                                        setData((prev) => ({
+                                            ...prev,
+                                            branch_id: newBranchId,
+                                            payments: (prev.payments || []).map((pmt) => ({
+                                                ...pmt,
+                                                treasury_id: '',
+                                                bank_account_id: '',
+                                            })),
+                                        }));
+                                    }}
                                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-semibold"
                                 >
                                     {branches.map((b) => (
@@ -634,18 +735,20 @@ export default function SaleCreate({
                                         </button>
                                     )}
                                 </div>
-                                <select
+                                <SearchableSelect
                                     value={data.contact_id}
-                                    onChange={(e) => setData('contact_id', e.target.value)}
-                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition"
-                                >
-                                    <option value="">عميل نقدي (بدون حساب آجل)</option>
-                                    {customerList.map((c) => (
-                                        <option key={c.id} value={c.id}>
-                                            {c.name} {c.phone ? `(${c.phone})` : ''}
-                                        </option>
-                                    ))}
-                                </select>
+                                    onChange={(val) => setData('contact_id', val)}
+                                    emptyOptionLabel="عميل نقدي (بدون حساب آجل)"
+                                    emptyOptionValue=""
+                                    placeholder="اختر العميل..."
+                                    searchPlaceholder="ابحث عن العميل بالاسم أو الجوال..."
+                                    options={customerList.map((c) => ({
+                                        value: c.id,
+                                        label: c.name,
+                                        subLabel: c.phone || '',
+                                        searchText: `${c.name} ${c.phone || ''} ${c.tax_number || ''}`,
+                                    }))}
+                                />
                                 {errors.contact_id && <p className="text-rose-600 text-xs mt-1 font-semibold">{errors.contact_id}</p>}
                             </div>
 
@@ -889,18 +992,34 @@ export default function SaleCreate({
                                                 <tr className="hover:bg-slate-50/60 transition">
                                                     <td className="px-2.5 py-2 text-center text-slate-400 font-mono">{idx + 1}</td>
                                                     <td className="px-3 py-2">
-                                                        <select
+                                                        <SearchableSelect
                                                             value={line.product_id}
-                                                            onChange={(e) => handleProductChange(idx, e.target.value)}
-                                                            className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800 font-semibold focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
-                                                        >
-                                                            <option value="">اختر المنتج...</option>
-                                                            {products.map((p) => (
-                                                                <option key={p.id} value={p.id}>
-                                                                    {p.name} {p.sku ? `(${p.sku})` : ''}
-                                                                </option>
-                                                            ))}
-                                                        </select>
+                                                            onChange={(val) => handleProductChange(idx, val)}
+                                                            placeholder="اختر المنتج..."
+                                                            searchPlaceholder="ابحث بالاسم أو SKU أو الباركود..."
+                                                            buttonClassName="rounded-lg px-2 py-1.5"
+                                                            options={products.map((p) => ({
+                                                                value: p.id,
+                                                                label: p.name,
+                                                                subLabel: [p.sku ? `SKU: ${p.sku}` : '', p.barcode ? `باركود: ${p.barcode}` : ''].filter(Boolean).join(' | '),
+                                                                searchText: `${p.name} ${p.sku || ''} ${p.barcode || ''}`,
+                                                            }))}
+                                                        />
+                                                        {selectedProduct?.variations?.length > 0 && (
+                                                            <select
+                                                                value={line.variation_id || ''}
+                                                                onChange={(e) => handleVariationChange(idx, e.target.value)}
+                                                                required
+                                                                className="mt-1 w-full bg-indigo-50/70 border border-indigo-200 rounded-lg px-2 py-1 text-[11px] text-indigo-900 font-semibold focus:bg-white focus:outline-none focus:border-[var(--color-action)]"
+                                                            >
+                                                                <option value="">اختر المتغير...</option>
+                                                                {selectedProduct.variations.map((v) => (
+                                                                    <option key={v.id} value={v.id}>
+                                                                        {v.name} {v.sku ? `(${v.sku})` : ''}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        )}
                                                         {line.price_changed && (
                                                             <span className="text-[10px] text-amber-700 font-bold block mt-0.5">
                                                                 السعر تغير عن الفاتورة المصدر
@@ -1095,7 +1214,9 @@ export default function SaleCreate({
                                     </div>
                                 ) : (
                                     <div className="space-y-2.5">
-                                        {data.payments.map((pmt, pIdx) => (
+                                        {data.payments.map((pmt, pIdx) => {
+                                            const selectedMethod = selectablePaymentMethods.find((m) => String(m.id) === String(pmt.payment_method_id));
+                                            return (
                                             <div key={pIdx} className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
                                                 <div className="flex items-center justify-between">
                                                     <span className="font-bold text-slate-700">دفعة #{pIdx + 1}</span>
@@ -1128,11 +1249,43 @@ export default function SaleCreate({
                                                             onChange={(e) => updatePaymentRow(pIdx, 'payment_method_id', e.target.value)}
                                                             className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-semibold text-xs text-slate-800"
                                                         >
-                                                            {paymentMethods.map((m) => (
+                                                            {selectablePaymentMethods.map((m) => (
                                                                 <option key={m.id} value={m.id}>{m.name}</option>
                                                             ))}
                                                         </select>
                                                     </div>
+
+                                                    {selectedMethod?.type === 'cash' && (
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">الخزينة</label>
+                                                            <select
+                                                                value={pmt.treasury_id || ''}
+                                                                onChange={(e) => updatePaymentRow(pIdx, 'treasury_id', e.target.value)}
+                                                                className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-semibold text-xs text-slate-800"
+                                                            >
+                                                                <option value="">الحساب الافتراضي للوسيلة</option>
+                                                                {branchTreasuries.map((t) => (
+                                                                    <option key={t.id} value={t.id}>{t.name}</option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+                                                    )}
+
+                                                    {selectedMethod?.type === 'bank' && (
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">الحساب البنكي</label>
+                                                            <select
+                                                                value={pmt.bank_account_id || ''}
+                                                                onChange={(e) => updatePaymentRow(pIdx, 'bank_account_id', e.target.value)}
+                                                                className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-semibold text-xs text-slate-800"
+                                                            >
+                                                                <option value="">الحساب الافتراضي للوسيلة</option>
+                                                                {branchBankAccounts.map((b) => (
+                                                                    <option key={b.id} value={b.id}>{b.bank_name} ({b.account_number})</option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+                                                    )}
 
                                                     <div>
                                                         <label className="text-[11px] font-bold text-slate-700 mb-1 block">المرجع</label>
@@ -1157,7 +1310,8 @@ export default function SaleCreate({
                                                     />
                                                 </div>
                                             </div>
-                                        ))}
+                                            );
+                                        })}
 
                                         <div className="flex justify-between items-center text-xs p-2 bg-emerald-50 rounded-lg border border-emerald-200 text-emerald-800 font-bold">
                                             <span>مجموع المدفوع: {formatCurrency(totalPaidAmount)}</span>
@@ -1222,7 +1376,7 @@ export default function SaleCreate({
                             <button
                                 type="submit"
                                 disabled={processing}
-                                className="w-full py-3 bg-[var(--color-action-orange)] hover:opacity-60 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2"
+                                className="w-full py-3 bg-[var(--color-action)] hover:opacity-90 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
                             >
                                 <Save className="w-4 h-4" />
                                 <span>

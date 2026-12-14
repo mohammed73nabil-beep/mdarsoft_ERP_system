@@ -11,7 +11,7 @@ class StoreAccountRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return (bool) ($this->user()?->can('accounts.view') || $this->user()?->can('accounting.view'));
+        return (bool) $this->user()?->can('accounts.create');
     }
 
     public function rules(): array
@@ -22,12 +22,18 @@ class StoreAccountRequest extends FormRequest
             'name_ar' => ['nullable', 'string', 'max:191'],
             'name_en' => ['nullable', 'string', 'max:191'],
             'type' => ['required', Rule::in(['asset', 'liability', 'equity', 'revenue', 'expense'])],
+            'sub_account_type' => ['nullable', 'string', 'max:100'],
+            'account_detail' => ['nullable', 'string', 'max:100'],
             'nature' => ['nullable', Rule::in(['debit', 'credit'])],
             'parent_id' => ['nullable', 'exists:accounts,id'],
             'is_header' => ['nullable', 'boolean'],
             'is_parent' => ['nullable', 'boolean'],
             'description' => ['nullable', 'string'],
             'is_active' => ['nullable', 'boolean'],
+            'opening_balance' => ['nullable', 'numeric', 'min:0'],
+            'opening_balance_type' => ['nullable', Rule::in(['debit', 'credit'])],
+            'as_of_date' => ['nullable', 'date'],
+            'branch_id' => ['nullable', 'exists:branches,id'],
         ];
     }
 
@@ -37,6 +43,15 @@ class StoreAccountRequest extends FormRequest
             // Must have either name or name_ar
             if (empty($this->name) && empty($this->name_ar)) {
                 $validator->errors()->add('name', 'اسم الحساب مطلوب.');
+            }
+
+            if ((float) ($this->input('opening_balance', 0)) > 0) {
+                if ($this->boolean('is_header') || $this->boolean('is_parent')) {
+                    $validator->errors()->add('opening_balance', 'لا يمكن تسجيل رصيد افتتاحي لحساب تجميعي.');
+                }
+                if ($this->has('is_active') && !$this->boolean('is_active')) {
+                    $validator->errors()->add('opening_balance', 'لا يمكن تسجيل رصيد افتتاحي لحساب غير نشط.');
+                }
             }
 
             // Prevent adding a child under an account that already has journal lines or exceeds 5 levels

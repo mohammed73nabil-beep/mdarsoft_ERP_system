@@ -30,6 +30,13 @@ export default function PurchaseShow({
 }) {
     const [showPaymentModal, setShowPaymentModal] = useState(false);
     const [showReceiveModal, setShowReceiveModal] = useState(false);
+    const [serialInputs, setSerialInputs] = useState({});
+    const [receiveError, setReceiveError] = useState('');
+    const [receiving, setReceiving] = useState(false);
+
+    const serialTrackedLines = (order.lines || []).filter(
+        (line) => line.product?.tracking_type === 'serial'
+    );
 
     const remainingDue = Math.max(0, Number(order.total_amount) - Number(order.paid_amount));
 
@@ -61,11 +68,102 @@ export default function PurchaseShow({
     };
 
     const handleReceiveOrder = () => {
-        if (confirm('هل أنت متأكد من استلام بضاعة أمر الشراء وتوريدها إلى المخزن؟')) {
-            router.post(`/purchases/${order.id}/receive`, {}, {
-                onSuccess: () => setShowReceiveModal(false),
-            });
+        if (serialTrackedLines.length === 0) {
+            if (confirm('هل أنت متأكد من استلام بضاعة أمر الشراء وتوريدها إلى المخزن؟')) {
+                router.post(`/purchases/${order.id}/receive`, {}, {
+                    onSuccess: () => setShowReceiveModal(false),
+                });
+            }
+            return;
         }
+
+        const initial = {};
+        serialTrackedLines.forEach((line) => {
+            const count = Math.max(1, parseInt(line.quantity, 10) || 1);
+            initial[line.id] = Array.from({ length: count }, () => ({
+                serial_number: '',
+                imei1: '',
+                imei2: '',
+            }));
+        });
+        setSerialInputs(initial);
+        setReceiveError('');
+        setShowReceiveModal(true);
+    };
+
+    const updateSerialField = (lineId, idx, field, value) => {
+        setSerialInputs((prev) => ({
+            ...prev,
+            [lineId]: (prev[lineId] || []).map((row, i) =>
+                i === idx ? { ...row, [field]: value } : row
+            ),
+        }));
+    };
+
+    const handleSerialKeyDown = (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const inputs = Array.from(document.querySelectorAll('[data-serial-input="true"]'));
+        const currentIndex = inputs.indexOf(e.currentTarget);
+        if (currentIndex >= 0 && currentIndex < inputs.length - 1) {
+            inputs[currentIndex + 1].focus();
+        }
+    };
+
+    const handleSerialReceiveSubmit = (e) => {
+        e.preventDefault();
+        setReceiveError('');
+
+        const seenSerials = new Set();
+        const seenImei1 = new Set();
+        const receiveData = {};
+
+        for (const line of serialTrackedLines) {
+            const rows = serialInputs[line.id] || [];
+            const cleaned = [];
+            for (let i = 0; i < rows.length; i++) {
+                const sn = (rows[i].serial_number || '').trim();
+                const imei1 = (rows[i].imei1 || '').trim();
+                const imei2 = (rows[i].imei2 || '').trim();
+
+                if (!sn) {
+                    setReceiveError(`يرجى إدخال الرقم التسلسلي رقم ${i + 1} للصنف "${line.product?.name || line.id}".`);
+                    return;
+                }
+                if (seenSerials.has(sn)) {
+                    setReceiveError(`الرقم التسلسلي (${sn}) مكرر. يجب أن يكون كل رقم تسلسلي فريداً.`);
+                    return;
+                }
+                seenSerials.add(sn);
+
+                if (imei1) {
+                    if (seenImei1.has(imei1)) {
+                        setReceiveError(`رقم IMEI1 (${imei1}) مكرر.`);
+                        return;
+                    }
+                    seenImei1.add(imei1);
+                }
+
+                cleaned.push({
+                    serial_number: sn,
+                    imei1: imei1 || null,
+                    imei2: imei2 || null,
+                });
+            }
+            receiveData[line.id] = { serials: cleaned };
+        }
+
+        router.post(`/purchases/${order.id}/receive`, { receive_data: receiveData }, {
+            onStart: () => setReceiving(true),
+            onFinish: () => setReceiving(false),
+            onSuccess: () => setShowReceiveModal(false),
+            onError: (errors) => {
+                const firstErr = Object.values(errors || {})[0];
+                setReceiveError(
+                    Array.isArray(firstErr) ? firstErr[0] : (firstErr || 'تعذر استلام أمر الشراء، يرجى مراجعة البيانات.')
+                );
+            },
+        });
     };
 
     const formatCurrency = (val) => {
@@ -469,6 +567,114 @@ export default function PurchaseShow({
                                         className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition shadow-xs cursor-pointer"
                                     >
                                         {paymentForm.processing ? 'جارٍ الحفظ...' : 'حفظ السداد'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                )}
+
+                {/* Modal: Receive Serials */}
+                {showReceiveModal && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 print:hidden" dir="rtl">
+                        <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
+                            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+                                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                    <Barcode className="w-5 h-5 text-emerald-600" />
+                                    مسح وإدخال الأرقام التسلسلية للاستلام — {order.order_number}
+                                </h3>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowReceiveModal(false)}
+                                    className="text-slate-400 hover:text-slate-600 transition p-1 cursor-pointer"
+                                >
+                                    <X className="w-5 h-5" />
+                                </button>
+                            </div>
+
+                            <form onSubmit={handleSerialReceiveSubmit} className="flex flex-col overflow-hidden">
+                                <div className="p-5 space-y-5 overflow-y-auto text-sm">
+                                    {receiveError && (
+                                        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-sm font-medium flex items-center gap-2">
+                                            <AlertCircle className="w-4 h-4 shrink-0" />
+                                            <span>{receiveError}</span>
+                                        </div>
+                                    )}
+
+                                    {serialTrackedLines.map((line) => (
+                                        <div key={line.id} className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/40">
+                                            <div className="px-4 py-3 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between">
+                                                <div className="font-bold text-slate-900 text-sm">
+                                                    {line.product?.name || 'صنف'}
+                                                    {line.product?.sku && (
+                                                        <span className="mr-2 font-mono text-xs text-slate-500">({line.product.sku})</span>
+                                                    )}
+                                                </div>
+                                                <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold">
+                                                    الكمية المطلوبة: {parseInt(line.quantity, 10) || 0}
+                                                </span>
+                                            </div>
+
+                                            <div className="p-3 space-y-2.5">
+                                                {(serialInputs[line.id] || []).map((row, idx) => (
+                                                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white p-2.5 rounded-xl border border-slate-200">
+                                                        <div className="sm:col-span-1 text-center font-mono font-bold text-slate-500 text-sm">
+                                                            #{idx + 1}
+                                                        </div>
+                                                        <div className="sm:col-span-5">
+                                                            <input
+                                                                type="text"
+                                                                dir="ltr"
+                                                                data-serial-input="true"
+                                                                value={row.serial_number}
+                                                                onChange={(e) => updateSerialField(line.id, idx, 'serial_number', e.target.value)}
+                                                                onKeyDown={handleSerialKeyDown}
+                                                                placeholder="الرقم التسلسلي (Serial) *"
+                                                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                                                                required
+                                                            />
+                                                        </div>
+                                                        <div className="sm:col-span-3">
+                                                            <input
+                                                                type="text"
+                                                                dir="ltr"
+                                                                value={row.imei1}
+                                                                onChange={(e) => updateSerialField(line.id, idx, 'imei1', e.target.value)}
+                                                                placeholder="IMEI 1 (اختياري)"
+                                                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                                                            />
+                                                        </div>
+                                                        <div className="sm:col-span-3">
+                                                            <input
+                                                                type="text"
+                                                                dir="ltr"
+                                                                value={row.imei2}
+                                                                onChange={(e) => updateSerialField(line.id, idx, 'imei2', e.target.value)}
+                                                                placeholder="IMEI 2 (اختياري)"
+                                                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowReceiveModal(false)}
+                                        className="px-4 py-2 text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition cursor-pointer"
+                                    >
+                                        إلغاء
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={receiving}
+                                        className="px-5 py-2 text-sm bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition shadow-xs disabled:opacity-50 cursor-pointer"
+                                    >
+                                        {receiving ? 'جارٍ الاستلام...' : 'تأكيد الاستلام والتوريد'}
                                     </button>
                                 </div>
                             </form>

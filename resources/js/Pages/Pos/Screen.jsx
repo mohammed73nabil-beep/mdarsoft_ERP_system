@@ -121,14 +121,22 @@ export default function PosScreen({
     // -------------------------------------------------------------------------
     const [selectedCategory, setSelectedCategory] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
+    const [hideOutOfStock, setHideOutOfStock] = useState(false);
+    const [showShiftMenu, setShowShiftMenu] = useState(false);
+    const [showExtraOptions, setShowExtraOptions] = useState(false);
     const [customerList, setCustomerList] = useState(customers);
     const [selectedCustomer, setSelectedCustomer] = useState(null); // null = walk-in cash customer
+    const [isCustomerSearchOpen, setIsCustomerSearchOpen] = useState(false);
+    const [customerSearchQuery, setCustomerSearchQuery] = useState('');
+    const [customerSearchResults, setCustomerSearchResults] = useState(customers);
+    const [isSearchingCustomers, setIsSearchingCustomers] = useState(false);
     const [representativeId, setRepresentativeId] = useState('');
     const [shippingCompanyId, setShippingCompanyId] = useState('');
     const [sellingPriceGroupId, setSellingPriceGroupId] = useState('');
     const [shippingAmount, setShippingAmount] = useState(0);
 
     const [cart, setCart] = useState([]);
+    const [variationSelectorProduct, setVariationSelectorProduct] = useState(null);
     const [headerDiscountType, setHeaderDiscountType] = useState('none'); // 'none' | 'fixed' | 'percentage'
     const [headerDiscountValue, setHeaderDiscountValue] = useState(0);
 
@@ -255,11 +263,36 @@ export default function PosScreen({
         }
     };
 
+    // Debounced Customer Live Search (300ms)
+    useEffect(() => {
+        if (!isCustomerSearchOpen) return;
+        const q = customerSearchQuery.trim().toLowerCase();
+        if (!q) {
+            setCustomerSearchResults(customerList);
+            setIsSearchingCustomers(false);
+            return;
+        }
+        setIsSearchingCustomers(true);
+        const timer = setTimeout(() => {
+            const matched = customerList.filter(c =>
+                (c.name && c.name.toLowerCase().includes(q)) ||
+                (c.phone && c.phone.toLowerCase().includes(q)) ||
+                (c.code && String(c.code).toLowerCase().includes(q))
+            );
+            setCustomerSearchResults(matched);
+            setIsSearchingCustomers(false);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [customerSearchQuery, customerList, isCustomerSearchOpen]);
+
     // -------------------------------------------------------------------------
     // Products Filtering & Catalog
     // -------------------------------------------------------------------------
     const filteredProducts = useMemo(() => {
         return products.filter(p => {
+            if (hideOutOfStock && (Number(p.stock_balance) || 0) <= 0) {
+                return false;
+            }
             const matchesCategory = selectedCategory === 'all' || String(p.category_id) === String(selectedCategory);
             const query = searchQuery.trim().toLowerCase();
             const matchesQuery = !query ||
@@ -273,16 +306,26 @@ export default function PosScreen({
                 ));
             return matchesCategory && matchesQuery;
         });
-    }, [products, selectedCategory, searchQuery]);
+    }, [products, selectedCategory, searchQuery, hideOutOfStock]);
 
     // -------------------------------------------------------------------------
     // Cart Actions
     // -------------------------------------------------------------------------
-    const addToCart = (product, specificSerial = null) => {
-        const isSerial = product.tracking_type === 'serial';
-        const availableStock = Number(product.stock_balance) || 0;
+    const addToCart = (product, specificSerial = null, selectedVariation = null) => {
+        if (product.type === 'variable' && !selectedVariation) {
+            setVariationSelectorProduct(product);
+            return;
+        }
 
-        const existingIndex = cart.findIndex(item => item.product.id === product.id);
+        const isSerial = product.tracking_type === 'serial';
+        const availableStock = selectedVariation
+            ? (Number(selectedVariation.stock_balance) || 0)
+            : (Number(product.stock_balance) || 0);
+
+        const variationId = selectedVariation ? selectedVariation.id : null;
+        const existingIndex = cart.findIndex(
+            item => item.product.id === product.id && (item.variation_id || null) === variationId
+        );
 
         if (existingIndex > -1) {
             const currentItem = cart[existingIndex];
@@ -317,19 +360,26 @@ export default function PosScreen({
                 setCart(updatedCart);
             }
         } else {
-            if (availableStock <= 0 && isSerial) {
-                alert('هذا المنتج غير متوفر حالياً في مستودع نقطة البيع.');
+            if (availableStock <= 0 && (isSerial || selectedVariation)) {
+                alert(selectedVariation
+                    ? 'هذه النسخة غير متوفرة حالياً في مستودع نقطة البيع.'
+                    : 'هذا المنتج غير متوفر حالياً في مستودع نقطة البيع.');
                 return;
             }
 
             const initialSerials = specificSerial ? [specificSerial.id] : [];
             const taxRate = product.tax ? Number(product.tax.rate) : 0;
             const taxType = product.tax_type ?? 'exclusive'; // exclusive|inclusive
+            const effectivePrice = selectedVariation
+                ? (Number(selectedVariation.selling_price ?? product.selling_price) || 0)
+                : (Number(product.selling_price) || 0);
 
             setCart([...cart, {
                 product,
+                variation_id: variationId,
+                variation_name: selectedVariation ? selectedVariation.name : null,
                 quantity: 1,
-                unitPrice: Number(product.selling_price) || 0,
+                unitPrice: effectivePrice,
                 minPrice: Number(product.min_selling_price) || 0,
                 discountType: 'none',
                 discountValue: 0,
@@ -666,6 +716,7 @@ export default function PosScreen({
                     : 0;
                 return {
                     product_id: item.product.id,
+                    variation_id: item.variation_id || null,
                     quantity: item.quantity,
                     unit_price: item.unitPrice,
                     discount_type: item.discountType === 'none' ? null : item.discountType,
@@ -719,22 +770,23 @@ export default function PosScreen({
     };
 
     const handleCheckout = () => {
-        const creditSplit = paymentSplits.find(s => {
+        const paidSplits = paymentSplits.filter(s => {
             const m = paymentMethods.find(pm => String(pm.id) === String(s.payment_method_id));
-            return m?.type === 'credit';
+            return m && !['credit', 'check'].includes(m.type) && Number(s.amount) > 0;
         });
 
-        if (creditSplit && Number(creditSplit.amount) > 0 && !selectedCustomer) {
-            setCheckoutError('البيع الآجل يتطلب تحديد عميل مسجل في النظام.');
+        const hasPartialCredit = splitDifference > 0.05;
+        if (hasPartialCredit && !selectedCustomer) {
+            setCheckoutError('البيع الآجل أو السداد الجزئي يتطلب تحديد عميل مسجل في النظام.');
             return;
         }
 
-        if (Math.abs(splitDifference) > 0.05) {
-            setCheckoutError(`مجموع الدفعات (${totalPaidInSplits.toFixed(2)}) لا يطابق إجمالي الفاتورة (${grandTotal.toFixed(2)}).`);
+        if (splitDifference < -0.05) {
+            setCheckoutError(`مجموع الدفعات (${totalPaidInSplits.toFixed(2)}) يتجاوز إجمالي الفاتورة (${grandTotal.toFixed(2)}).`);
             return;
         }
 
-        executeCheckoutWithSplits(paymentSplits, !!creditSplit);
+        executeCheckoutWithSplits(paidSplits, hasPartialCredit);
     };
 
     // -------------------------------------------------------------------------
@@ -754,6 +806,7 @@ export default function PosScreen({
                 notes: posNotes || 'مسودة من نقطة البيع',
                 cart_items: cart.map(item => ({
                     product_id: item.product.id,
+                    variation_id: item.variation_id || null,
                     quantity: item.quantity,
                     unit_price: item.unitPrice,
                     discount_amount: item.discountType === 'percentage'
@@ -797,6 +850,7 @@ export default function PosScreen({
                 notes: posNotes || 'عرض سعر من نقطة البيع',
                 cart_items: cart.map(item => ({
                     product_id: item.product.id,
+                    variation_id: item.variation_id || null,
                     quantity: item.quantity,
                     unit_price: item.unitPrice,
                     discount_amount: item.discountType === 'percentage'
@@ -841,6 +895,7 @@ export default function PosScreen({
                 notes: posNotes || 'فاتورة معلقة من نقطة البيع',
                 cart_items: cart.map(item => ({
                     product_id: item.product.id,
+                    variation_id: item.variation_id || null,
                     quantity: item.quantity,
                     unit_price: item.unitPrice,
                     discount_amount: item.discountType === 'percentage'
@@ -888,7 +943,8 @@ export default function PosScreen({
             alert('البيع الآجل يتطلب تحديد عميل مسجل في النظام.');
             return;
         }
-        openPaymentModal('credit');
+        if (!validateSerialsBeforeCheckout()) return;
+        executeCheckoutWithSplits([], true);
     };
 
     // 6. كاش (Cash)
@@ -1357,258 +1413,200 @@ export default function PosScreen({
     // RENDER: 2. Active POS Terminal Screen (High Speed Cashier Interface)
     // =========================================================================
     return (
-        <div style={{
-            display: 'flex', flexDirection: 'column', height: '100vh',
-            background: '#f1f5f9', fontFamily: 'inherit', direction: 'rtl',
-            overflow: 'hidden',
-        }}>
+        <div className="flex flex-col h-screen bg-slate-50 text-slate-800 overflow-hidden" dir="rtl">
             <Head title={`نقطة البيع — جلسة ${openSession.session_number}`} />
 
             {/* ------------------------------------------------------------- */}
-            {/* Top Bar: Reference Screen 5 Quick Actions Bar                  */}
+            {/* Top Bar: Clean Modern SaaS Header (h-14)                      */}
             {/* ------------------------------------------------------------- */}
-            <header style={{
-                background: '#0f172a', color: '#fff',
-                padding: '8px 16px', display: 'flex', alignItems: 'center',
-                justifyContent: 'space-between', zIndex: 10,
-                boxShadow: '0 2px 10px rgba(0,0,0,0.15)',
-            }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{
-                        display: 'flex', alignItems: 'center', gap: '6px',
-                        background: '#1e293b', padding: '6px 12px', borderRadius: '8px',
-                    }}>
-                        <Monitor size={17} color="#38bdf8" />
-                        <span style={{ fontWeight: 700, fontSize: '14px' }}>
+            <header className="h-14 bg-slate-900 text-white px-4 flex items-center justify-between border-b border-slate-800 shrink-0 z-20">
+                {/* Right: Session Info */}
+                <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700/70">
+                        <Monitor size={16} className="text-indigo-400" />
+                        <span className="font-bold text-sm tracking-tight">
                             جلسة: {openSession.session_number}
                         </span>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#94a3b8' }}>
-                        <span><strong>الفرع:</strong> {openSession.branch?.name}</span>
-                        <span>•</span>
-                        <span><strong>المستودع:</strong> {openSession.warehouse?.name}</span>
-                        <span>•</span>
-                        <span><strong>الخزينة:</strong> {openSession.treasury?.name}</span>
+                    <div className="hidden md:flex items-center gap-2 text-xs text-slate-400">
+                        <span><strong className="text-slate-300 font-semibold">الفرع:</strong> {openSession.branch?.name}</span>
+                        <span className="text-slate-600">•</span>
+                        <span><strong className="text-slate-300 font-semibold">المستودع:</strong> {openSession.warehouse?.name}</span>
+                        <span className="text-slate-600">•</span>
+                        <span><strong className="text-slate-300 font-semibold">الخزينة:</strong> {openSession.treasury?.name}</span>
                     </div>
                 </div>
 
-                {/* Top Action Icons */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    {/* 1. استرجاع (Return) */}
-                    <Link
-                        href="/sales/returns"
-                        title="مرتجع المبيعات"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #334155',
-                            color: '#f87171', padding: '6px 10px', borderRadius: '8px',
-                            textDecoration: 'none', fontSize: '12px', fontWeight: 600,
-                        }}
-                    >
-                        <RotateCcw size={14} />
-                        استرجاع
-                    </Link>
-
-                    {/* 2. شاشة كاملة (Fullscreen) */}
+                {/* Left: Primary Quick Actions + Shift Dropdown + Close */}
+                <div className="flex items-center gap-2">
                     <button
-                        onClick={toggleFullscreen}
-                        title="شاشة كاملة"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #334155',
-                            color: '#e2e8f0', padding: '6px 10px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
-                        }}
-                    >
-                        <Maximize2 size={14} />
-                        كامل الشاشة
-                    </button>
-
-                    {/* 3. حاسبة (Calculator) */}
-                    <button
-                        onClick={() => setIsCalculatorOpen(true)}
-                        title="آلة حاسبة سريعة"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #334155',
-                            color: '#fbbf24', padding: '6px 10px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
-                        }}
-                    >
-                        <Calculator size={14} />
-                        حاسبة
-                    </button>
-
-                    {/* 4. مصروفات (Expenses) */}
-                    <button
-                        onClick={() => alert('جدول المصروفات غير مفعل حالياً في قاعدة البيانات (مؤجل بقرار).')}
-                        title="المصروفات"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #334155',
-                            color: '#94a3b8', padding: '6px 10px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 600, opacity: 0.8,
-                        }}
-                    >
-                        <DollarSign size={14} />
-                        المصروفات
-                    </button>
-
-                    {/* 5. تفاصيل الوردية (Shift Details Modal) */}
-                    <button
-                        onClick={() => setIsShiftSummaryModalOpen(true)}
-                        title="تفاصيل الوردية (الشاشة 1)"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #38bdf8',
-                            color: '#38bdf8', padding: '6px 10px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
-                        }}
-                    >
-                        <FileText size={14} />
-                        تفاصيل الوردية
-                    </button>
-
-                    {/* 6. العمليات الأخيرة (Recent Sales) */}
-                    <button
-                        onClick={handleOpenRecentSales}
-                        title="العمليات الأخيرة"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #334155',
-                            color: '#a78bfa', padding: '6px 10px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
-                        }}
-                    >
-                        <History size={14} />
-                        العمليات الأخيرة
-                    </button>
-
-                    {/* 7. الفواتير المعلقة (Held Drafts with count badge) */}
-                    <button
-                        onClick={handleOpenHeldDrafts}
-                        title="الفواتير المعلقة"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: heldCount > 0 ? '#451a03' : '#1e293b',
-                            border: '1px solid', borderColor: heldCount > 0 ? '#f59e0b' : '#334155',
-                            color: heldCount > 0 ? '#fbbf24' : '#94a3b8',
-                            padding: '6px 10px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 700,
-                        }}
-                    >
-                        <PauseCircle size={14} />
-                        معلقة ({heldCount})
-                    </button>
-
-                    {/* 8. فاتورة جديدة (F9) */}
-                    <button
+                        type="button"
                         onClick={resetCart}
                         title="فاتورة جديدة / مسح السلة (F9)"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #334155',
-                            color: '#e2e8f0', padding: '6px 10px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 600,
-                        }}
+                        className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer"
                     >
                         <RotateCcw size={14} />
-                        جديدة (F9)
+                        <span>فاتورة جديدة (F9)</span>
                     </button>
 
-                    {/* 9. فواتير POS */}
-                    <Link
-                        href="/sales/pos-list"
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#1e293b', border: '1px solid #334155',
-                            color: '#e2e8f0', padding: '6px 10px', borderRadius: '8px',
-                            textDecoration: 'none', fontSize: '12px', fontWeight: 600,
-                        }}
-                    >
-                        <Clock size={14} />
-                        السجل
-                    </Link>
-
-                    {/* 10. إغلاق الجلسة */}
                     <button
+                        type="button"
+                        onClick={handleOpenHeldDrafts}
+                        title="الفواتير المعلقة"
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                            heldCount > 0
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                                : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        }`}
+                    >
+                        <PauseCircle size={14} />
+                        <span>معلقة ({heldCount})</span>
+                    </button>
+
+                    {/* Shift Options Dropdown */}
+                    <div className="relative">
+                        <button
+                            type="button"
+                            onClick={() => setShowShiftMenu(prev => !prev)}
+                            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer"
+                        >
+                            <span>خيارات الوردية</span>
+                            <span className="text-[10px] opacity-75">▾</span>
+                        </button>
+
+                        {showShiftMenu && (
+                            <>
+                                <div className="fixed inset-0 z-20" onClick={() => setShowShiftMenu(false)} />
+                                <div className="absolute left-0 mt-1.5 w-48 bg-white text-slate-700 rounded-xl shadow-lg border border-slate-200 py-1.5 z-30 text-xs font-semibold">
+                                    <Link
+                                        href="/sales/returns"
+                                        onClick={() => setShowShiftMenu(false)}
+                                        className="flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-rose-600 transition"
+                                    >
+                                        <RotateCcw size={14} />
+                                        <span>استرجاع</span>
+                                    </Link>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowShiftMenu(false); setIsCalculatorOpen(true); }}
+                                        className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition text-right cursor-pointer"
+                                    >
+                                        <Calculator size={14} className="text-amber-500" />
+                                        <span>حاسبة</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowShiftMenu(false); alert('جدول المصروفات غير مفعل حالياً في قاعدة البيانات (مؤجل بقرار).'); }}
+                                        className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition text-right cursor-pointer"
+                                    >
+                                        <DollarSign size={14} className="text-slate-500" />
+                                        <span>المصروفات</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowShiftMenu(false); setIsShiftSummaryModalOpen(true); }}
+                                        className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition text-right cursor-pointer"
+                                    >
+                                        <FileText size={14} className="text-indigo-600" />
+                                        <span>تفاصيل الوردية</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowShiftMenu(false); handleOpenRecentSales(); }}
+                                        className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition text-right cursor-pointer"
+                                    >
+                                        <History size={14} className="text-violet-600" />
+                                        <span>العمليات الأخيرة</span>
+                                    </button>
+                                    <Link
+                                        href="/sales/pos-list"
+                                        onClick={() => setShowShiftMenu(false)}
+                                        className="flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition"
+                                    >
+                                        <Clock size={14} className="text-slate-500" />
+                                        <span>السجل</span>
+                                    </Link>
+                                    <div className="my-1 border-t border-slate-100" />
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowShiftMenu(false); toggleFullscreen(); }}
+                                        className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition text-right cursor-pointer"
+                                    >
+                                        <Maximize2 size={14} className="text-slate-500" />
+                                        <span>كامل الشاشة</span>
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+
+                    <button
+                        type="button"
                         onClick={() => setIsCloseSessionModalOpen(true)}
-                        style={{
-                            display: 'flex', alignItems: 'center', gap: '5px',
-                            background: '#ef4444', border: 'none',
-                            color: '#fff', padding: '6px 12px', borderRadius: '8px',
-                            cursor: 'pointer', fontSize: '12px', fontWeight: 700,
-                        }}
+                        className="flex items-center gap-1.5 bg-rose-600/15 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-500/30 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
                     >
                         <PowerOff size={14} />
-                        إغلاق الجلسة
+                        <span>إغلاق الجلسة</span>
                     </button>
                 </div>
             </header>
 
             {/* ------------------------------------------------------------- */}
-            {/* Main Terminal Workspace (2 Columns)                           */}
+            {/* Main Terminal Workspace (68% Products / 32% Cart)             */}
             {/* ------------------------------------------------------------- */}
-            <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+            <div className="flex flex-1 overflow-hidden">
 
                 {/* ========================================================= */}
-                {/* Right Side: Search, Categories & Products Grid            */}
+                {/* Right Side: Search, Categories & Products Grid (68%)      */}
                 {/* ========================================================= */}
-                <div style={{
-                    flex: 1, display: 'flex', flexDirection: 'column',
-                    padding: '14px', overflow: 'hidden', borderLeft: '1px solid #e2e8f0',
-                }}>
-                    {/* Barcode & Search Bar */}
-                    <form onSubmit={handleBarcodeSubmit} style={{ marginBottom: '10px' }}>
-                        <div style={{ position: 'relative', display: 'flex', gap: '8px' }}>
-                            <div style={{ position: 'relative', flex: 1 }}>
+                <div className="w-[68%] flex flex-col p-4 overflow-hidden border-l border-slate-200 bg-slate-50">
+                    {/* Barcode & Search Bar + Hide Out of Stock Toggle */}
+                    <form onSubmit={handleBarcodeSubmit} className="mb-3">
+                        <div className="flex items-center gap-2">
+                            <div className="relative flex-1">
                                 <input
                                     ref={barcodeInputRef}
                                     type="text"
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
                                     placeholder="امسح الباركود، أو السيريال/IMEI، أو ابحث بالاسم والرمز... (F3)"
-                                    style={{
-                                        width: '100%', height: '42px', padding: '0 40px 0 14px',
-                                        borderRadius: '10px', border: '2px solid #cbd5e1',
-                                        fontSize: '13px', fontWeight: 500, background: '#fff',
-                                        boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
-                                        boxSizing: 'border-box', outline: 'none',
-                                    }}
+                                    className="w-full h-11 pr-10 pl-4 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 placeholder:text-slate-400 shadow-xs focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 transition"
                                 />
-                                <Search size={18} color="#94a3b8" style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                                <Search size={18} className="text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                             </div>
                             <button
                                 type="submit"
-                                style={{
-                                    height: '42px', padding: '0 20px', borderRadius: '10px', background: '#0f172a',
-                                    color: '#fff', border: 'none', fontWeight: 700, fontSize: '13px',
-                                    cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px',
-                                    boxShadow: '0 2px 4px rgba(15,23,42,0.15)',
-                                }}
+                                className="h-11 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0"
                             >
                                 <Plus size={16} />
-                                إضافة
+                                <span>إضافة</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setHideOutOfStock(prev => !prev)}
+                                className={`h-11 px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-2 transition cursor-pointer shrink-0 ${
+                                    hideOutOfStock
+                                        ? 'bg-slate-800 border-slate-800 text-white'
+                                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                                }`}
+                            >
+                                <span className={`w-2 h-2 rounded-full ${hideOutOfStock ? 'bg-emerald-400' : 'bg-slate-300'}`} />
+                                <span>إخفاء المنتجات المنتهية</span>
                             </button>
                         </div>
                     </form>
 
-                    {/* Categories Filter Tabs */}
-                    <div style={{
-                        display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '8px',
-                        marginBottom: '10px', scrollbarWidth: 'thin',
-                    }}>
+                    {/* Categories Filter Pills */}
+                    <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-3">
                         <button
                             type="button"
                             onClick={() => setSelectedCategory('all')}
-                            style={{
-                                padding: '6px 14px', borderRadius: '8px', border: 'none',
-                                background: selectedCategory === 'all' ? '#0f172a' : '#fff',
-                                color: selectedCategory === 'all' ? '#fff' : '#475569',
-                                fontSize: '13px', fontWeight: 700, cursor: 'pointer',
-                                whiteSpace: 'nowrap', boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-                            }}
+                            className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer border ${
+                                selectedCategory === 'all'
+                                    ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                            }`}
                         >
                             الكل ({products.length})
                         </button>
@@ -1617,25 +1615,19 @@ export default function PosScreen({
                                 key={cat.id}
                                 type="button"
                                 onClick={() => setSelectedCategory(cat.id)}
-                                style={{
-                                    padding: '6px 14px', borderRadius: '8px', border: 'none',
-                                    background: selectedCategory === cat.id ? '#0f172a' : '#fff',
-                                    color: selectedCategory === cat.id ? '#fff' : '#475569',
-                                    fontSize: '13px', fontWeight: 600, cursor: 'pointer',
-                                    whiteSpace: 'nowrap', boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-                                }}
+                                className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer border ${
+                                    selectedCategory === cat.id
+                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
+                                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                                }`}
                             >
                                 {cat.name}
                             </button>
                         ))}
                     </div>
 
-                    {/* Products Grid */}
-                    <div style={{
-                        flex: 1, overflowY: 'auto', display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
-                        gap: '10px', alignContent: 'start',
-                    }}>
+                    {/* Products Grid (4 columns) */}
+                    <div className="flex-1 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 content-start pl-1">
                         {filteredProducts.map(p => {
                             const isSerial = p.tracking_type === 'serial';
                             const availableStock = Number(p.stock_balance) || 0;
@@ -1647,202 +1639,256 @@ export default function PosScreen({
                                 <div
                                     key={p.id}
                                     onClick={() => !isOutOfStock && addToCart(p)}
-                                    style={{
-                                        background: '#fff', borderRadius: '12px', padding: '12px',
-                                        border: inCartQty > 0 ? '2px solid #4f46e5' : '1px solid #e2e8f0',
-                                        display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-                                        cursor: isOutOfStock ? 'not-allowed' : 'pointer',
-                                        opacity: isOutOfStock ? 0.6 : 1,
-                                        position: 'relative', minHeight: '120px',
-                                        boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
-                                        transition: 'all 0.15s ease',
-                                    }}
+                                    className={`relative bg-white rounded-xl p-3.5 border border-slate-200 flex flex-col justify-between min-h-[126px] transition-all shadow-xs ${
+                                        isOutOfStock
+                                            ? 'opacity-60 cursor-not-allowed bg-slate-50/70'
+                                            : 'cursor-pointer hover:border-indigo-300 hover:shadow-sm'
+                                    } ${inCartQty > 0 ? 'ring-2 ring-indigo-600 border-indigo-600' : ''}`}
                                 >
                                     {inCartQty > 0 && (
-                                        <div style={{
-                                            position: 'absolute', top: '8px', left: '8px',
-                                            background: '#4f46e5', color: '#fff', borderRadius: '20px',
-                                            padding: '2px 8px', fontSize: '11px', fontWeight: 800,
-                                        }}>
-                                            {inCartQty} في السلة
-                                        </div>
+                                        <span className="absolute top-2.5 left-2.5 bg-indigo-600 text-white rounded-full px-2 py-0.5 text-[11px] font-bold shadow-xs">
+                                            {inCartQty}
+                                        </span>
                                     )}
 
                                     <div>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '4px' }}>
+                                        <div className="flex items-center gap-1.5 mb-1.5">
                                             {isSerial && (
-                                                <span style={{
-                                                    fontSize: '10px', background: '#e0e7ff', color: '#4338ca',
-                                                    padding: '1px 5px', borderRadius: '4px', fontWeight: 700,
-                                                }}>
+                                                <span className="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold">
                                                     سيريال
                                                 </span>
                                             )}
-                                            <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                                                {p.sku || p.barcode || ''}
+                                            <span className="text-[11px] text-slate-400 font-mono truncate">
+                                                {p.sku || p.barcode || '—'}
                                             </span>
                                         </div>
 
-                                        <h3 style={{
-                                            margin: 0, fontSize: '13px', fontWeight: 700, color: '#1e293b',
-                                            lineHeight: 1.3,
-                                        }}>
+                                        <h3 className="text-sm font-bold text-slate-800 leading-snug line-clamp-2">
                                             {p.name}
                                         </h3>
                                     </div>
 
-                                    <div style={{ marginTop: '8px' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                                            <span style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                                                {Number(p.selling_price).toFixed(2)}
-                                                <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b', marginRight: '3px' }}>ر.س</span>
-                                            </span>
-                                            <span style={{
-                                                fontSize: '11px', fontWeight: 600,
-                                                color: isOutOfStock ? '#ef4444' : availableStock <= 3 ? '#f59e0b' : '#10b981',
-                                            }}>
-                                                {isOutOfStock ? 'نفد' : `${availableStock} متاح`}
-                                            </span>
-                                        </div>
+                                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-baseline justify-between">
+                                        <span className="text-base font-extrabold text-slate-900 font-mono">
+                                            {Number(p.selling_price).toFixed(2)}
+                                            <span className="text-[11px] font-semibold text-slate-500 mr-1 font-sans">ر.س</span>
+                                        </span>
+                                        <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                            isOutOfStock
+                                                ? 'bg-slate-100 text-slate-500'
+                                                : availableStock <= 3
+                                                ? 'bg-amber-50 text-amber-700'
+                                                : 'bg-emerald-50 text-emerald-700'
+                                        }`}>
+                                            {isOutOfStock ? 'نفد' : `${availableStock} متاح`}
+                                        </span>
                                     </div>
                                 </div>
                             );
                         })}
 
                         {filteredProducts.length === 0 && (
-                            <div style={{
-                                gridColumn: '1 / -1', padding: '48px 16px', textAlign: 'center',
-                                color: '#94a3b8', background: '#fff', borderRadius: '16px',
-                            }}>
-                                <AlertCircle size={32} style={{ margin: '0 auto 8px', display: 'block' }} />
-                                <p style={{ fontSize: '14px', fontWeight: 600 }}>لا توجد منتجات مطابقة للبحث أو التصنيف</p>
+                            <div className="col-span-full py-12 px-4 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
+                                <AlertCircle size={32} className="mx-auto mb-2 text-slate-300" />
+                                <p className="text-sm font-semibold">لا توجد منتجات مطابقة للبحث أو التصنيف</p>
                             </div>
                         )}
                     </div>
                 </div>
 
                 {/* ========================================================= */}
-                {/* Left Side: Live POS Cart & Settlement Panel               */}
+                {/* Left Side: Live POS Cart & Settlement Panel (32%)         */}
                 {/* ========================================================= */}
-                <div style={{
-                    width: '490px', background: '#fff', display: 'flex', flexDirection: 'column',
-                    boxShadow: '-4px 0 20px rgba(0,0,0,0.04)',
-                }}>
-                    {/* Header Fields: Customer, Representative, Shipping, Price Group */}
-                    <div style={{
-                        padding: '10px 14px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc',
-                        display: 'flex', flexDirection: 'column', gap: '8px',
-                    }}>
-                        {/* 1. Customer Row with Quick Add & Preview Buttons */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <div style={{ position: 'relative', flex: 1 }}>
-                                <select
-                                    value={selectedCustomer?.id || ''}
-                                    onChange={e => {
-                                        const c = customerList.find(item => String(item.id) === e.target.value);
-                                        setSelectedCustomer(c || null);
-                                    }}
-                                    style={{
-                                        width: '100%', height: '38px', padding: '0 10px', borderRadius: '8px',
-                                        border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 600,
-                                        background: '#fff', color: '#0f172a', outline: 'none',
-                                    }}
-                                >
-                                    <option value="">عميل نقدي عام (Walk-in Customer)</option>
-                                    {customerList.map(c => (
-                                        <option key={c.id} value={c.id}>
-                                            {c.name} {c.phone ? `(${c.phone})` : ''} {c.credit_limit ? `[سقف: ${Number(c.credit_limit).toFixed(2)}]` : ''}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+                <div className="w-[32%] min-w-[360px] bg-white flex flex-col border-r border-slate-200 shadow-xs">
+                    {/* Customer Live Search & Collapsible Extra Options */}
+                    <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
+                        {/* Customer Row */}
+                        <div className="relative">
+                            {!isCustomerSearchOpen ? (
+                                <div className="flex items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setIsCustomerSearchOpen(true);
+                                            setCustomerSearchQuery('');
+                                            setCustomerSearchResults(customerList);
+                                        }}
+                                        className="flex-1 h-10 px-3 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 flex items-center justify-between text-right transition cursor-pointer"
+                                    >
+                                        <span className="text-xs font-bold text-slate-800 truncate">
+                                            {selectedCustomer ? selectedCustomer.name : 'عميل نقدي عام - Walk-in Customer'}
+                                        </span>
+                                        <Search size={15} className="text-slate-400 shrink-0 mr-2" />
+                                    </button>
 
-                            {/* Quick Add Customer (+) */}
-                            {canCreateContact && (
-                                <button
-                                    type="button"
-                                    onClick={() => setShowQuickCustomerModal(true)}
-                                    title="إضافة عميل جديد سريع"
-                                    style={{
-                                        width: '38px', height: '38px', borderRadius: '8px', border: '1px solid #3b82f6',
-                                        background: '#2563eb', color: '#fff', cursor: 'pointer',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                                        boxShadow: '0 1px 3px rgba(37,99,235,0.2)',
-                                    }}
-                                >
-                                    <Plus size={18} />
-                                </button>
-                            )}
+                                    {selectedCustomer && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedCustomer(null)}
+                                            title="إعادة تعيين إلى عميل نقدي عام"
+                                            className="w-10 h-10 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-slate-500 flex items-center justify-center transition cursor-pointer shrink-0"
+                                        >
+                                            <X size={16} />
+                                        </button>
+                                    )}
 
-                            {/* Customer Preview (👁️) */}
-                            {selectedCustomer && (
-                                <button
-                                    type="button"
-                                    onClick={() => setShowCustomerPreview(true)}
-                                    title="فحص ومعاينة تفاصيل ورصيد العميل"
-                                    style={{
-                                        width: '38px', height: '38px', borderRadius: '8px', border: '1px solid #93c5fd',
-                                        background: '#eff6ff', color: '#1d4ed8', cursor: 'pointer',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                                    }}
-                                >
-                                    <Eye size={18} />
-                                </button>
+                                    {selectedCustomer && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowCustomerPreview(true)}
+                                            title="فحص ومعاينة تفاصيل ورصيد العميل"
+                                            className="w-10 h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center transition cursor-pointer shrink-0"
+                                        >
+                                            <Eye size={16} />
+                                        </button>
+                                    )}
+
+                                    {canCreateContact && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowQuickCustomerModal(true)}
+                                            title="إضافة عميل جديد سريع"
+                                            className="w-10 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shadow-xs transition cursor-pointer shrink-0"
+                                        >
+                                            <Plus size={18} />
+                                        </button>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="relative">
+                                    <div className="flex items-center gap-1.5">
+                                        <div className="relative flex-1">
+                                            <input
+                                                type="text"
+                                                autoFocus
+                                                value={customerSearchQuery}
+                                                onChange={e => setCustomerSearchQuery(e.target.value)}
+                                                placeholder="ابحث بالاسم، رقم الجوال، أو الرمز..."
+                                                className="w-full h-10 pr-9 pl-8 rounded-xl border border-indigo-500 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                                            />
+                                            <Search size={15} className="text-indigo-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                            {isSearchingCustomers ? (
+                                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsCustomerSearchOpen(false)}
+                                                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                                                >
+                                                    <X size={15} />
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Live Search Dropdown */}
+                                    <div className="absolute right-0 left-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto z-30 divide-y divide-slate-100">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSelectedCustomer(null);
+                                                setIsCustomerSearchOpen(false);
+                                            }}
+                                            className="w-full px-3.5 py-2.5 text-right hover:bg-slate-50 flex items-center justify-between text-xs font-bold text-slate-700 cursor-pointer"
+                                        >
+                                            <span>عميل نقدي عام - Walk-in Customer</span>
+                                            <span className="text-[10px] text-slate-400">افتراضي</span>
+                                        </button>
+
+                                        {customerSearchResults.map(c => (
+                                            <button
+                                                key={c.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelectedCustomer(c);
+                                                    setIsCustomerSearchOpen(false);
+                                                }}
+                                                className="w-full px-3.5 py-2.5 text-right hover:bg-indigo-50/60 flex items-center justify-between transition cursor-pointer"
+                                            >
+                                                <div>
+                                                    <div className="text-xs font-bold text-slate-800">{c.name}</div>
+                                                    {c.phone && <div className="text-[11px] text-slate-500 font-mono">{c.phone}</div>}
+                                                </div>
+                                                {(c.balance !== undefined || c.credit_limit) && (
+                                                    <span className="text-[11px] font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
+                                                        {c.balance !== undefined ? `${Number(c.balance).toFixed(2)} ر.س` : `سقف: ${Number(c.credit_limit).toFixed(2)}`}
+                                                    </span>
+                                                )}
+                                            </button>
+                                        ))}
+
+                                        {!isSearchingCustomers && customerSearchResults.length === 0 && customerSearchQuery.trim() !== '' && (
+                                            <div className="p-3 text-center space-y-2">
+                                                <p className="text-xs text-slate-500">لا توجد نتائج مطابقة</p>
+                                                {canCreateContact && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setQuickCustomerForm(prev => ({ ...prev, name: customerSearchQuery.trim() }));
+                                                            setIsCustomerSearchOpen(false);
+                                                            setShowQuickCustomerModal(true);
+                                                        }}
+                                                        className="w-full py-2 px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition cursor-pointer"
+                                                    >
+                                                        + إضافة عميل جديد بهذا الاسم ({customerSearchQuery.trim()})
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
                             )}
                         </div>
 
-                        {/* 2. Sub-Row: Representative, Shipping Company, Price Group */}
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
-                            <div>
-                                <select
-                                    value={representativeId}
-                                    onChange={e => setRepresentativeId(e.target.value)}
-                                    style={{
-                                        width: '100%', height: '32px', padding: '0 6px', borderRadius: '6px',
-                                        border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 600,
-                                        background: '#fff', color: '#334155', outline: 'none',
-                                    }}
-                                >
-                                    <option value="">المندوب (اختياري)</option>
-                                    {representatives.map(rep => (
-                                        <option key={rep.id} value={rep.id}>{rep.name}</option>
-                                    ))}
-                                </select>
-                            </div>
+                        {/* Collapsible Extra Options */}
+                        <div>
+                            <button
+                                type="button"
+                                onClick={() => setShowExtraOptions(prev => !prev)}
+                                className="w-full flex items-center justify-between text-xs font-semibold text-slate-600 hover:text-slate-900 py-1 px-1 transition cursor-pointer"
+                            >
+                                <span>خيارات إضافية ▾</span>
+                                <span className="text-[11px] text-slate-400">
+                                    {showExtraOptions ? 'إخفاء' : 'المندوب، الشحن، مجموعة السعر'}
+                                </span>
+                            </button>
 
-                            <div>
-                                <select
-                                    value={shippingCompanyId}
-                                    onChange={e => setShippingCompanyId(e.target.value)}
-                                    style={{
-                                        width: '100%', height: '32px', padding: '0 6px', borderRadius: '6px',
-                                        border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 600,
-                                        background: '#fff', color: '#334155', outline: 'none',
-                                    }}
-                                >
-                                    <option value="">شركة الشحن (اختياري)</option>
-                                    {shippingCompanies.map(sc => (
-                                        <option key={sc.id} value={sc.id}>{sc.name}</option>
-                                    ))}
-                                </select>
-                            </div>
+                            {showExtraOptions && (
+                                <div className="grid grid-cols-3 gap-1.5 mt-1.5 pt-1.5 border-t border-slate-200/70">
+                                    <select
+                                        value={representativeId}
+                                        onChange={e => setRepresentativeId(e.target.value)}
+                                        className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
+                                    >
+                                        <option value="">المندوب (اختياري)</option>
+                                        {representatives.map(rep => (
+                                            <option key={rep.id} value={rep.id}>{rep.name}</option>
+                                        ))}
+                                    </select>
 
-                            <div>
-                                <select
-                                    value={sellingPriceGroupId}
-                                    onChange={e => setSellingPriceGroupId(e.target.value)}
-                                    style={{
-                                        width: '100%', height: '32px', padding: '0 6px', borderRadius: '6px',
-                                        border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 600,
-                                        background: '#fff', color: '#334155', outline: 'none',
-                                    }}
-                                >
-                                    <option value="">مجموعة السعر (افتراضي)</option>
-                                    {sellingPriceGroups.map(spg => (
-                                        <option key={spg.id} value={spg.id}>{spg.name}</option>
-                                    ))}
-                                </select>
-                            </div>
+                                    <select
+                                        value={shippingCompanyId}
+                                        onChange={e => setShippingCompanyId(e.target.value)}
+                                        className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
+                                    >
+                                        <option value="">شركة الشحن</option>
+                                        {shippingCompanies.map(sc => (
+                                            <option key={sc.id} value={sc.id}>{sc.name}</option>
+                                        ))}
+                                    </select>
+
+                                    <select
+                                        value={sellingPriceGroupId}
+                                        onChange={e => setSellingPriceGroupId(e.target.value)}
+                                        className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
+                                    >
+                                        <option value="">مجموعة السعر</option>
+                                        {sellingPriceGroups.map(spg => (
+                                            <option key={spg.id} value={spg.id}>{spg.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
                         </div>
                     </div>
 
@@ -3128,6 +3174,59 @@ export default function PosScreen({
                         <button type="button" onClick={() => handleCalcDigit('.')} className="p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">.</button>
                     </div>
                 </div>
+            </ModalShell>
+
+            <ModalShell
+                open={Boolean(variationSelectorProduct)}
+                onClose={() => setVariationSelectorProduct(null)}
+                title={variationSelectorProduct ? `اختر النسخة: ${variationSelectorProduct.name}` : 'اختر النسخة'}
+                maxWidth="max-w-lg"
+            >
+                {variationSelectorProduct && (
+                    <div className="space-y-3">
+                        {(!variationSelectorProduct.variations || variationSelectorProduct.variations.length === 0) ? (
+                            <p className="text-sm text-slate-600 text-center py-6">
+                                لا توجد نسخ متاحة لهذا المنتج المتغير.
+                            </p>
+                        ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {variationSelectorProduct.variations.map((variation) => {
+                                    const stock = Number(variation.stock_balance) || 0;
+                                    const outOfStock = stock <= 0;
+                                    const price = Number(variation.selling_price ?? variationSelectorProduct.selling_price) || 0;
+                                    return (
+                                        <button
+                                            key={variation.id}
+                                            type="button"
+                                            disabled={outOfStock}
+                                            onClick={() => {
+                                                const prod = variationSelectorProduct;
+                                                setVariationSelectorProduct(null);
+                                                addToCart(prod, null, variation);
+                                            }}
+                                            className={`text-right p-3 rounded-xl border transition ${
+                                                outOfStock
+                                                    ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-50 pointer-events-none'
+                                                    : 'bg-white border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/40 cursor-pointer'
+                                            }`}
+                                        >
+                                            <div className="font-bold text-sm text-slate-900">{variation.name}</div>
+                                            {variation.sku && (
+                                                <div className="text-xs text-slate-500 mt-0.5">SKU: {variation.sku}</div>
+                                            )}
+                                            <div className="flex items-center justify-between mt-2 text-xs font-bold">
+                                                <span className="text-indigo-700">{price.toFixed(2)} ر.س</span>
+                                                <span className={outOfStock ? 'text-rose-600' : 'text-emerald-700'}>
+                                                    {outOfStock ? 'نفد المخزون' : `المتاح: ${stock}`}
+                                                </span>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                )}
             </ModalShell>
         </div>
     );

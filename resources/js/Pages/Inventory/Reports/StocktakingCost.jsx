@@ -25,29 +25,43 @@ export default function StocktakingCost({ balances, filters, warehouses, categor
     const [columnVisibility, setColumnVisibility] = useState({
         index: true,
         warehouse: true,
+        barcode: false,
         sku: true,
+        item_no: false,
+        supplier_code: false,
         product_name: true,
         category: true,
         tracking_type: true,
         current_stock: true,
+        sold_qty: false,
+        transferred_qty: false,
+        adjusted_qty: false,
         unit_cost: true,
         total_cost: true,
         unit_sale_price: true,
         total_sale: true,
+        actions: true,
     });
 
     const columns = useMemo(() => [
         { key: 'index', label: '#', visible: columnVisibility.index, accessor: (_, idx) => idx + 1 },
         { key: 'warehouse', label: 'المخزن', visible: columnVisibility.warehouse, accessor: (b) => b.warehouse?.name || '—' },
+        { key: 'barcode', label: 'الباركود', visible: columnVisibility.barcode, accessor: (b) => b.barcode || '—' },
         { key: 'sku', label: 'رمز الصنف (SKU)', visible: columnVisibility.sku, accessor: (b) => b.product?.sku || '—' },
+        { key: 'item_no', label: 'رقم الصنف', visible: columnVisibility.item_no, accessor: (b) => b.product?.item_no || '—' },
+        { key: 'supplier_code', label: 'كود المورد', visible: columnVisibility.supplier_code, accessor: (b) => b.product?.supplier_product_code || '—' },
         { key: 'product_name', label: 'اسم المنتج', visible: columnVisibility.product_name, accessor: (b) => b.product?.name || '—' },
         { key: 'category', label: 'التصنيف', visible: columnVisibility.category, accessor: (b) => b.product?.category?.name || '—' },
         { key: 'tracking_type', label: 'نوع التتبع', visible: columnVisibility.tracking_type, accessor: (b) => b.product?.tracking_type === 'serial' ? 'سيريال' : 'كمية' },
         { key: 'current_stock', label: 'الرصيد المتاح', visible: columnVisibility.current_stock, accessor: (b) => b.current_stock },
+        { key: 'sold_qty', label: 'مجموع المباع', visible: columnVisibility.sold_qty, accessor: (b) => b.sold_quantity ?? 0 },
+        { key: 'transferred_qty', label: 'مجموع المحوّل', visible: columnVisibility.transferred_qty, accessor: (b) => b.transferred_quantity ?? 0 },
+        { key: 'adjusted_qty', label: 'مجموع المعدّل', visible: columnVisibility.adjusted_qty, accessor: (b) => b.adjusted_quantity ?? 0 },
         { key: 'unit_cost', label: 'متوسط التكلفة', visible: columnVisibility.unit_cost, accessor: (b) => `${Number(b.unit_cost || 0).toFixed(2)} SAR` },
         { key: 'total_cost', label: 'إجمالي تقييم التكلفة', visible: columnVisibility.total_cost, accessor: (b) => `${Number(b.total_cost || 0).toFixed(2)} SAR` },
         { key: 'unit_sale_price', label: 'سعر البيع للوحدة', visible: columnVisibility.unit_sale_price, accessor: (b) => `${Number(b.unit_sale_price || 0).toFixed(2)} SAR` },
         { key: 'total_sale', label: 'إجمالي القيمة البيعية', visible: columnVisibility.total_sale, accessor: (b) => `${Number(b.total_sale || 0).toFixed(2)} SAR` },
+        { key: 'actions', label: 'سجل المخزون', visible: columnVisibility.actions, accessor: () => '' },
     ], [columnVisibility]);
 
     const handleToggleColumn = (key) => {
@@ -259,15 +273,22 @@ export default function StocktakingCost({ balances, filters, warehouses, categor
                             <tr>
                                 {columnVisibility.index && <th className="py-2.5 px-3 w-12 text-center border-l border-white/20">#</th>}
                                 {columnVisibility.warehouse && <th className="py-2.5 px-3 border-l border-white/20">المخزن</th>}
+                                {columnVisibility.barcode && <th className="py-2.5 px-3 border-l border-white/20">الباركود</th>}
                                 {columnVisibility.sku && <th className="py-2.5 px-3 border-l border-white/20">رمز الصنف (SKU)</th>}
+                                {columnVisibility.item_no && <th className="py-2.5 px-3 border-l border-white/20">رقم الصنف</th>}
+                                {columnVisibility.supplier_code && <th className="py-2.5 px-3 border-l border-white/20">كود المورد</th>}
                                 {columnVisibility.product_name && <th className="py-2.5 px-3 border-l border-white/20">اسم المنتج</th>}
                                 {columnVisibility.category && <th className="py-2.5 px-3 border-l border-white/20">التصنيف</th>}
                                 {columnVisibility.tracking_type && <th className="py-2.5 px-3 text-center border-l border-white/20">نوع التتبع</th>}
                                 {columnVisibility.current_stock && <th className="py-2.5 px-3 text-center border-l border-white/20">الرصيد المتاح</th>}
+                                {columnVisibility.sold_qty && <th className="py-2.5 px-3 text-center border-l border-white/20">المباع</th>}
+                                {columnVisibility.transferred_qty && <th className="py-2.5 px-3 text-center border-l border-white/20">المحوّل</th>}
+                                {columnVisibility.adjusted_qty && <th className="py-2.5 px-3 text-center border-l border-white/20">المعدّل</th>}
                                 {columnVisibility.unit_cost && <th className="py-2.5 px-3 text-left border-l border-white/20">متوسط التكلفة</th>}
                                 {columnVisibility.total_cost && <th className="py-2.5 px-3 text-left border-l border-white/20">إجمالي التكلفة</th>}
                                 {columnVisibility.unit_sale_price && <th className="py-2.5 px-3 text-left border-l border-white/20">سعر البيع</th>}
-                                {columnVisibility.total_sale && <th className="py-2.5 px-3 text-left">إجمالي البيع</th>}
+                                {columnVisibility.total_sale && <th className="py-2.5 px-3 text-left border-l border-white/20">إجمالي البيع</th>}
+                                {columnVisibility.actions && <th className="py-2.5 px-3 text-center w-28">سجل المخزون</th>}
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-[#D5DEE8] text-[#172033]">
@@ -293,9 +314,24 @@ export default function StocktakingCost({ balances, filters, warehouses, categor
                                                 {b.warehouse?.name}
                                             </td>
                                         )}
+                                        {columnVisibility.barcode && (
+                                            <td className="p-3 font-mono tabular-nums text-xs text-[#475467]">
+                                                {b.barcode || '—'}
+                                            </td>
+                                        )}
                                         {columnVisibility.sku && (
                                             <td className="p-3 font-mono tabular-nums text-xs font-semibold text-[#2167B2]">
                                                 {b.product?.sku}
+                                            </td>
+                                        )}
+                                        {columnVisibility.item_no && (
+                                            <td className="p-3 font-mono tabular-nums text-xs text-[#475467]">
+                                                {b.product?.item_no || '—'}
+                                            </td>
+                                        )}
+                                        {columnVisibility.supplier_code && (
+                                            <td className="p-3 font-mono tabular-nums text-xs text-[#475467]">
+                                                {b.product?.supplier_product_code || '—'}
                                             </td>
                                         )}
                                         {columnVisibility.product_name && (
@@ -330,6 +366,21 @@ export default function StocktakingCost({ balances, filters, warehouses, categor
                                                 {b.current_stock}
                                             </td>
                                         )}
+                                        {columnVisibility.sold_qty && (
+                                            <td className="p-3 font-mono tabular-nums text-center text-[#475467]">
+                                                {b.sold_quantity ?? 0}
+                                            </td>
+                                        )}
+                                        {columnVisibility.transferred_qty && (
+                                            <td className="p-3 font-mono tabular-nums text-center text-[#475467]">
+                                                {b.transferred_quantity ?? 0}
+                                            </td>
+                                        )}
+                                        {columnVisibility.adjusted_qty && (
+                                            <td className="p-3 font-mono tabular-nums text-center text-[#475467]">
+                                                {b.adjusted_quantity ?? 0}
+                                            </td>
+                                        )}
                                         {columnVisibility.unit_cost && (
                                             <td className="p-3 font-mono tabular-nums text-left text-xs font-medium text-[#475467]">
                                                 {Number(b.unit_cost || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} SAR
@@ -348,6 +399,16 @@ export default function StocktakingCost({ balances, filters, warehouses, categor
                                         {columnVisibility.total_sale && (
                                             <td className="p-3 font-mono tabular-nums font-bold text-left text-purple-700">
                                                 {Number(b.total_sale || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} SAR
+                                            </td>
+                                        )}
+                                        {columnVisibility.actions && (
+                                            <td className="p-3 text-center">
+                                                <Link
+                                                    href={`/inventory/reports/product-ledger/${b.product_id}?warehouse_id=${b.warehouse_id}`}
+                                                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#EBF3FE] text-[#2167B2] hover:bg-[#2167B2] hover:text-white rounded text-xs font-bold transition"
+                                                >
+                                                    سجل المخزون
+                                                </Link>
                                             </td>
                                         )}
                                     </tr>

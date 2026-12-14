@@ -50,8 +50,9 @@ class StorePurchaseOrderRequest extends FormRequest
             'cost_center_id'       => ['nullable', 'exists:cost_centers,id'],
             'invoice_tax_amount'   => ['nullable', 'numeric', 'min:0'],
 
-            // ── وثيقة مرفقة (مسار يُحفظ بعد الرفع في الكونترولر) ──
+            // ── وثيقة مرفقة (ملف أو مسار يُحفظ بعد الرفع في الكونترولر) ──
             'document'             => ['nullable', 'string', 'max:500'],
+            'document_file'        => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120'],
 
             // ── دفعة فورية عند الحفظ ──
             'initial_payment'                    => ['nullable', 'array'],

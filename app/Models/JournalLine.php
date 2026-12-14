@@ -15,6 +15,7 @@ class JournalLine extends Model
     protected $fillable = [
         'journal_entry_id',
         'account_id',
+        'cost_center_id',
         'debit',
         'credit',
         'description',
@@ -45,6 +46,11 @@ class JournalLine extends Model
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class);
+    }
+
+    public function costCenter(): BelongsTo
+    {
+        return $this->belongsTo(CostCenter::class);
     }
 
     public function contact(): BelongsTo

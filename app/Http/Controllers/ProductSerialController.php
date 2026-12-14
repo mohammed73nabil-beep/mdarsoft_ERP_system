@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreSerialBatchRequest;
+use App\Models\FiscalYear;
 use App\Models\Product;
 use App\Models\ProductSerial;
 use App\Models\SerialEvent;
@@ -14,6 +15,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -165,34 +167,118 @@ class ProductSerialController extends Controller
     }
 
     /**
-     * Transition serial status using SerialStateMachine.
+     * Transition serial status using SerialStateMachine and keep stock_balances synchronized atomically (ADR-22 / ADR-23).
      */
     public function transition(Request $request, ProductSerial $serial): JsonResponse|RedirectResponse
     {
-        $request->validate([
-            'to_status' => ['required', 'string', 'in:in_stock,sold,returned,damaged,transferred,returned_to_supplier'],
-            'warehouse_id' => ['nullable', 'exists:warehouses,id'],
-            'notes' => ['nullable', 'string', 'max:500'],
+        $validated = $request->validate([
+            'to_status'    => ['required', 'string', 'in:in_stock,sold,returned,damaged,transferred,returned_to_supplier'],
+            'warehouse_id' => ['nullable', 'integer', 'exists:warehouses,id'],
+            'notes'        => ['nullable', 'string', 'max:500'],
         ]);
 
-        $toStatus = $request->input('to_status');
-        $context = [
-            'notes' => $request->input('notes'),
-            'to_warehouse_id' => $request->input('warehouse_id', $serial->warehouse_id),
-            'warehouse_id' => $request->input('warehouse_id', $serial->warehouse_id),
-        ];
-
-        // Permission check for accept return
-        if ($serial->status === 'returned' && $toStatus === 'in_stock') {
-            abort_unless($request->user()?->can('serials.accept_return'), 403, 'ليس لديك صلاحية قبول المرتجع بالمخزن.');
+        $user = $request->user();
+        $serialWarehouse = Warehouse::find($serial->warehouse_id);
+        if ($user && !$user->can('branches.view_all')) {
+            if (!$user->branch_id || !$serialWarehouse || (int) $serialWarehouse->branch_id !== (int) $user->branch_id) {
+                abort(403, 'غير مصرح لك بتعديل سيريال تابع لفرع آخر.');
+            }
+            if (!empty($validated['warehouse_id'])) {
+                $targetWh = Warehouse::find($validated['warehouse_id']);
+                if (!$targetWh || (int) $targetWh->branch_id !== (int) $user->branch_id) {
+                    abort(403, 'المستودع الوجهة غير تابع لفرعك.');
+                }
+            }
         }
 
-        $this->serialStateMachine->transition($serial, $toStatus, $context);
+        $toStatus = $validated['to_status'];
+
+        $updatedSerial = DB::transaction(function () use ($serial, $toStatus, $validated, $user) {
+            /** @var ProductSerial $lockedSerial */
+            $lockedSerial = ProductSerial::whereKey($serial->id)->lockForUpdate()->firstOrFail();
+            $fromStatus = $lockedSerial->status;
+            $fromWarehouseId = (int) $lockedSerial->warehouse_id;
+            $targetWarehouseId = (int) ($validated['warehouse_id'] ?? $fromWarehouseId);
+
+            if ($fromStatus === 'returned' && $toStatus === 'in_stock') {
+                abort_unless($user?->can('serials.accept_return'), 403, 'ليس لديك صلاحية قبول المرتجع بالمخزن.');
+            }
+
+            $enteringStock = ($fromStatus !== 'in_stock' && $toStatus === 'in_stock');
+            $leavingStock  = ($fromStatus === 'in_stock' && $toStatus !== 'in_stock');
+
+            $openFy = null;
+            if ($enteringStock || $leavingStock) {
+                $openFy = FiscalYear::where('status', 'open')->first();
+                if (!$openFy) {
+                    throw ValidationException::withMessages([
+                        'to_status' => 'لا توجد سنة مالية مفتوحة لتسجيل حركة المخزون المصاحبة لانتقال السيريال.',
+                    ]);
+                }
+            }
+
+            $context = [
+                'notes'           => $validated['notes'] ?? null,
+                'to_warehouse_id' => $targetWarehouseId,
+                'warehouse_id'    => $targetWarehouseId,
+                'created_by'      => $user?->id,
+            ];
+
+            $transitioned = $this->serialStateMachine->transition($lockedSerial, $toStatus, $context);
+
+            if ($enteringStock) {
+                $movementType = match ($fromStatus) {
+                    'returned'    => 'sale_return_in',
+                    'transferred' => 'transfer_in',
+                    default       => 'adjust_in',
+                };
+
+                $this->stockService->recordIn(
+                    productId:     $lockedSerial->product_id,
+                    variationId:   $lockedSerial->variation_id,
+                    warehouseId:   $targetWarehouseId,
+                    quantity:      1,
+                    unitCost:      (float) $lockedSerial->cost_price,
+                    movementType:  $movementType,
+                    referenceType: 'ProductSerial',
+                    referenceId:   $lockedSerial->id,
+                    serialId:      $lockedSerial->id,
+                    fiscalYearId:  $openFy?->id,
+                    createdBy:     $user?->id,
+                    notes:         $validated['notes'] ?? "انتقال يدوي للسيريال من {$fromStatus} إلى {$toStatus}",
+                );
+            } elseif ($leavingStock) {
+                $movementType = match ($toStatus) {
+                    'damaged'              => 'damaged_out',
+                    'transferred'          => 'transfer_out',
+                    'returned_to_supplier' => 'purchase_return_out',
+                    'sold'                 => 'sale_out',
+                    default                => 'adjust_out',
+                };
+
+                $this->stockService->recordOut(
+                    productId:     $lockedSerial->product_id,
+                    variationId:   $lockedSerial->variation_id,
+                    warehouseId:   $fromWarehouseId,
+                    quantity:      1,
+                    unitCost:      (float) $lockedSerial->cost_price,
+                    movementType:  $movementType,
+                    referenceType: 'ProductSerial',
+                    referenceId:   $lockedSerial->id,
+                    serialId:      $lockedSerial->id,
+                    fiscalYearId:  $openFy?->id,
+                    createdBy:     $user?->id,
+                    notes:         $validated['notes'] ?? "انتقال يدوي للسيريال من {$fromStatus} إلى {$toStatus}",
+                );
+            }
+
+            return $transitioned;
+        });
 
         if ($request->wantsJson()) {
             return response()->json([
                 'message' => 'تم تحديث حالة السيريال بنجاح.',
-                'serial' => $serial->fresh(['events']),
+                'serial'  => $updatedSerial->fresh(['events']),
             ]);
         }
 

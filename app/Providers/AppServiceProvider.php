@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Events\ErpDomainEvent;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Listeners\DispatchErpNotificationListener;
 use App\Models\User;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
@@ -43,5 +45,7 @@ class AppServiceProvider extends ServiceProvider
         ], $invalidateAcl);
 
         Role::deleted(fn () => HandleInertiaRequests::bumpAclVersion());
+
+        Event::listen(ErpDomainEvent::class, DispatchErpNotificationListener::class);
     }
 }

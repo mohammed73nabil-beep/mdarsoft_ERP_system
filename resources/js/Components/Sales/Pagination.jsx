@@ -11,7 +11,7 @@ export default function Pagination({ paginator, label = 'سجل' }) {
     if (!paginator?.links || paginator.total <= paginator.per_page) return null;
 
     return (
-        <div className="p-3.5 bg-slate-50/80 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3.5">
+        <div className="p-3.5 bg-slate-50/80 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3.5 print:hidden">
             <span className="text-xs text-slate-600 font-mono font-semibold">
                 عرض {paginator.from} إلى {paginator.to} من أصل {paginator.total} {label}
             </span>

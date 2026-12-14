@@ -122,7 +122,7 @@ class PurchaseController extends Controller
             ->get();
         $paymentMethods = PaymentMethod::where('is_active', true)->select('id', 'name', 'type')->get();
         $treasuries     = Treasury::where('is_active', true)->select('id', 'name', 'branch_id')->get();
-        $bankAccounts   = BankAccount::where('is_active', true)->select('id', 'bank_name', 'account_number')->get();
+        $bankAccounts   = BankAccount::where('is_active', true)->select('id', 'bank_name', 'account_number', 'branch_id')->get();
 
         return Inertia::render('Purchases/Index', [
             'orders'   => $orders,

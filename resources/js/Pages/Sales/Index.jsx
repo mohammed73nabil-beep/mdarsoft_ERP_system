@@ -40,7 +40,7 @@ export default function SaleIndex({
         filters.contact_id || filters.status || filters.payment_status ||
         filters.date_from || filters.date_to
     );
-    const [showFilters, setShowFilters] = useState(hasActiveFilters);
+    const [showFilters, setShowFilters] = useState(false);
 
     // حالة قيم الفلاتر
     const [search, setSearch] = useState(filters.search || '');

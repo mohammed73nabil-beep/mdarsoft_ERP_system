@@ -56,6 +56,7 @@ class SeedDevRolesCommand extends Command
 
         $branchManagerPatterns = array_merge($cashierPatterns, [
             'users.view', 'users.list.view', 'users.create', 'users.edit',
+            'contacts.create', 'contacts.edit',
             'branches.view',
             'reports.view', 'reports.sales_summary.view',
             'inventory.view', 'sales.all.view', 'purchases.view', 'purchases.list.view',

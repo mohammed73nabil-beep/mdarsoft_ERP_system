@@ -391,9 +391,9 @@ export default function Discounts({
 
                 {/* Modal: Screen 15 إضافة خصم (Add Discount Modal) */}
                 {showModal && (
-                    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
-                        <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden my-8">
-                            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
+                    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-start justify-center p-4 overflow-y-auto">
+                        <div className="my-auto bg-white border border-slate-200 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+                            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50 shrink-0">
                                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                                     <Percent className="w-5 h-5 text-[#1E6CB6]" />
                                     <span>{editingDiscount ? 'تعديل الخصم' : 'إضافة خصم'}</span>
@@ -406,7 +406,7 @@ export default function Discounts({
                                 </button>
                             </div>
 
-                            <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                            <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
                                 {/* 1. الإسم:* */}
                                 <div>
                                     <label className="text-xs font-bold text-slate-700 mb-1 block">

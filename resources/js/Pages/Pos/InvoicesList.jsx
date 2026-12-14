@@ -19,6 +19,8 @@ import {
     Calendar,
     Building2,
     Filter,
+    ChevronDown,
+    ChevronUp,
 } from 'lucide-react';
 
 /**
@@ -37,7 +39,7 @@ export default function PosInvoicesList({
         filters.search || filters.branch_id || filters.warehouse_id ||
         filters.contact_id || filters.payment_status || filters.date_from || filters.date_to
     );
-    const [showFilters, setShowFilters] = useState(hasActiveFilters);
+    const [showFilters, setShowFilters] = useState(false);
 
     const [search, setSearch] = useState(filters.search || '');
     const [branchId, setBranchId] = useState(filters.branch_id || '');
@@ -53,21 +55,21 @@ export default function PosInvoicesList({
         { key: 'actions', label: 'خيار', visible: true },
         { key: 'date', label: 'التاريخ', visible: true, accessor: s => formatDate(s.date) },
         { key: 'order_number', label: 'الفاتورة رقم', visible: true, accessor: s => s.order_number },
-        { key: 'customer', label: 'اسم العميل', visible: true, accessor: s => s.contact?.name || 'عميل نقدي عام' },
-        { key: 'phone', label: 'رقم الاتصال', visible: true, accessor: s => s.contact?.phone || '-' },
-        { key: 'branch', label: 'الفرع', visible: true, accessor: s => s.branch?.name || '-' },
-        { key: 'payment_status', label: 'حالة الدفع', visible: true, accessor: s => s.payment_status },
-        { key: 'payment_method', label: 'طريقة الدفع', visible: true, accessor: s => s.payments?.map(p => p.payment_method?.name).filter(Boolean).join(', ') || '-' },
-        { key: 'total_amount', label: 'الإجمالي', visible: true, accessor: s => formatCurrency(s.total_amount) },
-        { key: 'paid_amount', label: 'المدفوع', visible: true, accessor: s => formatCurrency(s.paid_amount) },
-        { key: 'due_amount', label: 'بيع مستحق', visible: true, accessor: s => formatCurrency(Math.max(0, Number(s.total_amount || 0) - Number(s.paid_amount || 0))) },
+        { key: 'customer', label: 'اسم العميل', visible: true, accessor: s => s.contact?.name || 'عميل نقدي عام', summaryValue: 'المجموع:' },
+        { key: 'phone', label: 'رقم الاتصال', visible: true, accessor: s => s.contact?.phone || '—' },
+        { key: 'branch', label: 'الفرع', visible: true, accessor: s => s.branch?.name || '—' },
+        { key: 'payment_status', label: 'حالة الدفع', visible: true, accessor: s => ({ paid: 'مدفوع', partial: 'مدفوع جزئياً', unpaid: 'غير مدفوع', due: 'غير مدفوع' }[String(s.payment_status || '').toLowerCase()] || '—') },
+        { key: 'payment_method', label: 'طريقة الدفع', visible: true, accessor: s => s.payments?.map(p => p.payment_method?.name).filter(Boolean).join(', ') || '—' },
+        { key: 'total_amount', label: 'الإجمالي', visible: true, accessor: s => formatCurrency(s.total_amount), summaryValue: formatCurrency(totals.total_amount || 0) },
+        { key: 'paid_amount', label: 'المدفوع', visible: true, accessor: s => formatCurrency(s.paid_amount), summaryValue: formatCurrency(totals.paid_amount || 0) },
+        { key: 'due_amount', label: 'بيع مستحق', visible: true, accessor: s => formatCurrency(Math.max(0, Number(s.total_amount || 0) - Number(s.paid_amount || 0))), summaryValue: formatCurrency(totals.due_amount || 0) },
         { key: 'returns_due', label: 'مرتجعات البيع المستحقة', visible: true, accessor: s => formatCurrency(s.returns?.reduce((acc, r) => acc + Number(r.total_amount || 0), 0) || 0) },
-        { key: 'shipping_status', label: 'حالة الشحن', visible: true, accessor: s => s.shipments?.[0]?.status || '-' },
+        { key: 'shipping_status', label: 'حالة الشحن', visible: true, accessor: s => s.shipments?.[0]?.status || '—' },
         { key: 'items_count', label: 'مجموع العناصر', visible: true, accessor: s => s.lines_count || s.lines?.length || 0 },
-        { key: 'added_by', label: 'أضيفت بواسطة', visible: true, accessor: s => s.user?.name || '-' },
-        { key: 'notes', label: 'ملاحظة البيع', visible: false, accessor: s => s.notes || '-' },
-        { key: 'staff_notes', label: 'ملاحظة الموظفين', visible: false, accessor: s => s.staff_notes || '-' },
-        { key: 'shipping_details', label: 'تفاصيل الشحن', visible: false, accessor: s => s.shipping_address || '-' },
+        { key: 'added_by', label: 'أضيفت بواسطة', visible: true, accessor: s => s.user?.name || '—' },
+        { key: 'notes', label: 'ملاحظة البيع', visible: false, accessor: s => s.notes || '—' },
+        { key: 'staff_notes', label: 'ملاحظة الموظفين', visible: false, accessor: s => s.staff_notes || '—' },
+        { key: 'shipping_details', label: 'تفاصيل الشحن', visible: false, accessor: s => s.shipping_address || '—' },
     ]);
 
     const isColVisible = (key) => {
@@ -188,17 +190,18 @@ export default function PosInvoicesList({
                         >
                             <Filter className="w-4 h-4" />
                             <span>التصفية المتقدمة</span>
+                            {showFilters ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                             {hasActiveFilters && (
                                 <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
                             )}
                         </button>
 
                         <DataTableToolbar
+                            title="قائمة فواتير نقطة البيع (POS)"
+                            filename="pos_invoices"
                             columns={columns}
                             onToggleColumn={handleToggleColumn}
-                            onExportCsv={() => handleExport('csv')}
-                            onExportExcel={() => handleExport('excel')}
-                            onPrint={() => window.print()}
+                            rows={sales?.data || []}
                             perPage={perPage}
                             onPerPageChange={(n) => {
                                 setPerPage(n);
@@ -265,27 +268,27 @@ export default function PosInvoicesList({
                 {/* Table Card */}
                 <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
                     <div className="overflow-x-auto">
-                        <table className="w-full text-right border-collapse text-xs">
+                        <table className="w-full text-right border-collapse text-[11px] print:text-[10.5px]">
                             <thead>
-                                <tr className="border-b border-slate-200 bg-slate-50/75 text-slate-700 font-bold">
-                                    {isColVisible('actions') && <th className="px-3.5 py-3 w-16 text-center">خيار</th>}
-                                    {isColVisible('date') && <th className="px-3.5 py-3 whitespace-nowrap">التاريخ</th>}
-                                    {isColVisible('order_number') && <th className="px-3.5 py-3 whitespace-nowrap">الفاتورة رقم</th>}
-                                    {isColVisible('customer') && <th className="px-3.5 py-3">اسم العميل</th>}
-                                    {isColVisible('phone') && <th className="px-3.5 py-3 whitespace-nowrap">رقم الاتصال</th>}
-                                    {isColVisible('branch') && <th className="px-3.5 py-3">الفرع</th>}
-                                    {isColVisible('payment_status') && <th className="px-3.5 py-3 whitespace-nowrap">حالة الدفع</th>}
-                                    {isColVisible('payment_method') && <th className="px-3.5 py-3 whitespace-nowrap">طريقة الدفع</th>}
-                                    {isColVisible('total_amount') && <th className="px-3.5 py-3 text-left whitespace-nowrap">الإجمالي</th>}
-                                    {isColVisible('paid_amount') && <th className="px-3.5 py-3 text-left whitespace-nowrap">المدفوع</th>}
-                                    {isColVisible('due_amount') && <th className="px-3.5 py-3 text-left whitespace-nowrap">بيع مستحق</th>}
-                                    {isColVisible('returns_due') && <th className="px-3.5 py-3 text-left whitespace-nowrap">مرتجعات البيع المستحقة</th>}
-                                    {isColVisible('shipping_status') && <th className="px-3.5 py-3 whitespace-nowrap">حالة الشحن</th>}
-                                    {isColVisible('items_count') && <th className="px-3.5 py-3 text-center whitespace-nowrap">مجموع العناصر</th>}
-                                    {isColVisible('added_by') && <th className="px-3.5 py-3 whitespace-nowrap">أضيفت بواسطة</th>}
-                                    {isColVisible('notes') && <th className="px-3.5 py-3">ملاحظة البيع</th>}
-                                    {isColVisible('staff_notes') && <th className="px-3.5 py-3">ملاحظة الموظفين</th>}
-                                    {isColVisible('shipping_details') && <th className="px-3.5 py-3">تفاصيل الشحن</th>}
+                                <tr className="border-b border-blue-200 bg-blue-50 text-blue-900 font-bold print:bg-blue-100">
+                                    {isColVisible('actions') && <th className="px-[5px] py-[6px] w-16 text-center">خيار</th>}
+                                    {isColVisible('date') && <th className="px-[5px] py-[6px] whitespace-nowrap">التاريخ</th>}
+                                    {isColVisible('order_number') && <th className="px-[5px] py-[6px] whitespace-nowrap">الفاتورة رقم</th>}
+                                    {isColVisible('customer') && <th className="px-[5px] py-[6px]">اسم العميل</th>}
+                                    {isColVisible('phone') && <th className="px-[5px] py-[6px] whitespace-nowrap">رقم الاتصال</th>}
+                                    {isColVisible('branch') && <th className="px-[5px] py-[6px]">الفرع</th>}
+                                    {isColVisible('payment_status') && <th className="px-[5px] py-[6px] whitespace-nowrap">حالة الدفع</th>}
+                                    {isColVisible('payment_method') && <th className="px-[5px] py-[6px] whitespace-nowrap">طريقة الدفع</th>}
+                                    {isColVisible('total_amount') && <th className="px-[5px] py-[6px] text-left whitespace-nowrap">الإجمالي</th>}
+                                    {isColVisible('paid_amount') && <th className="px-[5px] py-[6px] text-left whitespace-nowrap">المدفوع</th>}
+                                    {isColVisible('due_amount') && <th className="px-[5px] py-[6px] text-left whitespace-nowrap">بيع مستحق</th>}
+                                    {isColVisible('returns_due') && <th className="px-[5px] py-[6px] text-left whitespace-nowrap">مرتجعات البيع المستحقة</th>}
+                                    {isColVisible('shipping_status') && <th className="px-[5px] py-[6px] whitespace-nowrap">حالة الشحن</th>}
+                                    {isColVisible('items_count') && <th className="px-[5px] py-[6px] text-center whitespace-nowrap">مجموع العناصر</th>}
+                                    {isColVisible('added_by') && <th className="px-[5px] py-[6px] whitespace-nowrap">أضيفت بواسطة</th>}
+                                    {isColVisible('notes') && <th className="px-[5px] py-[6px]">ملاحظة البيع</th>}
+                                    {isColVisible('staff_notes') && <th className="px-[5px] py-[6px]">ملاحظة الموظفين</th>}
+                                    {isColVisible('shipping_details') && <th className="px-[5px] py-[6px]">تفاصيل الشحن</th>}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 bg-white">
@@ -305,7 +308,7 @@ export default function PosInvoicesList({
                                             <tr key={sale.id} className="hover:bg-slate-50/70 transition">
                                                 {/* 1. خيار */}
                                                 {isColVisible('actions') && (
-                                                    <td className="px-3.5 py-2.5 text-center">
+                                                    <td className="px-[5px] py-[6px] text-center">
                                                         <RowActionsMenu
                                                             sale={sale}
                                                             onAddPayment={() => {}}
@@ -316,17 +319,17 @@ export default function PosInvoicesList({
 
                                                 {/* 2. التاريخ */}
                                                 {isColVisible('date') && (
-                                                    <td className="px-3.5 py-2.5 whitespace-nowrap font-mono text-slate-700" dir="ltr">
+                                                    <td className="px-[5px] py-[6px] whitespace-nowrap font-mono tabular-nums text-slate-700" dir="ltr">
                                                         {formatDate(sale.date)}
                                                     </td>
                                                 )}
 
                                                 {/* 3. الفاتورة رقم */}
                                                 {isColVisible('order_number') && (
-                                                    <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                                    <td className="px-[5px] py-[6px] whitespace-nowrap">
                                                         <Link
                                                             href={`/sales/${sale.id}`}
-                                                            className="font-mono font-bold text-[var(--color-action)] hover:underline"
+                                                            className="font-mono font-bold tabular-nums whitespace-nowrap text-[var(--color-action)] hover:underline"
                                                         >
                                                             {sale.order_number}
                                                         </Link>
@@ -335,70 +338,70 @@ export default function PosInvoicesList({
 
                                                 {/* 4. اسم العميل */}
                                                 {isColVisible('customer') && (
-                                                    <td className="px-3.5 py-2.5 font-medium text-slate-900">
+                                                    <td className="px-[5px] py-[6px] font-medium text-slate-900">
                                                         {sale.contact?.name || 'عميل نقدي عام'}
                                                     </td>
                                                 )}
 
                                                 {/* 5. رقم الاتصال */}
                                                 {isColVisible('phone') && (
-                                                    <td className="px-3.5 py-2.5 whitespace-nowrap font-mono text-slate-600" dir="ltr">
+                                                    <td className="px-[5px] py-[6px] whitespace-nowrap font-mono text-slate-600" dir="ltr">
                                                         {sale.contact?.phone || '-'}
                                                     </td>
                                                 )}
 
                                                 {/* 6. الفرع */}
                                                 {isColVisible('branch') && (
-                                                    <td className="px-3.5 py-2.5 text-slate-700">
+                                                    <td className="px-[5px] py-[6px] text-slate-700">
                                                         {sale.branch?.name || '-'}
                                                     </td>
                                                 )}
 
                                                 {/* 7. حالة الدفع */}
                                                 {isColVisible('payment_status') && (
-                                                    <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                                    <td className="px-[5px] py-[6px] whitespace-nowrap">
                                                         <PaymentBadge status={sale.payment_status} />
                                                     </td>
                                                 )}
 
                                                 {/* 8. طريقة الدفع */}
                                                 {isColVisible('payment_method') && (
-                                                    <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-700">
+                                                    <td className="px-[5px] py-[6px] whitespace-nowrap text-slate-700">
                                                         {sale.payments?.map(p => p.payment_method?.name).filter(Boolean).join(', ') || '-'}
                                                     </td>
                                                 )}
 
                                                 {/* 9. الإجمالي */}
                                                 {isColVisible('total_amount') && (
-                                                    <td className="px-3.5 py-2.5 text-left font-mono font-bold text-slate-900" dir="ltr">
+                                                    <td className="px-[5px] py-[6px] text-left font-mono font-bold tabular-nums whitespace-nowrap text-slate-900" dir="ltr">
                                                         {formatCurrency(sale.total_amount)}
                                                     </td>
                                                 )}
 
                                                 {/* 10. المدفوع */}
                                                 {isColVisible('paid_amount') && (
-                                                    <td className="px-3.5 py-2.5 text-left font-mono text-emerald-700" dir="ltr">
+                                                    <td className="px-[5px] py-[6px] text-left font-mono tabular-nums whitespace-nowrap text-emerald-700" dir="ltr">
                                                         {formatCurrency(sale.paid_amount)}
                                                     </td>
                                                 )}
 
                                                 {/* 11. بيع مستحق */}
                                                 {isColVisible('due_amount') && (
-                                                    <td className="px-3.5 py-2.5 text-left font-mono font-bold text-rose-700" dir="ltr">
+                                                    <td className="px-[5px] py-[6px] text-left font-mono font-bold tabular-nums whitespace-nowrap text-rose-700" dir="ltr">
                                                         {formatCurrency(dueAmount)}
                                                     </td>
                                                 )}
 
                                                 {/* 12. مرتجعات البيع المستحقة */}
                                                 {isColVisible('returns_due') && (
-                                                    <td className="px-3.5 py-2.5 text-left font-mono text-amber-700" dir="ltr">
+                                                    <td className="px-[5px] py-[6px] text-left font-mono tabular-nums whitespace-nowrap text-amber-700" dir="ltr">
                                                         {formatCurrency(returnTotal)}
                                                     </td>
                                                 )}
 
                                                 {/* 13. حالة الشحن */}
                                                 {isColVisible('shipping_status') && (
-                                                    <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                                    <td className="px-[5px] py-[6px] whitespace-nowrap">
                                                         {sale.shipments?.[0]?.status ? (
                                                             <ShipmentBadge status={sale.shipments[0].status} />
                                                         ) : (
@@ -409,35 +412,35 @@ export default function PosInvoicesList({
 
                                                 {/* 14. مجموع العناصر */}
                                                 {isColVisible('items_count') && (
-                                                    <td className="px-3.5 py-2.5 text-center font-mono text-slate-700">
+                                                    <td className="px-[5px] py-[6px] text-center font-mono text-slate-700">
                                                         {sale.lines_count || sale.lines?.length || 0}
                                                     </td>
                                                 )}
 
                                                 {/* 15. أضيفت بواسطة */}
                                                 {isColVisible('added_by') && (
-                                                    <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
+                                                    <td className="px-[5px] py-[6px] whitespace-nowrap text-slate-600">
                                                         {sale.user?.name || '-'}
                                                     </td>
                                                 )}
 
                                                 {/* 16. ملاحظة البيع */}
                                                 {isColVisible('notes') && (
-                                                    <td className="px-3.5 py-2.5 text-slate-600 truncate max-w-xs">
+                                                    <td className="px-[5px] py-[6px] text-slate-600 truncate max-w-xs">
                                                         {sale.notes || '-'}
                                                     </td>
                                                 )}
 
                                                 {/* 17. ملاحظة الموظفين */}
                                                 {isColVisible('staff_notes') && (
-                                                    <td className="px-3.5 py-2.5 text-slate-600 truncate max-w-xs">
+                                                    <td className="px-[5px] py-[6px] text-slate-600 truncate max-w-xs">
                                                         {sale.staff_notes || '-'}
                                                     </td>
                                                 )}
 
                                                 {/* 18. تفاصيل الشحن */}
                                                 {isColVisible('shipping_details') && (
-                                                    <td className="px-3.5 py-2.5 text-slate-600 truncate max-w-xs">
+                                                    <td className="px-[5px] py-[6px] text-slate-600 truncate max-w-xs">
                                                         {sale.shipping_address || '-'}
                                                     </td>
                                                 )}
@@ -449,26 +452,26 @@ export default function PosInvoicesList({
                             {/* صف الإجمالي السفلي كما في المرجع حرفياً */}
                             <tfoot className="border-t-2 border-slate-300 bg-slate-100/80 font-bold text-slate-900">
                                 <tr>
-                                    <td colSpan={columns.filter(c => ['actions', 'date', 'order_number', 'customer', 'phone', 'branch', 'payment_status', 'payment_method'].includes(c.key) && c.visible).length} className="px-3.5 py-3 text-right">
+                                    <td colSpan={columns.filter(c => ['actions', 'date', 'order_number', 'customer', 'phone', 'branch', 'payment_status', 'payment_method'].includes(c.key) && c.visible).length} className="px-[5px] py-[6px] text-right">
                                         <span>المجموع:</span>
                                     </td>
                                     {isColVisible('total_amount') && (
-                                        <td className="px-3.5 py-3 text-left font-mono font-bold" dir="ltr">
+                                        <td className="px-[5px] py-[6px] text-left font-mono font-bold tabular-nums whitespace-nowrap" dir="ltr">
                                             {formatCurrency(totals.total_amount || 0)}
                                         </td>
                                     )}
                                     {isColVisible('paid_amount') && (
-                                        <td className="px-3.5 py-3 text-left font-mono text-emerald-700" dir="ltr">
+                                        <td className="px-[5px] py-[6px] text-left font-mono tabular-nums whitespace-nowrap text-emerald-700" dir="ltr">
                                             {formatCurrency(totals.paid_amount || 0)}
                                         </td>
                                     )}
                                     {isColVisible('due_amount') && (
-                                        <td className="px-3.5 py-3 text-left font-mono text-rose-700" dir="ltr">
+                                        <td className="px-[5px] py-[6px] text-left font-mono tabular-nums whitespace-nowrap text-rose-700" dir="ltr">
                                             {formatCurrency(totals.due_amount || 0)}
                                         </td>
                                     )}
                                     {isColVisible('returns_due') && (
-                                        <td className="px-3.5 py-3 text-left font-mono text-amber-700" dir="ltr">
+                                        <td className="px-[5px] py-[6px] text-left font-mono tabular-nums whitespace-nowrap text-amber-700" dir="ltr">
                                             {formatCurrency(totals.returns_due || 0)}
                                         </td>
                                     )}

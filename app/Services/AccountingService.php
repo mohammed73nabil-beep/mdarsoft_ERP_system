@@ -4,8 +4,13 @@ namespace App\Services;
 
 use App\Exceptions\MissingAccountException;
 use App\Models\Account;
+use App\Models\AccountingSetting;
+use App\Models\BankTransfer;
+use App\Models\Check;
+use App\Models\CheckTransaction;
 use App\Models\Contact;
 use App\Models\DamagedStock;
+use App\Models\Expense;
 use App\Models\JournalEntry;
 use App\Models\OpeningStock;
 use App\Models\PurchaseOrder;
@@ -16,6 +21,7 @@ use App\Models\SalePayment;
 use App\Models\SaleReturn;
 use App\Models\SaleReturnPayment;
 use App\Models\StockAdjustment;
+use App\Models\Voucher;
 use App\Support\AccountCodes;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -217,6 +223,8 @@ class AccountingService
         $lines     = [];
 
         // Inventory debit per line (landed cost)
+        $inventoryDebitTotal = 0.0;
+        $lastInventoryLineIdx = null;
         foreach ($order->lines as $line) {
             $landedCost = round((float) ($line->landed_unit_cost ?? $line->unit_cost) * (float) $line->quantity, 4);
             if ($landedCost <= 0) {
@@ -233,6 +241,8 @@ class AccountingService
                 'credit'     => 0,
                 'description' => "استلام بضاعة – {$order->order_number}",
             ];
+            $inventoryDebitTotal = round($inventoryDebitTotal + $landedCost, 4);
+            $lastInventoryLineIdx = count($lines) - 1;
         }
 
         // Input VAT debit
@@ -248,13 +258,32 @@ class AccountingService
         }
 
         // AP credit = total invoice amount
+        $apCredit = round((float) $order->total_amount, 4);
         $lines[] = [
             'account_id' => $apAccount->id,
             'debit'      => 0,
-            'credit'     => round((float) $order->total_amount, 4),
+            'credit'     => $apCredit,
             'description' => "مديونية مورد – {$order->order_number}",
             'contact_id' => $contactId,
         ];
+
+        // Balance any small rounding residual between (inventory + VAT) and AP total
+        $diff = round($apCredit - ($inventoryDebitTotal + $taxAmount), 4);
+        if (abs($diff) > 0.0001) {
+            try {
+                $roundingAcc = $this->resolveAccount(AccountCodes::ROUNDING_DIFF);
+                $lines[] = [
+                    'account_id'  => $roundingAcc->id,
+                    'debit'       => $diff > 0 ? $diff : 0,
+                    'credit'      => $diff < 0 ? abs($diff) : 0,
+                    'description' => "فروق تقريب فاتورة شراء – {$order->order_number}",
+                ];
+            } catch (\Throwable) {
+                if ($lastInventoryLineIdx !== null) {
+                    $lines[$lastInventoryLineIdx]['debit'] = round($lines[$lastInventoryLineIdx]['debit'] + $diff, 4);
+                }
+            }
+        }
 
         $this->findOrCreateAndPost(
             journalableType: 'PurchaseOrder',
@@ -733,7 +762,7 @@ class AccountingService
         $fiscalYearId = $order->fiscal_year_id;
         $date         = is_string($payment->date) ? $payment->date : $payment->date->format('Y-m-d');
 
-        $cashBankAccId = $this->resolveCashBankAccount($payment);
+        $cashBankAccId = $this->resolveSalePaymentAccount($payment);
         $arAccount     = $this->resolveAccount(AccountCodes::AR);
         $amount        = round((float) $payment->amount, 4);
 
@@ -938,6 +967,515 @@ class AccountingService
         );
     }
 
+    /**
+     * ADR-57: Opening balance for a newly created leaf account (SCR-03).
+     *   debit  → Account debit / 3500 Opening Balances credit
+     *   credit → 3500 Opening Balances debit / Account credit
+     */
+    public function postAccountOpeningBalance(
+        Account $account,
+        float $amount,
+        string $balanceType,
+        int $branchId,
+        int $fiscalYearId,
+        ?string $date = null
+    ): JournalEntry {
+        $amount = round($amount, 4);
+        if ($amount <= 0) {
+            throw new \InvalidArgumentException('قيمة الرصيد الافتتاحي يجب أن تكون أكبر من الصفر.');
+        }
+
+        if ($account->is_header || $account->is_parent) {
+            throw new \DomainException('لا يمكن تسجيل رصيد افتتاحي على حساب تجميعي.');
+        }
+
+        if (!$account->is_active) {
+            throw new \DomainException('لا يمكن تسجيل رصيد افتتاحي على حساب غير نشط.');
+        }
+
+        if ($account->code === AccountCodes::OPENING_BALANCES) {
+            throw new \DomainException('لا يمكن تسجيل رصيد افتتاحي على حساب الأرصدة الافتتاحية نفسه.');
+        }
+
+        $openingBalancesAcc = $this->resolveAccount(AccountCodes::OPENING_BALANCES);
+        $entryDate          = $date ?? now()->toDateString();
+        $accountLabel       = $account->name_ar ?: $account->name;
+
+        if ($balanceType === 'debit') {
+            $lines = [
+                [
+                    'account_id'  => $account->id,
+                    'debit'       => $amount,
+                    'credit'      => 0,
+                    'description' => "رصيد افتتاحي مدين – {$accountLabel}",
+                ],
+                [
+                    'account_id'  => $openingBalancesAcc->id,
+                    'debit'       => 0,
+                    'credit'      => $amount,
+                    'description' => "مقابل الأرصدة الافتتاحية – {$accountLabel}",
+                ],
+            ];
+        } else {
+            $lines = [
+                [
+                    'account_id'  => $openingBalancesAcc->id,
+                    'debit'       => $amount,
+                    'credit'      => 0,
+                    'description' => "مقابل الأرصدة الافتتاحية – {$accountLabel}",
+                ],
+                [
+                    'account_id'  => $account->id,
+                    'debit'       => 0,
+                    'credit'      => $amount,
+                    'description' => "رصيد افتتاحي دائن – {$accountLabel}",
+                ],
+            ];
+        }
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'Account',
+            journalableId:   $account->id,
+            subtype:         'account_opening_balance',
+            branchId:        $branchId,
+            fiscalYearId:    $fiscalYearId,
+            date:            $entryDate,
+            description:     "رصيد افتتاحي للحساب [{$account->code}] {$accountLabel}",
+            lines:           $lines,
+        );
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // 10. CASH RECEIPT & PAYMENT VOUCHERS (ADR-54)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Post a balanced journal entry for a cash/bank/network voucher:
+     *   • receipt → Cash/Bank/Network debit / ContraAccount credit
+     *   • payment → ContraAccount debit / Cash/Bank/Network credit
+     */
+    public function postVoucher(Voucher $voucher): JournalEntry
+    {
+        $voucher->loadMissing(['paymentMethod', 'treasury', 'bankAccount', 'contraAccount']);
+
+        $branchId     = $voucher->branch_id;
+        $fiscalYearId = $voucher->fiscal_year_id;
+        $date         = is_string($voucher->date) ? $voucher->date : $voucher->date->format('Y-m-d');
+        $amount       = round((float) $voucher->amount, 4);
+
+        $cashBankAccId = $this->resolveCashBankAccount($voucher);
+        $contraAccount = $voucher->contraAccount;
+
+        if (! $contraAccount) {
+            throw new MissingAccountException('الحساب المقابل للسند غير موجود في دليل الحسابات.');
+        }
+
+        $contactId = $voucher->contact_id ?: null;
+
+        if ($voucher->type === 'receipt') {
+            $subtype     = 'voucher_receipt';
+            $description = "سند قبض رقم {$voucher->voucher_number}";
+            $lines       = [
+                [
+                    'account_id'  => $cashBankAccId,
+                    'debit'       => $amount,
+                    'credit'      => 0,
+                    'description' => $voucher->description ?: $description,
+                    'contact_id'  => $contactId,
+                ],
+                [
+                    'account_id'  => $contraAccount->id,
+                    'debit'       => 0,
+                    'credit'      => $amount,
+                    'description' => $voucher->description ?: $description,
+                    'contact_id'  => $contactId,
+                ],
+            ];
+        } else {
+            $subtype     = 'voucher_payment';
+            $description = "سند صرف رقم {$voucher->voucher_number}";
+            $lines       = [
+                [
+                    'account_id'  => $contraAccount->id,
+                    'debit'       => $amount,
+                    'credit'      => 0,
+                    'description' => $voucher->description ?: $description,
+                    'contact_id'  => $contactId,
+                ],
+                [
+                    'account_id'  => $cashBankAccId,
+                    'debit'       => 0,
+                    'credit'      => $amount,
+                    'description' => $voucher->description ?: $description,
+                    'contact_id'  => $contactId,
+                ],
+            ];
+        }
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'Voucher',
+            journalableId:   $voucher->id,
+            subtype:         $subtype,
+            branchId:        $branchId,
+            fiscalYearId:    $fiscalYearId,
+            date:            $date,
+            description:     $description,
+            lines:           $lines,
+        );
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // 11. BANK TRANSFERS, DEPOSITS & WITHDRAWALS (ADR-55)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Post a single balanced journal entry for a bank transfer/deposit/withdrawal:
+     *   • Debit:  Destination GL Account (to_treasury / to_bank_account)
+     *   • Credit: Source GL Account (from_treasury / from_bank_account)
+     */
+    public function postBankTransfer(BankTransfer $transfer): JournalEntry
+    {
+        $transfer->loadMissing(['fromTreasury', 'fromBankAccount', 'toTreasury', 'toBankAccount']);
+
+        $fromAccountId = $transfer->resolveFromAccountId();
+        $toAccountId   = $transfer->resolveToAccountId();
+
+        if (! $fromAccountId) {
+            throw new MissingAccountException('الحساب المحاسبي للطرف المصدر غير موجود.');
+        }
+
+        if (! $toAccountId) {
+            throw new MissingAccountException('الحساب المحاسبي للطرف المستلم غير موجود.');
+        }
+
+        $units = $this->journalService->decimalToScaledUnits((string) $transfer->amount);
+        $amountDecimal = $this->journalService->scaledUnitsToDecimal($units);
+
+        [$subtype, $typeLabel] = match ($transfer->type) {
+            BankTransfer::TYPE_DEPOSIT => ['bank_deposit', 'إيداع بنكي'],
+            BankTransfer::TYPE_WITHDRAWAL => ['bank_withdrawal', 'سحب بنكي'],
+            default => ['bank_transfer', 'تحويل بنكي'],
+        };
+
+        $description = "{$typeLabel} رقم {$transfer->transfer_number}";
+        $lineDesc = $transfer->notes ?: $description;
+        $date = is_string($transfer->date) ? $transfer->date : $transfer->date->format('Y-m-d');
+
+        $lines = [
+            [
+                'account_id'  => $toAccountId,
+                'debit'       => $amountDecimal,
+                'credit'      => '0.0000',
+                'description' => $lineDesc,
+            ],
+            [
+                'account_id'  => $fromAccountId,
+                'debit'       => '0.0000',
+                'credit'      => $amountDecimal,
+                'description' => $lineDesc,
+            ],
+        ];
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'BankTransfer',
+            journalableId:   $transfer->id,
+            subtype:         $subtype,
+            branchId:        (int) $transfer->branch_id,
+            fiscalYearId:    (int) $transfer->fiscal_year_id,
+            date:            $date,
+            description:     $description,
+            lines:           $lines,
+        );
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // 12. CHECKS MANAGEMENT (ADR-56)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Post balanced journal entry upon check creation:
+     *   • received → Debit Notes Receivable (1160) / Credit ContraAccount
+     *   • issued   → Debit ContraAccount / Credit Notes Payable (2120)
+     */
+    public function postCheckCreation(Check $check): JournalEntry
+    {
+        $units = $this->journalService->decimalToScaledUnits((string) $check->amount);
+        $amountDecimal = $this->journalService->scaledUnitsToDecimal($units);
+        $date = is_string($check->date) ? $check->date : $check->date->format('Y-m-d');
+        $contactId = $check->contact_id ? (int) $check->contact_id : null;
+
+        if ($check->type === Check::TYPE_RECEIVED) {
+            $subtype = 'check_received_create';
+            $description = "استلام شيك وارد رقم {$check->check_number} ({$check->document_number})";
+            $lines = [
+                [
+                    'account_id' => (int) $check->checks_account_id,
+                    'debit' => $amountDecimal,
+                    'credit' => '0.0000',
+                    'description' => $check->notes ?: $description,
+                    'contact_id' => $contactId,
+                ],
+                [
+                    'account_id' => (int) $check->contra_account_id,
+                    'debit' => '0.0000',
+                    'credit' => $amountDecimal,
+                    'description' => $check->notes ?: $description,
+                    'contact_id' => $contactId,
+                ],
+            ];
+        } else {
+            $subtype = 'check_issued_create';
+            $description = "إصدار شيك صادر رقم {$check->check_number} ({$check->document_number})";
+            $lines = [
+                [
+                    'account_id' => (int) $check->contra_account_id,
+                    'debit' => $amountDecimal,
+                    'credit' => '0.0000',
+                    'description' => $check->notes ?: $description,
+                    'contact_id' => $contactId,
+                ],
+                [
+                    'account_id' => (int) $check->checks_account_id,
+                    'debit' => '0.0000',
+                    'credit' => $amountDecimal,
+                    'description' => $check->notes ?: $description,
+                    'contact_id' => $contactId,
+                ],
+            ];
+        }
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'Check',
+            journalableId:   (int) $check->id,
+            subtype:         $subtype,
+            branchId:        (int) $check->branch_id,
+            fiscalYearId:    (int) $check->fiscal_year_id,
+            date:            $date,
+            description:     $description,
+            lines:           $lines,
+        );
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // 13. EXPENSES (المصاريف)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Post balanced journal entry for a check lifecycle transaction.
+     * Note: 'deposit' has no GL impact; 'cancel' and 'return' use JournalService::reverse().
+     */
+    public function postCheckTransaction(Check $check, CheckTransaction $tx): ?JournalEntry
+    {
+        if (in_array($tx->action, [CheckTransaction::ACTION_DEPOSIT, CheckTransaction::ACTION_CANCEL, CheckTransaction::ACTION_RETURN], true)) {
+            return null;
+        }
+
+        $units = $this->journalService->decimalToScaledUnits((string) $check->amount);
+        $amountDecimal = $this->journalService->scaledUnitsToDecimal($units);
+        $date = is_string($tx->date) ? $tx->date : $tx->date->format('Y-m-d');
+        $subtype = "check_{$tx->action}_{$tx->id}";
+
+        if ($tx->action === CheckTransaction::ACTION_COLLECT) {
+            if (! $tx->target_account_id) {
+                throw new MissingAccountException('الحساب المستهدف لتحصيل أو صرف الشيك غير محدد.');
+            }
+
+            if ($check->type === Check::TYPE_RECEIVED) {
+                $description = "تحصيل شيك وارد رقم {$check->check_number}";
+                $lines = [
+                    [
+                        'account_id' => (int) $tx->target_account_id,
+                        'debit' => $amountDecimal,
+                        'credit' => '0.0000',
+                        'description' => $tx->notes ?: $description,
+                    ],
+                    [
+                        'account_id' => (int) $check->checks_account_id,
+                        'debit' => '0.0000',
+                        'credit' => $amountDecimal,
+                        'description' => $tx->notes ?: $description,
+                        'contact_id' => $check->contact_id ? (int) $check->contact_id : null,
+                    ],
+                ];
+            } else {
+                $description = "صرف شيك صادر رقم {$check->check_number}";
+                $lines = [
+                    [
+                        'account_id' => (int) $check->checks_account_id,
+                        'debit' => $amountDecimal,
+                        'credit' => '0.0000',
+                        'description' => $tx->notes ?: $description,
+                        'contact_id' => $check->contact_id ? (int) $check->contact_id : null,
+                    ],
+                    [
+                        'account_id' => (int) $tx->target_account_id,
+                        'debit' => '0.0000',
+                        'credit' => $amountDecimal,
+                        'description' => $tx->notes ?: $description,
+                    ],
+                ];
+            }
+        } elseif ($tx->action === CheckTransaction::ACTION_ENDORSE) {
+            if (! $tx->target_account_id) {
+                throw new MissingAccountException('الحساب المستفيد لتظهير الشيك غير محدد.');
+            }
+
+            $description = "تظهير شيك وارد رقم {$check->check_number}";
+            $lines = [
+                [
+                    'account_id' => (int) $tx->target_account_id,
+                    'debit' => $amountDecimal,
+                    'credit' => '0.0000',
+                    'description' => $tx->notes ?: $description,
+                    'contact_id' => $tx->contact_id ? (int) $tx->contact_id : null,
+                ],
+                [
+                    'account_id' => (int) $check->checks_account_id,
+                    'debit' => '0.0000',
+                    'credit' => $amountDecimal,
+                    'description' => $tx->notes ?: $description,
+                    'contact_id' => $check->contact_id ? (int) $check->contact_id : null,
+                ],
+            ];
+        } elseif ($tx->action === CheckTransaction::ACTION_BOUNCE) {
+            $contactId = $check->contact_id ? (int) $check->contact_id : null;
+            if ($check->type === Check::TYPE_RECEIVED) {
+                $description = "ارتداد شيك وارد رقم {$check->check_number}";
+                $lines = [
+                    [
+                        'account_id' => (int) $check->contra_account_id,
+                        'debit' => $amountDecimal,
+                        'credit' => '0.0000',
+                        'description' => $tx->notes ?: $description,
+                        'contact_id' => $contactId,
+                    ],
+                    [
+                        'account_id' => (int) $check->checks_account_id,
+                        'debit' => '0.0000',
+                        'credit' => $amountDecimal,
+                        'description' => $tx->notes ?: $description,
+                        'contact_id' => $contactId,
+                    ],
+                ];
+            } else {
+                $description = "ارتداد شيك صادر رقم {$check->check_number}";
+                $lines = [
+                    [
+                        'account_id' => (int) $check->checks_account_id,
+                        'debit' => $amountDecimal,
+                        'credit' => '0.0000',
+                        'description' => $tx->notes ?: $description,
+                        'contact_id' => $contactId,
+                    ],
+                    [
+                        'account_id' => (int) $check->contra_account_id,
+                        'debit' => '0.0000',
+                        'credit' => $amountDecimal,
+                        'description' => $tx->notes ?: $description,
+                        'contact_id' => $contactId,
+                    ],
+                ];
+            }
+        } else {
+            return null;
+        }
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'Check',
+            journalableId:   (int) $check->id,
+            subtype:         $subtype,
+            branchId:        (int) $check->branch_id,
+            fiscalYearId:    (int) $check->fiscal_year_id,
+            date:            $date,
+            description:     $description,
+            lines:           $lines,
+        );
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // 13. EXPENSES (المصاريف)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Post a single balanced journal entry for an expense:
+     *   • Debit:  Expense Category GL Account (net amount)
+     *   • Debit:  Input VAT Account (tax_amount, if > 0)
+     *   • Credit: Cash/Bank/Network GL Account (total_amount)
+     */
+    public function postExpense(Expense $expense): JournalEntry
+    {
+        $expense->loadMissing(['category.account', 'tax.account', 'paymentMethod', 'treasury', 'bankAccount']);
+
+        $expenseAccount = $expense->category?->account;
+        if (! $expenseAccount) {
+            throw new MissingAccountException('فئة المصروف غير مربوطة بحساب محاسبي في دليل الحسابات.');
+        }
+
+        if (! $expenseAccount->is_active || $expenseAccount->is_header || $expenseAccount->is_parent) {
+            throw new MissingAccountException('الحساب المحاسبي لفئة المصروف معطل أو تجميعي؛ يجب ربطه بحساب فرعي نشط.');
+        }
+
+        $cashBankAccId = $this->resolveCashBankAccount($expense);
+
+        $amountUnits = $this->journalService->decimalToScaledUnits((string) $expense->amount);
+        $taxUnits    = $this->journalService->decimalToScaledUnits((string) $expense->tax_amount);
+        $totalUnits  = $this->journalService->decimalToScaledUnits((string) $expense->total_amount);
+
+        if ($amountUnits <= 0 || $totalUnits <= 0 || ($amountUnits + $taxUnits) !== $totalUnits) {
+            throw new \DomainException('قيم المصروف والضريبة والإجمالي غير متوازنة.');
+        }
+
+        $amountStr = $this->journalService->scaledUnitsToDecimal($amountUnits);
+        $taxStr    = $this->journalService->scaledUnitsToDecimal($taxUnits);
+        $totalStr  = $this->journalService->scaledUnitsToDecimal($totalUnits);
+
+        $desc = $expense->notes
+            ? "مصروف رقم {$expense->expense_number} — {$expense->notes}"
+            : "مصروف رقم {$expense->expense_number} ({$expense->category?->name})";
+
+        $lines = [
+            [
+                'account_id'  => $expenseAccount->id,
+                'debit'       => $amountStr,
+                'credit'      => '0.0000',
+                'description' => $desc,
+            ],
+        ];
+
+        if ($taxUnits > 0) {
+            $inputTaxAccId = $expense->tax?->account_id
+                ? (int) $expense->tax->account_id
+                : $this->resolveAccount(AccountCodes::INPUT_TAX)->id;
+
+            $lines[] = [
+                'account_id'  => $inputTaxAccId,
+                'debit'       => $taxStr,
+                'credit'      => '0.0000',
+                'description' => "ضريبة مدخلات — {$expense->expense_number}",
+            ];
+        }
+
+        $lines[] = [
+            'account_id'  => $cashBankAccId,
+            'debit'       => '0.0000',
+            'credit'      => $totalStr,
+            'description' => $desc,
+        ];
+
+        $date = is_string($expense->date) ? $expense->date : $expense->date->format('Y-m-d');
+
+        return $this->findOrCreateAndPost(
+            journalableType: 'Expense',
+            journalableId:   (int) $expense->id,
+            subtype:         'expense_payment',
+            branchId:        (int) $expense->branch_id,
+            fiscalYearId:    (int) $expense->fiscal_year_id,
+            date:            $date,
+            description:     $desc,
+            lines:           $lines,
+        );
+    }
+
     // ──────────────────────────────────────────────────────────────
     // 10. REVERSAL ON DOCUMENT CANCELLATION / DELETION
     // ──────────────────────────────────────────────────────────────
@@ -969,6 +1507,17 @@ class AccountingService
      */
     private function resolveAccount(string $code): Account
     {
+        $settingKey = AccountingSetting::CODE_TO_KEY_MAP[$code] ?? null;
+        if ($settingKey && \Illuminate\Support\Facades\Schema::hasTable('accounting_settings')) {
+            $configuredId = AccountingSetting::where('key', $settingKey)->value('account_id');
+            if ($configuredId) {
+                $configured = Account::find($configuredId);
+                if ($configured) {
+                    return $configured;
+                }
+            }
+        }
+
         $account = Account::where('code', $code)->first();
         if (!$account) {
             throw new MissingAccountException(
@@ -989,6 +1538,52 @@ class AccountingService
             return (int) $accountId;
         }
         return $this->resolveAccount($fallbackCode)->id;
+    }
+
+    /**
+     * Resolve the debit GL account specifically for a SalePayment based on PaymentMethod::type.
+     * Keeps resolveCashBankAccount() untouched for Vouchers, Expenses, Purchases, and Return Refunds.
+     */
+    private function resolveSalePaymentAccount(SalePayment $payment): int
+    {
+        $method = $payment->paymentMethod;
+        if (! $method) {
+            throw new MissingAccountException(
+                'وسيلة الدفع غير موجودة أو غير مربوطة بالدفعة.'
+            );
+        }
+
+        $type = $method->type;
+
+        if ($type === 'credit' || $type === 'check') {
+            throw new MissingAccountException(
+                'لا يمكن ترحيل دفعة مبيعات بطريقة دفع آجل أو شيك.'
+            );
+        }
+
+        if ($type === 'cash') {
+            if ($payment->treasury_id && $payment->treasury?->account_id) {
+                return (int) $payment->treasury->account_id;
+            }
+            if ($method->account_id) {
+                return (int) $method->account_id;
+            }
+        } elseif ($type === 'bank') {
+            if ($payment->bank_account_id && $payment->bankAccount?->account_id) {
+                return (int) $payment->bankAccount->account_id;
+            }
+            if ($method->account_id) {
+                return (int) $method->account_id;
+            }
+        } elseif (in_array($type, ['network', 'other'], true)) {
+            if ($method->account_id) {
+                return (int) $method->account_id;
+            }
+        }
+
+        throw new MissingAccountException(
+            'وسيلة الدفع / الخزينة / البنك غير مربوطة بحساب محاسبي. يرجى ربطها بحساب في دليل الحسابات قبل تسجيل الدفعة.'
+        );
     }
 
     /**

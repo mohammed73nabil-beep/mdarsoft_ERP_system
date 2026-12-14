@@ -114,24 +114,84 @@ export function exportToExcel(filename, columns, rows) {
 }
 
 /**
- * طباعة محتوى الجدول بشكل منسق مع رأس الصفحة
+ * طباعة محتوى الجدول بشكل منسق بأسلوب شركة رسمي راقٍ مع ترويسة المنشأة
  */
-export function printTable(title, columns, rows) {
+export function printTable(title, columns, rows, summaryRow = null) {
+    // دعم الترتيب المعكوس (rows, columns, title) لبعض الشاشات القديمة
+    if (Array.isArray(title) && typeof rows === 'string') {
+        const actualRows = title;
+        const actualTitle = rows;
+        const actualCols = Array.isArray(columns)
+            ? columns.map((c) => (typeof c === 'string' ? { key: c, label: c } : c))
+            : [];
+        title = actualTitle;
+        columns = actualCols;
+        rows = actualRows;
+    }
+
     if (!rows || rows.length === 0) {
         alert('لا توجد بيانات متاحة للطباعة');
         return;
     }
 
-    const headersHtml = columns.map(c => `<th style="border:1px solid #cbd5e1;padding:8px 10px;background:#f8fafc;font-size:12px;font-weight:bold;text-align:right;">${c.label}</th>`).join('');
-    const rowsHtml = rows.map((r, i) => {
-        const cells = columns.map(c => {
-            const val = typeof c.accessor === 'function' ? c.accessor(r) : (r[c.key] ?? '-');
-            return `<td style="border:1px solid #e2e8f0;padding:6px 10px;font-size:11px;text-align:right;">${String(val)}</td>`;
-        }).join('');
-        return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'};">${cells}</tr>`;
-    }).join('');
+    const printableColumns = (columns || []).filter((c) => c.key !== 'actions' && c.visible !== false);
+    const biz = typeof window !== 'undefined' ? (window.__ERP_BUSINESS__ || {}) : {};
+    const companyName = biz.name || 'نظام ERP المحاسبي';
+    const companyEn = biz.name_en || '';
+    const logoSrc = biz.logo ? `/storage/${biz.logo}` : null;
 
-    const printWin = window.open('', '_blank', 'width=900,height=700');
+    const metaParts = [];
+    if (biz.branch_name) metaParts.push(`الفرع: <strong>${biz.branch_name}</strong>`);
+    if (biz.tax_number) metaParts.push(`الرقم الضريبي: <strong>${biz.tax_number}</strong>`);
+    if (biz.commercial_register) metaParts.push(`السجل التجاري: <strong>${biz.commercial_register}</strong>`);
+    if (biz.phone) metaParts.push(`الهاتف: <strong>${biz.phone}</strong>`);
+
+    const headersHtml = printableColumns
+        .map((c) => `<th>${c.label}</th>`)
+        .join('');
+
+    const paymentStatusLabels = {
+        paid: 'مدفوع',
+        partial: 'مدفوع جزئياً',
+        unpaid: 'غير مدفوع',
+        due: 'غير مدفوع',
+    };
+    const nowrapKeys = new Set(['date', 'order_number', 'phone', 'payment_status', 'total_amount', 'paid_amount', 'due_amount', 'returns_due']);
+
+    const rowsHtml = rows
+        .map((r, i) => {
+            const cells = printableColumns
+                .map((c) => {
+                    let val = typeof c.accessor === 'function' ? c.accessor(r) : (r[c.key] ?? '—');
+                    if (c.key === 'payment_status') {
+                        const rawStatus = String(val ?? '').toLowerCase();
+                        val = paymentStatusLabels[rawStatus] || val;
+                    }
+                    const content = val === null || val === undefined || val === '' || val === '-' ? '—' : String(val);
+                    const statusClass = c.key === 'payment_status'
+                        ? ({ paid: 'status-paid', partial: 'status-partial', unpaid: 'status-unpaid', due: 'status-unpaid' }[String(typeof c.accessor === 'function' ? (r.payment_status ?? '') : (r[c.key] ?? '')).toLowerCase()] || '')
+                        : '';
+                    const direction = ['order_number', 'phone'].includes(c.key) ? ' dir="ltr"' : '';
+                    const classes = [nowrapKeys.has(c.key) ? 'nowrap numeric' : '', statusClass].filter(Boolean).join(' ');
+                    return `<td class="${classes}"${direction}>${content}</td>`;
+                })
+                .join('');
+            return `<tr class="${i % 2 === 0 ? 'even' : 'odd'}">${cells}</tr>`;
+        })
+        .join('');
+
+    const effectiveSummary = summaryRow || (printableColumns.some(c => c.summaryValue !== undefined) ? {} : null);
+    const summaryCells = effectiveSummary
+        ? printableColumns.map((c) => {
+            const val = typeof c.summaryAccessor === 'function'
+                ? c.summaryAccessor(effectiveSummary)
+                : (c.summaryValue !== undefined ? c.summaryValue : (effectiveSummary[c.key] ?? '—'));
+            return `<td class="${nowrapKeys.has(c.key) ? 'nowrap numeric' : ''}">${val === null || val === undefined || val === '' ? '—' : String(val)}</td>`;
+        }).join('')
+        : '';
+    const summaryHtml = effectiveSummary ? `<tfoot><tr>${summaryCells}</tr></tfoot>` : '';
+
+    const printWin = window.open('', '_blank', 'width=1050,height=750');
     if (!printWin) {
         window.print();
         return;
@@ -142,34 +202,160 @@ export function printTable(title, columns, rows) {
         <html dir="rtl" lang="ar">
         <head>
             <meta charset="utf-8">
-            <title>${title}</title>
+            <title>${title} - ${companyName}</title>
             <style>
-                body { font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; margin: 20px; direction: rtl; }
-                h2 { margin: 0 0 4px 0; color: #1e293b; font-size: 18px; }
-                p.meta { color: #64748b; font-size: 12px; margin: 0 0 16px 0; }
-                table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+                @page { size: auto; margin: 14mm; }
+                * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                body {
+                    font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+                    margin: 0;
+                    padding: 20px;
+                    direction: rtl;
+                    color: #0f172a;
+                    background: #fff;
+                }
+                .header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    border-bottom: 3px solid #0B1F3A;
+                    padding-bottom: 14px;
+                    margin-bottom: 18px;
+                }
+                .company-info h1 {
+                    margin: 0;
+                    font-size: 20px;
+                    font-weight: 800;
+                    color: #0B1F3A;
+                }
+                .company-en {
+                    font-size: 11px;
+                    color: #64748b;
+                    font-weight: 600;
+                    margin-top: 2px;
+                }
+                .company-meta {
+                    margin-top: 6px;
+                    font-size: 11px;
+                    color: #334155;
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 12px;
+                }
+                .report-badge {
+                    text-align: center;
+                    background: #f1f5f9;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 10px;
+                    padding: 10px 18px;
+                }
+                .report-badge h2 {
+                    margin: 0;
+                    font-size: 15px;
+                    font-weight: 800;
+                    color: #0B1F3A;
+                }
+                .report-badge .sub {
+                    margin-top: 4px;
+                    font-size: 11px;
+                    color: #475569;
+                }
+                table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    margin-top: 8px;
+                    font-size: 11.5px;
+                }
+                thead th {
+                    background: #e0ecff;
+                    color: #1e3a8a;
+                    font-weight: 700;
+                    padding: 6px 5px;
+                    border: 1px solid #bfdbfe;
+                    border-bottom: 1px solid #bfdbfe;
+                    text-align: right;
+                    white-space: nowrap;
+                    font-size: 10.75px;
+                }
+                tbody td {
+                    padding: 6px 5px;
+                    font-size: 10.75px;
+                    border: 1px solid #cbd5e1;
+                    text-align: right;
+                    vertical-align: middle;
+                }
+                tbody tr.odd {
+                    background: #f8fafc;
+                }
+                tbody tr.even {
+                    background: #ffffff;
+                }
+                td.nowrap { white-space: nowrap; }
+                td.numeric { font-variant-numeric: tabular-nums; }
+                td[dir="ltr"] { direction: ltr; unicode-bidi: isolate; }
+                td.status-paid, td.status-partial, td.status-unpaid {
+                    display: table-cell;
+                    font-weight: 700;
+                    text-align: center;
+                }
+                td.status-paid { background: #dcfce7; color: #166534; }
+                td.status-partial { background: #fef9c3; color: #854d0e; }
+                td.status-unpaid { background: #fee2e2; color: #991b1b; }
+                tfoot td {
+                    background: #f8fafc;
+                    color: #0f172a;
+                    font-weight: 800;
+                    border: 1px solid #cbd5e1;
+                    padding: 7px 5px;
+                    white-space: nowrap;
+                }
+                .footer {
+                    margin-top: 18px;
+                    padding-top: 10px;
+                    border-top: 1px solid #cbd5e1;
+                    display: flex;
+                    justify-content: space-between;
+                    font-size: 10.5px;
+                    color: #64748b;
+                }
                 @media print {
-                    button { display: none !important; }
-                    body { margin: 0; }
+                    body { padding: 0; }
+                    thead { display: table-header-group; }
+                    tfoot { display: table-footer-group; }
+                    tr, td, th { break-inside: avoid; page-break-inside: avoid; }
                 }
             </style>
         </head>
         <body>
-            <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1E6CB6;padding-bottom:10px;margin-bottom:15px;">
-                <div>
+            <div class="header">
+                <div class="company-info">
+                    <h1>${companyName}</h1>
+                    ${companyEn ? `<div class="company-en">${companyEn}</div>` : ''}
+                    ${metaParts.length ? `<div class="company-meta">${metaParts.join('')}</div>` : ''}
+                    ${biz.address ? `<div class="company-meta">العنوان: ${biz.address}</div>` : ''}
+                </div>
+                <div class="report-badge">
                     <h2>${title}</h2>
-                    <p class="meta">تاريخ الطباعة: ${new Date().toLocaleString('ar-SA')} | عدد السجلات: ${rows.length}</p>
+                    <div class="sub">تاريخ الطباعة: ${new Date().toLocaleString('ar-SA')} &nbsp;|&nbsp; السجلات: ${rows.length}</div>
                 </div>
-                <div style="text-align:left;">
-                    <strong style="color:#1E6CB6;font-size:14px;">نظام ERP المحاسبي</strong>
-                </div>
+                ${logoSrc ? `<img src="${logoSrc}" alt="${companyName}" style="max-height:60px;max-width:120px;object-fit:contain;" />` : ''}
             </div>
+
             <table>
                 <thead><tr>${headersHtml}</tr></thead>
                 <tbody>${rowsHtml}</tbody>
+                ${summaryHtml}
             </table>
+
+            <div class="footer">
+                <span>${companyName} — مستخرج آلي من النظام المحاسبي</span>
+                <span>عدد السجلات المطبوعة: ${rows.length}</span>
+            </div>
+
             <script>
-                window.onload = function() { window.print(); window.close(); }
+                window.onload = function() {
+                    setTimeout(function() { window.print(); window.close(); }, 150);
+                };
             </script>
         </body>
         </html>

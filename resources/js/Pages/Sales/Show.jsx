@@ -43,6 +43,9 @@ export default function SaleShow({
     const [signedUrlLoading, setSignedUrlLoading] = useState(false);
     const [copySuccess, setCopySuccess] = useState(false);
 
+    const selectablePaymentMethods = (paymentMethods || []).filter((pm) => !['credit', 'check'].includes(pm.type));
+    const defaultPaymentMethod = selectablePaymentMethods[0];
+
     const {
         data: paymentData,
         setData: setPaymentData,
@@ -53,12 +56,24 @@ export default function SaleShow({
     } = useForm({
         date: new Date().toISOString().split('T')[0],
         amount: Math.max(0, Number(sale.total_amount || 0) - Number(sale.paid_amount || 0)),
-        payment_method_id: paymentMethods[0]?.id ?? '',
-        treasury_id: treasuries[0]?.id ?? '',
-        bank_account_id: bankAccounts[0]?.id ?? '',
+        payment_method_id: defaultPaymentMethod?.id ?? '',
+        treasury_id: defaultPaymentMethod?.type === 'cash' ? (treasuries[0]?.id ?? '') : '',
+        bank_account_id: defaultPaymentMethod?.type === 'bank' ? (bankAccounts[0]?.id ?? '') : '',
         reference: '',
         notes: '',
     });
+
+    const selectedPaymentMethod = selectablePaymentMethods.find((pm) => String(pm.id) === String(paymentData.payment_method_id));
+
+    const handlePaymentMethodChange = (methodId) => {
+        const method = selectablePaymentMethods.find((pm) => String(pm.id) === String(methodId));
+        setPaymentData((prev) => ({
+            ...prev,
+            payment_method_id: methodId,
+            treasury_id: method?.type === 'cash' ? (prev.treasury_id || treasuries[0]?.id || '') : '',
+            bank_account_id: method?.type === 'bank' ? (prev.bank_account_id || bankAccounts[0]?.id || '') : '',
+        }));
+    };
 
     const handleRecordPayment = (e) => {
         e.preventDefault();
@@ -637,16 +652,50 @@ export default function SaleShow({
                             <label className="text-xs font-bold text-slate-800 mb-1.5 block">طريقة الدفع *</label>
                             <select
                                 value={paymentData.payment_method_id}
-                                onChange={(e) => setPaymentData('payment_method_id', e.target.value)}
+                                onChange={(e) => handlePaymentMethodChange(e.target.value)}
                                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-semibold"
                                 required
                             >
-                                {paymentMethods.map((pm) => (
+                                {selectablePaymentMethods.map((pm) => (
                                     <option key={pm.id} value={pm.id}>{pm.name}</option>
                                 ))}
                             </select>
                             {paymentErrors.payment_method_id && <p className="text-rose-600 text-xs mt-1 font-semibold">{paymentErrors.payment_method_id}</p>}
                         </div>
+
+                        {selectedPaymentMethod?.type === 'cash' && (
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">الخزينة</label>
+                                <select
+                                    value={paymentData.treasury_id}
+                                    onChange={(e) => setPaymentData('treasury_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-semibold"
+                                >
+                                    <option value="">الحساب الافتراضي للوسيلة</option>
+                                    {treasuries.map((t) => (
+                                        <option key={t.id} value={t.id}>{t.name}</option>
+                                    ))}
+                                </select>
+                                {paymentErrors.treasury_id && <p className="text-rose-600 text-xs mt-1 font-semibold">{paymentErrors.treasury_id}</p>}
+                            </div>
+                        )}
+
+                        {selectedPaymentMethod?.type === 'bank' && (
+                            <div>
+                                <label className="text-xs font-bold text-slate-800 mb-1.5 block">الحساب البنكي</label>
+                                <select
+                                    value={paymentData.bank_account_id}
+                                    onChange={(e) => setPaymentData('bank_account_id', e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-semibold"
+                                >
+                                    <option value="">الحساب الافتراضي للوسيلة</option>
+                                    {bankAccounts.map((b) => (
+                                        <option key={b.id} value={b.id}>{b.bank_name} ({b.account_number})</option>
+                                    ))}
+                                </select>
+                                {paymentErrors.bank_account_id && <p className="text-rose-600 text-xs mt-1 font-semibold">{paymentErrors.bank_account_id}</p>}
+                            </div>
+                        )}
 
                         <div>
                             <label className="text-xs font-bold text-slate-800 mb-1.5 block">رقم المرجع / الإيصال</label>

@@ -37,11 +37,13 @@ class StocktakingReportController extends Controller
         $balances = $query->paginate($perPage)->withQueryString();
 
         $serialCounts = $this->getSerialCounts($allowedWarehouseIds);
+        $pageProductIds = $balances->getCollection()->pluck('product_id')->unique()->filter()->values();
+        $movementMetrics = $this->getProductMovementMetrics($pageProductIds, $allowedWarehouseIds);
 
         $totalValuationCost = 0;
         $totalQty = 0;
 
-        $balances->getCollection()->transform(function ($item) use ($serialCounts, $canViewCost, &$totalValuationCost, &$totalQty) {
+        $balances->getCollection()->transform(function ($item) use ($serialCounts, $movementMetrics, $canViewCost, &$totalValuationCost, &$totalQty) {
             $product = $item->product;
             if (!$product) {
                 return $item;
@@ -55,9 +57,16 @@ class StocktakingReportController extends Controller
                 $item->current_stock = (float) $item->quantity;
             }
 
+            $item->barcode = $product->barcode ?? $item->variation?->sku ?? $product->sku ?? '';
+
             $unitCost = $canViewCost ? (float) $item->avg_cost : 0;
             $item->unit_cost = $unitCost;
             $item->total_cost = round($item->current_stock * $unitCost, 4);
+
+            $metrics = $movementMetrics->get($item->product_id) ?? (object) ['sold' => 0, 'transferred' => 0, 'adjusted' => 0];
+            $item->sold_quantity = (float) $metrics->sold;
+            $item->transferred_quantity = (float) $metrics->transferred;
+            $item->adjusted_quantity = (float) $metrics->adjusted;
 
             $totalQty += $item->current_stock;
             $totalValuationCost += $item->total_cost;
@@ -179,7 +188,7 @@ class StocktakingReportController extends Controller
 
         $query = StockBalance::query()
             ->with([
-                'product:id,name,sku,barcode,tracking_type,category_id,unit_id,reorder_level',
+                'product:id,name,sku,barcode,item_no,supplier_product_code,tracking_type,category_id,unit_id,reorder_level',
                 'product.category:id,name',
                 'product.unit:id,name,symbol',
                 'variation:id,name,sku',
@@ -222,9 +231,11 @@ class StocktakingReportController extends Controller
         $balances = $query->paginate($perPage)->withQueryString();
 
         $serialCounts = $this->getSerialCounts($allowedWarehouseIds);
+        $pageProductIds = $balances->getCollection()->pluck('product_id')->unique()->filter()->values();
+        $movementMetrics = $this->getProductMovementMetrics($pageProductIds, $allowedWarehouseIds);
         $totalQty = 0;
 
-        $balances->getCollection()->transform(function ($item) use ($serialCounts, &$totalQty) {
+        $balances->getCollection()->transform(function ($item) use ($serialCounts, $movementMetrics, &$totalQty) {
             $product = $item->product;
             if (!$product) {
                 return $item;
@@ -237,6 +248,12 @@ class StocktakingReportController extends Controller
             } else {
                 $item->current_stock = (float) $item->quantity;
             }
+
+            $item->barcode = $product->barcode ?? $item->variation?->sku ?? $product->sku ?? '';
+            $metrics = $movementMetrics->get($item->product_id) ?? (object) ['sold' => 0, 'transferred' => 0, 'adjusted' => 0];
+            $item->sold_quantity = (float) $metrics->sold;
+            $item->transferred_quantity = (float) $metrics->transferred;
+            $item->adjusted_quantity = (float) $metrics->adjusted;
 
             $totalQty += $item->current_stock;
 
@@ -460,7 +477,7 @@ class StocktakingReportController extends Controller
     {
         $query = StockBalance::query()
             ->with([
-                'product:id,name,sku,barcode,tracking_type,category_id,unit_id,selling_price,cost_price,reorder_level',
+                'product:id,name,sku,barcode,item_no,supplier_product_code,tracking_type,category_id,unit_id,selling_price,cost_price,reorder_level',
                 'product.category:id,name',
                 'product.unit:id,name,symbol',
                 'variation:id,name,sku,selling_price,cost_price',

@@ -196,6 +196,8 @@ Route::get('/inventory/reports/stocktaking-sale', [\App\Http\Controllers\Stockta
 Route::get('/inventory/reports/stocktaking-no-price', [\App\Http\Controllers\StocktakingReportController::class, 'noPrice'])->name('inventory.reports.stocktaking_no_price');
 Route::get('/inventory/reports/summary', [\App\Http\Controllers\StocktakingReportController::class, 'summary'])->name('inventory.reports.summary');
 Route::get('/inventory/reports/product-ledger/{product?}', [\App\Http\Controllers\StocktakingReportController::class, 'productLedger'])->name('inventory.reports.product_ledger');
+Route::get('/inventory/stocktaking-session', [\App\Http\Controllers\StocktakingSessionController::class, 'index'])->name('inventory.stocktaking_session');
+Route::post('/inventory/stocktaking-session', [\App\Http\Controllers\StocktakingSessionController::class, 'store'])->name('inventory.stocktaking_session.store');
 
 // أذونات الصرف
 Route::get('/inventory/vouchers/delivery', [\App\Http\Controllers\StockVoucherController::class, 'deliveryIndex'])->name('inventory.vouchers.delivery');
@@ -376,10 +378,20 @@ Route::get('/maintenance', fn () => abort(404));
 // ==========================================
 // 10. المصاريف
 // ==========================================
-Route::get('/expenses', fn () => $renderModule('المصاريف', '/expenses', 'المصاريف', 'expenses'))->name('expenses');
-Route::get('/expenses/list', fn () => $renderModule('قائمة المصاريف', '/expenses/list', 'المصاريف', 'expenses_list'));
-Route::get('/expenses/create', fn () => $renderModule('إضافة المصاريف', '/expenses/create', 'المصاريف', 'expenses_create'));
-Route::get('/expenses/categories', fn () => $renderModule('فئات المصاريف', '/expenses/categories', 'المصاريف', 'expenses_categories'));
+Route::get('/expenses', [\App\Http\Controllers\ExpenseController::class, 'index'])->name('expenses');
+Route::get('/expenses/list', [\App\Http\Controllers\ExpenseController::class, 'index'])->name('expenses.index');
+Route::get('/expenses/create', [\App\Http\Controllers\ExpenseController::class, 'create'])->name('expenses.create');
+Route::post('/expenses', [\App\Http\Controllers\ExpenseController::class, 'store'])->name('expenses.store');
+Route::get('/expenses/categories', [\App\Http\Controllers\ExpenseCategoryController::class, 'index'])->name('expenses.categories.index');
+Route::post('/expenses/categories', [\App\Http\Controllers\ExpenseCategoryController::class, 'store'])->name('expenses.categories.store');
+Route::put('/expenses/categories/{expenseCategory}', [\App\Http\Controllers\ExpenseCategoryController::class, 'update'])->whereNumber('expenseCategory')->name('expenses.categories.update');
+Route::delete('/expenses/categories/{expenseCategory}', [\App\Http\Controllers\ExpenseCategoryController::class, 'destroy'])->whereNumber('expenseCategory')->name('expenses.categories.destroy');
+Route::get('/expenses/{expense}', [\App\Http\Controllers\ExpenseController::class, 'show'])->whereNumber('expense')->name('expenses.show');
+Route::get('/expenses/{expense}/edit', [\App\Http\Controllers\ExpenseController::class, 'edit'])->whereNumber('expense')->name('expenses.edit');
+Route::put('/expenses/{expense}', [\App\Http\Controllers\ExpenseController::class, 'update'])->whereNumber('expense')->name('expenses.update');
+Route::post('/expenses/{expense}/post', [\App\Http\Controllers\ExpenseController::class, 'post'])->whereNumber('expense')->name('expenses.post');
+Route::get('/expenses/{expense}/print', [\App\Http\Controllers\ExpenseController::class, 'print'])->whereNumber('expense')->name('expenses.print');
+Route::delete('/expenses/{expense}', [\App\Http\Controllers\ExpenseController::class, 'destroy'])->whereNumber('expense')->name('expenses.destroy');
 
 // ==========================================
 // 11. مراكز التكلفة (معطلة -> 404)
@@ -403,66 +415,100 @@ Route::put('/accounts/{account}', [AccountController::class, 'update'])->name('a
 Route::delete('/accounts/{account}', [AccountController::class, 'destroy'])->name('accounts.destroy');
 Route::post('/accounts/{account}/toggle-active', [AccountController::class, 'toggleActive'])->name('accounts.toggle_active');
 Route::get('/accounts/list', [AccountController::class, 'index'])->name('accounts.list');
-Route::get('/accounts/budget', function () use ($renderModule) {
-    abort_unless(request()->user()?->can('accounts.budget.view') || request()->user()?->can('accounts.view'), 403);
-    return $renderModule('الميزانية', '/accounts/budget', 'الحسابات', 'accounts_budget');
-});
-Route::get('/accounts/trial-balance', function () use ($renderModule) {
-    abort_unless(request()->user()?->can('accounts.trial_balance.view') || request()->user()?->can('accounts.view'), 403);
-    return $renderModule('ميزان المراجعة', '/accounts/trial-balance', 'الحسابات', 'accounts_trial_balance');
-});
-Route::get('/accounts/cash-flow', function () use ($renderModule) {
-    abort_unless(request()->user()?->can('accounts.cash_flow.view') || request()->user()?->can('accounts.view'), 403);
-    return $renderModule('التدفق النقدي', '/accounts/cash-flow', 'الحسابات', 'accounts_cash_flow');
-});
-Route::get('/accounts/collected-invoices', function () use ($renderModule) {
-    abort_unless(request()->user()?->can('accounts.collected_invoices.view') || request()->user()?->can('accounts.view'), 403);
-    return $renderModule('الفواتير المحصلة', '/accounts/collected-invoices', 'الحسابات', 'accounts_collected_invoices');
-});
+Route::get('/accounts/budget', [\App\Http\Controllers\BudgetController::class, 'index'])->name('accounts.budget');
+Route::get('/accounts/trial-balance', [\App\Http\Controllers\FinancialReportController::class, 'trialBalance'])->name('accounts.trial_balance');
+Route::get('/accounts/cash-flow', [\App\Http\Controllers\FinancialReportController::class, 'cashFlow'])->name('accounts.cash_flow');
+Route::get('/accounts/collected-invoices', [AccountController::class, 'collectedInvoices'])->name('accounts.collected_invoices');
 
 // ==========================================
 // 14. المحاسبة
 // ==========================================
-Route::get('/accounting', function () use ($renderModule) {
-    abort_unless(request()->user()?->can('accounting.view'), 403, 'غير مصرح لك بالوصول للمحاسبة.');
-    return $renderModule('المحاسبة', '/accounting', 'المحاسبة', 'accounting');
-})->name('accounting');
-Route::get('/accounting/journals', function () use ($renderModule) {
-    abort_unless(request()->user()?->can('accounting.view') || request()->user()?->can('journal.create'), 403, 'غير مصرح لك بقيود اليومية.');
-    return $renderModule('قيود اليومية', '/accounting/journals', 'المحاسبة', 'accounting_journals');
-})->name('accounting.journals');
-Route::get('/journal', function () use ($renderModule) {
-    abort_unless(request()->user()?->can('accounting.view') || request()->user()?->can('journal.create'), 403, 'غير مصرح لك بقيود اليومية.');
-    return $renderModule('قيود اليومية', '/journal', 'المحاسبة', 'journal');
-})->name('journal');
+Route::get('/accounting', [\App\Http\Controllers\AccountingOverviewController::class, 'index'])->name('accounting');
+
+Route::get('/accounting/journals', [\App\Http\Controllers\JournalEntryController::class, 'index'])->name('accounting.journals');
+Route::get('/journal', [\App\Http\Controllers\JournalEntryController::class, 'index'])->name('journal');
+
+Route::get('/accounting/opening-balances', [\App\Http\Controllers\JournalEntryController::class, 'openingBalances'])->name('accounting.opening_balances');
+Route::get('/accounting/opening-balances/create', [\App\Http\Controllers\JournalEntryController::class, 'createOpening'])->name('accounting.opening_balances.create');
+
+Route::get('/accounting/journals/create', [\App\Http\Controllers\JournalEntryController::class, 'create'])->name('accounting.journals.create');
+Route::post('/accounting/journals', [\App\Http\Controllers\JournalEntryController::class, 'store'])->name('accounting.journals.store');
+Route::get('/accounting/journals/{journalEntry}', [\App\Http\Controllers\JournalEntryController::class, 'show'])->whereNumber('journalEntry')->name('accounting.journals.show');
+Route::get('/accounting/journals/{journalEntry}/print', [\App\Http\Controllers\JournalEntryController::class, 'print'])->whereNumber('journalEntry')->name('accounting.journals.print');
+Route::get('/accounting/journals/{journalEntry}/edit', [\App\Http\Controllers\JournalEntryController::class, 'edit'])->whereNumber('journalEntry')->name('accounting.journals.edit');
+Route::put('/accounting/journals/{journalEntry}', [\App\Http\Controllers\JournalEntryController::class, 'update'])->whereNumber('journalEntry')->name('accounting.journals.update');
+Route::post('/accounting/journals/{journalEntry}/post', [\App\Http\Controllers\JournalEntryController::class, 'post'])->whereNumber('journalEntry')->name('accounting.journals.post');
+Route::post('/accounting/journals/{journalEntry}/reverse', [\App\Http\Controllers\JournalEntryController::class, 'reverse'])->whereNumber('journalEntry')->name('accounting.journals.reverse');
+Route::delete('/accounting/journals/{journalEntry}', [\App\Http\Controllers\JournalEntryController::class, 'destroy'])->whereNumber('journalEntry')->name('accounting.journals.destroy');
+
+Route::get('/accounting/settings', [\App\Http\Controllers\AccountingSettingsController::class, 'index'])->name('accounting.settings');
+Route::post('/accounting/settings', [\App\Http\Controllers\AccountingSettingsController::class, 'update'])->name('accounting.settings.update');
+
+Route::get('/accounting/operations', [\App\Http\Controllers\OperationalAccountingController::class, 'index'])->name('accounting.operations');
+Route::post('/accounting/operations/post', [\App\Http\Controllers\OperationalAccountingController::class, 'post'])->name('accounting.operations.post');
+
+Route::get('/accounting/reports', [\App\Http\Controllers\FinancialReportController::class, 'index'])->name('accounting.reports');
+Route::get('/accounting/reports/ledger', [\App\Http\Controllers\FinancialReportController::class, 'ledger'])->name('accounting.ledger');
+Route::get('/accounting/reports/trial-balance', [\App\Http\Controllers\FinancialReportController::class, 'trialBalance'])->name('accounting.trial_balance');
+Route::get('/accounting/reports/income-statement', [\App\Http\Controllers\FinancialReportController::class, 'incomeStatement'])->name('accounting.income_statement');
+Route::get('/accounting/reports/balance-sheet', [\App\Http\Controllers\FinancialReportController::class, 'balanceSheet'])->name('accounting.balance_sheet');
+Route::get('/accounting/reports/cash-flow', [\App\Http\Controllers\FinancialReportController::class, 'cashFlow'])->name('accounting.cash_flow');
+Route::get('/accounting/reports/builder', [\App\Http\Controllers\FinancialReportController::class, 'builder'])->name('accounting.reports.builder');
+Route::post('/accounting/reports/builder', [\App\Http\Controllers\FinancialReportController::class, 'saveBuilder'])->name('accounting.reports.builder.save');
+
+Route::get('/accounting/budgets', [\App\Http\Controllers\BudgetController::class, 'index'])->name('accounting.budgets');
+Route::get('/accounting/budgets/create', [\App\Http\Controllers\BudgetController::class, 'create'])->name('accounting.budgets.create');
+Route::post('/accounting/budgets', [\App\Http\Controllers\BudgetController::class, 'store'])->name('accounting.budgets.store');
+Route::get('/accounting/budgets/{budget}', [\App\Http\Controllers\BudgetController::class, 'show'])->whereNumber('budget')->name('accounting.budgets.show');
+Route::get('/accounting/budgets/{budget}/edit', [\App\Http\Controllers\BudgetController::class, 'edit'])->whereNumber('budget')->name('accounting.budgets.edit');
+Route::put('/accounting/budgets/{budget}', [\App\Http\Controllers\BudgetController::class, 'update'])->whereNumber('budget')->name('accounting.budgets.update');
+Route::post('/accounting/budgets/{budget}/approve', [\App\Http\Controllers\BudgetController::class, 'approve'])->whereNumber('budget')->name('accounting.budgets.approve');
+Route::delete('/accounting/budgets/{budget}', [\App\Http\Controllers\BudgetController::class, 'destroy'])->whereNumber('budget')->name('accounting.budgets.destroy');
+
+Route::get('/accounting/closing', [\App\Http\Controllers\FiscalClosingController::class, 'index'])->name('accounting.closing');
+Route::post('/accounting/closing/years/{fiscalYear}/generate-periods', [\App\Http\Controllers\FiscalClosingController::class, 'generatePeriods'])->whereNumber('fiscalYear')->name('accounting.closing.generate_periods');
+Route::post('/accounting/closing/periods/{fiscalPeriod}/close', [\App\Http\Controllers\FiscalClosingController::class, 'closePeriod'])->whereNumber('fiscalPeriod')->name('accounting.closing.close_period');
+Route::post('/accounting/closing/periods/{fiscalPeriod}/reopen', [\App\Http\Controllers\FiscalClosingController::class, 'reopenPeriod'])->whereNumber('fiscalPeriod')->name('accounting.closing.reopen_period');
+Route::post('/accounting/closing/years/{fiscalYear}/close', [\App\Http\Controllers\FiscalClosingController::class, 'closeYear'])->whereNumber('fiscalYear')->name('accounting.closing.close_year');
 
 // ==========================================
 // 15. الزكاة
 // ==========================================
-Route::get('/tax-zakat', fn () => $renderModule('الزكاة', '/tax-zakat', 'الزكاة', 'zakat'))->name('zakat');
+Route::get('/tax-zakat', [\App\Http\Controllers\ZakatController::class, 'index'])->name('zakat');
+Route::post('/tax-zakat/sales/{saleOrder}/sync', [\App\Http\Controllers\ZakatController::class, 'syncInvoice'])->whereNumber('saleOrder')->name('zakat.sales.sync');
+Route::post('/tax-zakat/sales/bulk-sync', [\App\Http\Controllers\ZakatController::class, 'bulkSyncInvoices'])->name('zakat.sales.bulk_sync');
+Route::post('/tax-zakat/returns/{saleReturn}/sync', [\App\Http\Controllers\ZakatController::class, 'syncReturn'])->whereNumber('saleReturn')->name('zakat.returns.sync');
+Route::post('/tax-zakat/settings/compliance', [\App\Http\Controllers\ZakatController::class, 'updateCompliance'])->name('zakat.settings.compliance');
+Route::post('/tax-zakat/settings/auto-sync', [\App\Http\Controllers\ZakatController::class, 'updateAutoSync'])->name('zakat.settings.auto_sync');
+Route::post('/tax-zakat/simulation/cancel', [\App\Http\Controllers\ZakatController::class, 'cancelSimulationSync'])->name('zakat.simulation.cancel');
+Route::post('/tax-zakat/onboarding/{branch}', [\App\Http\Controllers\ZakatController::class, 'submitOnboarding'])->whereNumber('branch')->name('zakat.onboarding.submit');
 
 // ==========================================
 // 16. التقارير
 // ==========================================
-Route::get('/reports', fn () => $renderModule('التقارير', '/reports', 'التقارير', 'reports'))->name('reports');
-Route::get('/reports/profit-loss', fn () => $renderModule('تقرير الربح / الخسارة', '/reports/profit-loss', 'التقارير', 'reports_profit_loss'));
-Route::get('/reports/customer-profitability', fn () => $renderModule('الربحية بالعملاء', '/reports/customer-profitability', 'التقارير', 'reports_customer_profitability'));
-Route::get('/reports/taxes', fn () => $renderModule('تقرير الضرائب', '/reports/taxes', 'التقارير', 'reports_taxes'));
-Route::get('/reports/suppliers-customers', fn () => $renderModule('تقرير الموردين والعملاء', '/reports/suppliers-customers', 'التقارير', 'reports_suppliers_customers'));
-Route::get('/reports/customer-groups', fn () => $renderModule('تقرير مجموعات العملاء', '/reports/customer-groups', 'التقارير', 'reports_customer_groups'));
-Route::get('/reports/stock', fn () => $renderModule('تقرير المخزون', '/reports/stock', 'التقارير', 'reports_stock'));
-Route::get('/reports/serial-tracking', fn () => $renderModule('تتبع السريال', '/reports/serial-tracking', 'التقارير', 'reports_serial_tracking'));
-Route::get('/reports/serials-profit', fn () => $renderModule('تقرير أرباح السريالات', '/reports/serials-profit', 'التقارير', 'reports_serials_profit'));
-Route::get('/reports/damaged-stock', fn () => $renderModule('تقرير المخزون التالف', '/reports/damaged-stock', 'التقارير', 'reports_damaged_stock'));
-Route::get('/reports/trending-products', fn () => $renderModule('المنتجات الشائعة', '/reports/trending-products', 'التقارير', 'reports_trending_products'));
-Route::get('/reports/expenses', fn () => $renderModule('تقرير المصاريف', '/reports/expenses', 'التقارير', 'reports_expenses'));
-Route::get('/reports/delegates', fn () => $renderModule('تقرير المندوبية', '/reports/delegates', 'التقارير', 'reports_delegates'));
-Route::get('/reports/sales-representative', fn () => $renderModule('تقرير مندوب المبيعات', '/reports/sales-representative', 'التقارير', 'reports_sales_representative'));
-Route::get('/reports/sales-summary', fn () => $renderModule('ملخص تقرير المبيعات', '/reports/sales-summary', 'التقارير', 'reports_sales_summary'));
-Route::get('/reports/net-sales-returns', fn () => $renderModule('صافي المبيعات والمرجوعات', '/reports/net-sales-returns', 'التقارير', 'reports_net_sales_returns'));
-Route::get('/reports/customers-net-sales', fn () => $renderModule('صافي مبيعات العملاء', '/reports/customers-net-sales', 'التقارير', 'reports_customers_net_sales'));
-Route::get('/reports/price-list', fn () => $renderModule('قائمة الأسعار', '/reports/price-list', 'التقارير', 'reports_price_list'));
-Route::get('/reports/activity-log', fn () => $renderModule('سجل النشاطات', '/reports/activity-log', 'التقارير', 'reports_activity_log'));
+Route::get('/reports', [\App\Http\Controllers\ReportsController::class, 'index'])->name('reports');
+Route::get('/reports/profit-loss', [\App\Http\Controllers\ReportsController::class, 'profitLoss'])->name('reports.profit_loss');
+Route::get('/reports/customer-profitability', [\App\Http\Controllers\ReportsController::class, 'customerProfitability'])->name('reports.customer_profitability');
+Route::get('/reports/taxes', [\App\Http\Controllers\ReportsController::class, 'taxes'])->name('reports.taxes');
+Route::get('/reports/suppliers-customers', [\App\Http\Controllers\ReportsController::class, 'suppliersCustomers'])->name('reports.suppliers_customers');
+Route::get('/reports/customer-groups', [\App\Http\Controllers\ReportsController::class, 'customerGroups'])->name('reports.customer_groups');
+Route::get('/reports/stock', [\App\Http\Controllers\InventoryAnalyticsReportController::class, 'stock'])->name('reports.stock');
+Route::get('/reports/serial-tracking', [\App\Http\Controllers\InventoryAnalyticsReportController::class, 'serialTracking'])->name('reports.serial_tracking');
+Route::get('/reports/serials-profit', [\App\Http\Controllers\ReportsController::class, 'serialsProfit'])->name('reports.serials_profit');
+Route::get('/reports/damaged-stock', [\App\Http\Controllers\InventoryAnalyticsReportController::class, 'damagedStock'])->name('reports.damaged_stock');
+Route::get('/reports/damaged-stock/{damagedStock}', [\App\Http\Controllers\ReportsController::class, 'damagedStockDetails'])->name('reports.damaged_stock.details');
+Route::get('/reports/trending-products', [\App\Http\Controllers\InventoryAnalyticsReportController::class, 'trendingProducts'])->name('reports.trending_products');
+Route::get('/reports/expenses', [\App\Http\Controllers\ReportsController::class, 'expenses'])->name('reports.expenses');
+Route::get('/reports/shift-register', [\App\Http\Controllers\ReportsController::class, 'shiftRegister'])->name('reports.shift_register');
+Route::get('/reports/shift-register/{session}', [\App\Http\Controllers\ReportsController::class, 'shiftRegisterDetails'])->name('reports.shift_register.details');
+Route::get('/reports/delegates', [\App\Http\Controllers\ReportsController::class, 'salesRepresentative'])->name('reports.delegates');
+Route::get('/reports/sales-representative', [\App\Http\Controllers\ReportsController::class, 'salesRepresentative'])->name('reports.sales_representative');
+Route::get('/reports/sales-summary', [\App\Http\Controllers\ReportsController::class, 'salesSummary'])->name('reports.sales_summary');
+Route::get('/reports/net-sales-returns', [\App\Http\Controllers\ReportsController::class, 'netSalesReturns'])->name('reports.net_sales_returns');
+Route::get('/reports/customers-net-sales', [\App\Http\Controllers\ReportsController::class, 'customersNetSales'])->name('reports.customers_net_sales');
+Route::get('/reports/price-list', [\App\Http\Controllers\ReportsController::class, 'priceList'])->name('reports.price_list');
+Route::patch('/reports/price-list/{product}', [\App\Http\Controllers\ReportsController::class, 'updateProductPrice'])->name('reports.price_list.update');
+Route::get('/reports/activity-log', [\App\Http\Controllers\ReportsController::class, 'activityLog'])->name('reports.activity_log');
 
 // ==========================================
 // 17. المقاولات (معطلة -> 404)
@@ -470,9 +516,45 @@ Route::get('/reports/activity-log', fn () => $renderModule('سجل النشاط�
 Route::get('/contracting', fn () => abort(404));
 
 // ==========================================
-// 18. نماذج الإشعارات
+// 18. نماذج الإشعارات ومركز الإشعارات
 // ==========================================
-Route::get('/notifications/templates', fn () => $renderModule('نماذج الإشعارات', '/notifications/templates', 'نماذج الإشعارات', 'notification_templates'))->name('notifications');
+Route::prefix('notifications')->name('notifications.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\NotificationCenterController::class, 'index'])->name('index');
+    Route::get('/overview', [\App\Http\Controllers\NotificationCenterController::class, 'overview'])->name('overview');
+    Route::get('/settings', [\App\Http\Controllers\NotificationCenterController::class, 'settings'])->name('settings');
+    Route::get('/feed', [\App\Http\Controllers\NotificationCenterController::class, 'feed'])->name('feed');
+    Route::post('/read-all', [\App\Http\Controllers\NotificationCenterController::class, 'markAllAsRead'])->name('read-all');
+    Route::post('/{id}/read', [\App\Http\Controllers\NotificationCenterController::class, 'markAsRead'])->name('read');
+    Route::put('/preferences', [\App\Http\Controllers\NotificationCenterController::class, 'updatePreferences'])->name('preferences.update');
+});
+
+Route::prefix('email-reports')->name('email_reports.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\EmailReportController::class, 'index'])->name('index');
+    Route::get('/scheduled', [\App\Http\Controllers\EmailReportController::class, 'scheduled'])->name('scheduled');
+    Route::get('/create', [\App\Http\Controllers\EmailReportController::class, 'create'])->name('create');
+    Route::post('/', [\App\Http\Controllers\EmailReportController::class, 'store'])->name('store');
+    Route::get('/logs', [\App\Http\Controllers\EmailReportController::class, 'logs'])->name('logs');
+    Route::post('/logs/{logId}/retry', [\App\Http\Controllers\EmailReportController::class, 'retryLog'])->name('logs.retry');
+    Route::get('/{id}/edit', [\App\Http\Controllers\EmailReportController::class, 'edit'])->whereNumber('id')->name('edit');
+    Route::put('/{id}', [\App\Http\Controllers\EmailReportController::class, 'update'])->whereNumber('id')->name('update');
+    Route::patch('/{id}/toggle', [\App\Http\Controllers\EmailReportController::class, 'toggle'])->whereNumber('id')->name('toggle');
+    Route::post('/{id}/send-now', [\App\Http\Controllers\EmailReportController::class, 'sendNow'])->whereNumber('id')->name('send_now');
+    Route::delete('/{id}', [\App\Http\Controllers\EmailReportController::class, 'destroy'])->whereNumber('id')->name('destroy');
+    Route::get('/{id}', [\App\Http\Controllers\EmailReportController::class, 'show'])->whereNumber('id')->name('show');
+});
+
+Route::prefix('notifications/templates')->name('notifications.templates.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\NotificationTemplateController::class, 'index'])->name('index');
+    Route::get('/create', [\App\Http\Controllers\NotificationTemplateController::class, 'create'])->name('create');
+    Route::post('/', [\App\Http\Controllers\NotificationTemplateController::class, 'store'])->name('store');
+    Route::post('/preview', [\App\Http\Controllers\NotificationTemplateController::class, 'preview'])->name('preview');
+    Route::get('/{template}/edit', [\App\Http\Controllers\NotificationTemplateController::class, 'edit'])->name('edit');
+    Route::get('/{template}', [\App\Http\Controllers\NotificationTemplateController::class, 'show'])->name('show');
+    Route::put('/{template}', [\App\Http\Controllers\NotificationTemplateController::class, 'update'])->name('update');
+    Route::post('/{template}/toggle-active', [\App\Http\Controllers\NotificationTemplateController::class, 'toggleActive'])->name('toggle-active');
+    Route::post('/{template}/duplicate', [\App\Http\Controllers\NotificationTemplateController::class, 'duplicate'])->name('duplicate');
+    Route::delete('/{template}', [\App\Http\Controllers\NotificationTemplateController::class, 'destroy'])->name('destroy');
+});
 
 // ==========================================
 // 19. إعدادات
@@ -480,18 +562,41 @@ Route::get('/notifications/templates', fn () => $renderModule('نماذج الإ
 Route::get('/settings', [\App\Http\Controllers\SettingsController::class, 'business'])->name('settings');
 Route::get('/settings/business', [\App\Http\Controllers\SettingsController::class, 'business'])->name('settings.business');
 Route::post('/settings/business', [\App\Http\Controllers\SettingsController::class, 'updateBusiness'])->name('settings.business.update');
+Route::put('/settings/business/group/{group}', [\App\Http\Controllers\SettingsController::class, 'updateSettingsGroup'])->name('settings.business.group.update');
+Route::post('/settings/business/test-email', [\App\Http\Controllers\SettingsController::class, 'testEmailConnection'])->name('settings.business.test_email');
 
 Route::get('/settings/branches', [\App\Http\Controllers\SettingsController::class, 'branches'])->name('settings.branches');
 Route::post('/settings/branches', [\App\Http\Controllers\SettingsController::class, 'storeBranch'])->name('settings.branches.store');
+Route::put('/settings/branches/{branch}', [\App\Http\Controllers\SettingsController::class, 'updateBranch'])->whereNumber('branch')->name('settings.branches.update');
+Route::patch('/settings/branches/{branch}/toggle-active', [\App\Http\Controllers\SettingsController::class, 'toggleBranchActive'])->whereNumber('branch')->name('settings.branches.toggle');
+Route::get('/settings/branches/{branch}/invoice-settings', [\App\Http\Controllers\SettingsController::class, 'branchInvoiceSettings'])->whereNumber('branch')->name('settings.branches.invoice_settings');
+Route::put('/settings/branches/{branch}/invoice-settings', [\App\Http\Controllers\SettingsController::class, 'updateBranchInvoiceSettings'])->whereNumber('branch')->name('settings.branches.invoice_settings.update');
 
-Route::get('/settings/invoices', fn () => $renderModule('إعدادات الفواتير', '/settings/invoices', 'إعدادات', 'settings_invoices'));
+Route::get('/settings/invoices', [\App\Http\Controllers\SettingsController::class, 'invoices'])->name('settings.invoices');
+Route::post('/settings/invoices', [\App\Http\Controllers\SettingsController::class, 'storeInvoiceSequence'])->name('settings.invoices.store');
+Route::put('/settings/invoices/{sequence}', [\App\Http\Controllers\SettingsController::class, 'updateInvoiceSequence'])->whereNumber('sequence')->name('settings.invoices.update');
+Route::delete('/settings/invoices/{sequence}', [\App\Http\Controllers\SettingsController::class, 'destroyInvoiceSequence'])->whereNumber('sequence')->name('settings.invoices.destroy');
 
 Route::get('/settings/shipping-companies', [\App\Http\Controllers\SettingsController::class, 'shippingCompanies'])->name('settings.shipping_companies');
 Route::post('/settings/shipping-companies', [\App\Http\Controllers\SettingsController::class, 'storeShippingCompany'])->name('settings.shipping_companies.store');
 
 Route::get('/settings/currencies', fn () => $renderModule('العملات وأسعار الصرف', '/settings/currencies', 'إعدادات', 'settings_currencies'));
-Route::get('/settings/barcodes', fn () => $renderModule('إعدادات الباركوود', '/settings/barcodes', 'إعدادات', 'settings_barcodes'));
-Route::get('/settings/receipt-printers', fn () => $renderModule('طابعات الإيصالات', '/settings/receipt-printers', 'إعدادات', 'settings_receipt_printers'));
+Route::get('/settings/barcodes', [\App\Http\Controllers\SettingsController::class, 'barcodes'])->name('settings.barcodes');
+Route::post('/settings/barcodes', [\App\Http\Controllers\SettingsController::class, 'storeBarcode'])->name('settings.barcodes.store');
+Route::put('/settings/barcodes/{barcode}', [\App\Http\Controllers\SettingsController::class, 'updateBarcode'])->whereNumber('barcode')->name('settings.barcodes.update');
+Route::delete('/settings/barcodes/{barcode}', [\App\Http\Controllers\SettingsController::class, 'destroyBarcode'])->whereNumber('barcode')->name('settings.barcodes.destroy');
+
+Route::get('/settings/receipt-printers', [\App\Http\Controllers\SettingsController::class, 'receiptPrinters'])->name('settings.receipt_printers');
+Route::post('/settings/receipt-printers', [\App\Http\Controllers\SettingsController::class, 'storeReceiptPrinter'])->name('settings.receipt_printers.store');
+Route::put('/settings/receipt-printers/{printer}', [\App\Http\Controllers\SettingsController::class, 'updateReceiptPrinter'])->whereNumber('printer')->name('settings.receipt_printers.update');
+Route::delete('/settings/receipt-printers/{printer}', [\App\Http\Controllers\SettingsController::class, 'destroyReceiptPrinter'])->whereNumber('printer')->name('settings.receipt_printers.destroy');
+
+Route::post('/settings/invoice-layouts', [\App\Http\Controllers\SettingsController::class, 'storeInvoiceLayout'])->name('settings.invoice_layouts.store');
+Route::put('/settings/invoice-layouts/{layout}', [\App\Http\Controllers\SettingsController::class, 'updateInvoiceLayout'])->whereNumber('layout')->name('settings.invoice_layouts.update');
+Route::delete('/settings/invoice-layouts/{layout}', [\App\Http\Controllers\SettingsController::class, 'destroyInvoiceLayout'])->whereNumber('layout')->name('settings.invoice_layouts.destroy');
+
+Route::post('/settings/tax-groups', [\App\Http\Controllers\SettingsController::class, 'storeTaxGroup'])->name('settings.tax_groups.store');
+Route::delete('/settings/tax-groups/{taxGroup}', [\App\Http\Controllers\SettingsController::class, 'destroyTaxGroup'])->whereNumber('taxGroup')->name('settings.tax_groups.destroy');
 
 Route::get('/settings/tax-rates', [\App\Http\Controllers\SettingsController::class, 'taxRates'])->name('settings.tax_rates');
 Route::post('/settings/tax-rates', [\App\Http\Controllers\SettingsController::class, 'storeTaxRate'])->name('settings.tax_rates.store');
@@ -501,20 +606,57 @@ Route::get('/settings/subscription', fn () => abort(404)); // بند اشترا�
 // ==========================================
 // 20. الحسابات العامة
 // ==========================================
-Route::get('/general-ledger', fn () => $renderModule('الحسابات العامة', '/general-ledger', 'الحسابات العامة', 'general_accounts'))->name('general_accounts');
-Route::get('/general-ledger/checks/report', fn () => $renderModule('تقرير الشيكات', '/general-ledger/checks/report', 'الحسابات العامة', 'general_accounts_checks_report'));
-Route::get('/general-ledger/checks/issued/create', fn () => $renderModule('إنشاء شيك صادر', '/general-ledger/checks/issued/create', 'الحسابات العامة', 'general_accounts_issued_check_create'));
-Route::get('/general-ledger/checks/received/create', fn () => $renderModule('إنشاء شيك وارد', '/general-ledger/checks/received/create', 'الحسابات العامة', 'general_accounts_received_check_create'));
-Route::get('/general-ledger/checks/transactions', fn () => $renderModule('حركة الشيكات', '/general-ledger/checks/transactions', 'الحسابات العامة', 'general_accounts_checks_transactions'));
-Route::get('/general-ledger/checks/transactions-report', fn () => $renderModule('تقرير حركة الشيكات', '/general-ledger/checks/transactions-report', 'الحسابات العامة', 'general_accounts_checks_transactions_report'));
-Route::get('/general-ledger/vouchers', fn () => $renderModule('السندات', '/general-ledger/vouchers', 'الحسابات العامة', 'general_accounts_vouchers'));
-Route::get('/general-ledger/vouchers/payment/create', fn () => $renderModule('إنشاء سند صرف نقدي', '/general-ledger/vouchers/payment/create', 'الحسابات العامة', 'general_accounts_payment_voucher_create'));
-Route::get('/general-ledger/vouchers/receipt/create', fn () => $renderModule('إنشاء سند استلام نقدي', '/general-ledger/vouchers/receipt/create', 'الحسابات العامة', 'general_accounts_receipt_voucher_create'));
-Route::get('/general-ledger/treasury/statement', fn () => $renderModule('كشف حركة الخزينة', '/general-ledger/treasury/statement', 'الحسابات العامة', 'general_accounts_treasury_statement'));
-Route::get('/general-ledger/bank-transfers', fn () => $renderModule('التحويلات البنكية', '/general-ledger/bank-transfers', 'الحسابات العامة', 'general_accounts_bank_transfers'));
-Route::get('/general-ledger/bank-transfers/deposit/create', fn () => $renderModule('إنشاء إيداع بنكي', '/general-ledger/bank-transfers/deposit/create', 'الحسابات العامة', 'general_accounts_bank_deposit_create'));
-Route::get('/general-ledger/bank-transfers/withdrawal/create', fn () => $renderModule('إنشاء سحب بنكي', '/general-ledger/bank-transfers/withdrawal/create', 'الحسابات العامة', 'general_accounts_bank_withdrawal_create'));
-Route::get('/general-ledger/bank/statement', fn () => $renderModule('كشف حركة البنك', '/general-ledger/bank/statement', 'الحسابات العامة', 'general_accounts_bank_statement'));
+Route::get('/general-ledger', [\App\Http\Controllers\GeneralLedgerController::class, 'index'])->name('general_accounts');
+
+// إدارة الخزائن والحسابات البنكية
+Route::get('/general-ledger/treasuries', [\App\Http\Controllers\TreasuryController::class, 'index'])->name('general_accounts.treasuries.index');
+Route::post('/general-ledger/treasuries', [\App\Http\Controllers\TreasuryController::class, 'store'])->name('general_accounts.treasuries.store');
+Route::put('/general-ledger/treasuries/{treasury}', [\App\Http\Controllers\TreasuryController::class, 'update'])->name('general_accounts.treasuries.update');
+Route::post('/general-ledger/treasuries/{treasury}/toggle-active', [\App\Http\Controllers\TreasuryController::class, 'toggleActive'])->name('general_accounts.treasuries.toggle_active');
+Route::delete('/general-ledger/treasuries/{treasury}', [\App\Http\Controllers\TreasuryController::class, 'destroy'])->name('general_accounts.treasuries.destroy');
+
+Route::get('/general-ledger/bank-accounts', [\App\Http\Controllers\BankAccountController::class, 'index'])->name('general_accounts.bank_accounts.index');
+Route::post('/general-ledger/bank-accounts', [\App\Http\Controllers\BankAccountController::class, 'store'])->name('general_accounts.bank_accounts.store');
+Route::put('/general-ledger/bank-accounts/{bankAccount}', [\App\Http\Controllers\BankAccountController::class, 'update'])->name('general_accounts.bank_accounts.update');
+Route::post('/general-ledger/bank-accounts/{bankAccount}/toggle-active', [\App\Http\Controllers\BankAccountController::class, 'toggleActive'])->name('general_accounts.bank_accounts.toggle_active');
+Route::delete('/general-ledger/bank-accounts/{bankAccount}', [\App\Http\Controllers\BankAccountController::class, 'destroy'])->name('general_accounts.bank_accounts.destroy');
+Route::get('/general-ledger/checks/report', [\App\Http\Controllers\CheckController::class, 'report'])->name('general_accounts_checks_report');
+Route::get('/general-ledger/checks/issued/create', [\App\Http\Controllers\CheckController::class, 'createIssued'])->name('general_accounts_issued_check_create');
+Route::get('/general-ledger/checks/received/create', [\App\Http\Controllers\CheckController::class, 'createReceived'])->name('general_accounts_received_check_create');
+Route::post('/general-ledger/checks', [\App\Http\Controllers\CheckController::class, 'store'])->name('general_accounts.checks.store');
+Route::get('/general-ledger/checks/transactions', [\App\Http\Controllers\CheckController::class, 'transactions'])->name('general_accounts_checks_transactions');
+Route::get('/general-ledger/checks/transactions-report', [\App\Http\Controllers\CheckController::class, 'transactionsReport'])->name('general_accounts_checks_transactions_report');
+Route::post('/general-ledger/checks/{check}/actions', [\App\Http\Controllers\CheckController::class, 'executeAction'])->whereNumber('check')->name('general_accounts.checks.execute_action');
+Route::post('/general-ledger/checks/transactions/{transaction}/revert', [\App\Http\Controllers\CheckController::class, 'revertTransaction'])->whereNumber('transaction')->name('general_accounts.checks.revert_transaction');
+Route::put('/general-ledger/checks/transactions/{transaction}', [\App\Http\Controllers\CheckController::class, 'editTransaction'])->whereNumber('transaction')->name('general_accounts.checks.edit_transaction');
+Route::get('/general-ledger/checks/{check}', [\App\Http\Controllers\CheckController::class, 'show'])->whereNumber('check')->name('general_accounts.checks.show');
+Route::get('/general-ledger/checks/{check}/print', [\App\Http\Controllers\CheckController::class, 'print'])->whereNumber('check')->name('general_accounts.checks.print');
+Route::get('/general-ledger/vouchers', [\App\Http\Controllers\VoucherController::class, 'index'])->name('general_accounts_vouchers');
+Route::get('/general-ledger/vouchers/payment/create', [\App\Http\Controllers\VoucherController::class, 'createPayment'])->name('general_accounts_payment_voucher_create');
+Route::get('/general-ledger/vouchers/receipt/create', [\App\Http\Controllers\VoucherController::class, 'createReceipt'])->name('general_accounts_receipt_voucher_create');
+Route::post('/general-ledger/vouchers', [\App\Http\Controllers\VoucherController::class, 'store'])->name('general_accounts.vouchers.store');
+Route::get('/general-ledger/vouchers/{voucher}', [\App\Http\Controllers\VoucherController::class, 'show'])->whereNumber('voucher')->name('general_accounts.vouchers.show');
+Route::get('/general-ledger/vouchers/{voucher}/edit', [\App\Http\Controllers\VoucherController::class, 'edit'])->whereNumber('voucher')->name('general_accounts.vouchers.edit');
+Route::put('/general-ledger/vouchers/{voucher}', [\App\Http\Controllers\VoucherController::class, 'update'])->whereNumber('voucher')->name('general_accounts.vouchers.update');
+Route::post('/general-ledger/vouchers/{voucher}/post', [\App\Http\Controllers\VoucherController::class, 'post'])->whereNumber('voucher')->name('general_accounts.vouchers.post');
+Route::post('/general-ledger/vouchers/{voucher}/cancel', [\App\Http\Controllers\VoucherController::class, 'cancel'])->whereNumber('voucher')->name('general_accounts.vouchers.cancel');
+Route::delete('/general-ledger/vouchers/{voucher}', [\App\Http\Controllers\VoucherController::class, 'destroy'])->whereNumber('voucher')->name('general_accounts.vouchers.destroy');
+Route::get('/general-ledger/vouchers/{voucher}/print', [\App\Http\Controllers\VoucherController::class, 'print'])->whereNumber('voucher')->name('general_accounts.vouchers.print');
+Route::get('/general-ledger/treasury/statement', [\App\Http\Controllers\FinancialStatementController::class, 'treasuryStatement'])->name('general_accounts_treasury_statement');
+Route::get('/general-ledger/bank-transfers', [\App\Http\Controllers\BankTransferController::class, 'index'])->name('general_accounts_bank_transfers');
+Route::get('/general-ledger/bank-transfers/transfer/create', [\App\Http\Controllers\BankTransferController::class, 'createTransfer'])->name('general_accounts.bank_transfers.create');
+Route::get('/general-ledger/bank-transfers/deposit/create', [\App\Http\Controllers\BankTransferController::class, 'createDeposit'])->name('general_accounts_bank_deposit_create');
+Route::get('/general-ledger/bank-transfers/withdrawal/create', [\App\Http\Controllers\BankTransferController::class, 'createWithdrawal'])->name('general_accounts_bank_withdrawal_create');
+Route::post('/general-ledger/bank-transfers', [\App\Http\Controllers\BankTransferController::class, 'store'])->name('general_accounts.bank_transfers.store');
+Route::get('/general-ledger/bank-transfers/{bankTransfer}', [\App\Http\Controllers\BankTransferController::class, 'show'])->whereNumber('bankTransfer')->name('general_accounts.bank_transfers.show');
+Route::get('/general-ledger/bank-transfers/{bankTransfer}/edit', [\App\Http\Controllers\BankTransferController::class, 'edit'])->whereNumber('bankTransfer')->name('general_accounts.bank_transfers.edit');
+Route::put('/general-ledger/bank-transfers/{bankTransfer}', [\App\Http\Controllers\BankTransferController::class, 'update'])->whereNumber('bankTransfer')->name('general_accounts.bank_transfers.update');
+Route::post('/general-ledger/bank-transfers/{bankTransfer}/post', [\App\Http\Controllers\BankTransferController::class, 'post'])->whereNumber('bankTransfer')->name('general_accounts.bank_transfers.post');
+Route::post('/general-ledger/bank-transfers/{bankTransfer}/cancel', [\App\Http\Controllers\BankTransferController::class, 'cancel'])->whereNumber('bankTransfer')->name('general_accounts.bank_transfers.cancel');
+Route::delete('/general-ledger/bank-transfers/{bankTransfer}', [\App\Http\Controllers\BankTransferController::class, 'destroy'])->whereNumber('bankTransfer')->name('general_accounts.bank_transfers.destroy');
+Route::get('/general-ledger/bank-transfers/{bankTransfer}/print', [\App\Http\Controllers\BankTransferController::class, 'print'])->whereNumber('bankTransfer')->name('general_accounts.bank_transfers.print');
+Route::get('/general-ledger/bank/statement', [\App\Http\Controllers\FinancialStatementController::class, 'bankStatement'])->name('general_accounts_bank_statement');
+Route::get('/general-ledger/reports', [\App\Http\Controllers\FinancialStatementController::class, 'reports'])->name('general_accounts.reports');
 
 // ==========================================
 // 21. Crm (معطلة -> 404)

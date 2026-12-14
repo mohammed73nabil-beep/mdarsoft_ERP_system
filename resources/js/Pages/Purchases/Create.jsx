@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Head, Link, useForm, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import SearchableSelect from '@/Components/SearchableSelect';
 import {
     ShoppingBag, Plus, Trash2, Calendar, Building2, Warehouse,
     UserCheck, Receipt, Truck, Percent, AlertCircle, ArrowRight,
@@ -303,7 +304,7 @@ export default function PurchaseCreate({
     const [showPaymentSection, setShowPaymentSection] = useState(false);
     const [documentName, setDocumentName] = useState('');
 
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, transform } = useForm({
         purchase_request_id:  fromRequest?.id ?? '',
         contact_id:           fromRequest?.supplier_id ?? '',
         branch_id:            fromRequest?.branch_id || defaultBranchId || (branches[0]?.id ?? ''),
@@ -323,6 +324,7 @@ export default function PurchaseCreate({
         // أخرى
         cost_center_id:       fromRequest?.cost_center_id || '',
         document:             '',
+        document_file:        null,
         auto_receive:         false,
         // دفعة فورية
         initial_payment: {
@@ -443,20 +445,18 @@ export default function PurchaseCreate({
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        const formData = new FormData();
+        transform((currentData) => {
+            const payload = { ...currentData };
+            if (!showPaymentSection || !Number(payload.initial_payment?.amount)) {
+                delete payload.initial_payment;
+            }
+            if (!payload.document_file) {
+                delete payload.document_file;
+            }
+            return payload;
+        });
 
-        // حقل ملف الوثيقة
-        if (documentRef.current?.files[0]) {
-            formData.append('document_file', documentRef.current.files[0]);
-        }
-
-        // باقي الحقول
-        const payload = { ...data };
-        if (!showPaymentSection || !Number(payload.initial_payment?.amount)) {
-            delete payload.initial_payment;
-        }
-
-        post('/purchases', { data: payload });
+        post('/purchases', { forceFormData: true });
     };
 
     /* ─────────────── JSX ─────────────── */
@@ -533,13 +533,20 @@ export default function PurchaseCreate({
                         {/* المورد */}
                         <Field label="المورد" required error={errors.contact_id}>
                             <div className="flex gap-1">
-                                <Select value={data.contact_id} onChange={e => setData('contact_id', e.target.value)}
-                                    className={errors.contact_id ? 'border-rose-400' : ''}>
-                                    <option value="">اختر المورد...</option>
-                                    {suppliers.map(s => (
-                                        <option key={s.id} value={s.id}>{s.name}</option>
-                                    ))}
-                                </Select>
+                                <SearchableSelect
+                                    value={data.contact_id}
+                                    onChange={(val) => setData('contact_id', val)}
+                                    placeholder="اختر المورد..."
+                                    searchPlaceholder="ابحث عن المورد بالاسم أو الجوال..."
+                                    className="flex-1"
+                                    buttonClassName={errors.contact_id ? 'border-rose-400' : ''}
+                                    options={suppliers.map((s) => ({
+                                        value: s.id,
+                                        label: s.name,
+                                        subLabel: s.phone || '',
+                                        searchText: `${s.name} ${s.phone || ''}`,
+                                    }))}
+                                />
                                 <button type="button" onClick={() => setShowSupplierModal(true)}
                                     className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-[#1E6CB6] border border-blue-200 rounded-xl transition flex-shrink-0" title="إضافة مورد سريع">
                                     <Plus className="w-4 h-4" />
@@ -646,16 +653,19 @@ export default function PurchaseCreate({
                                     <tr key={idx} className="hover:bg-slate-50/70 transition">
                                         {/* المنتج */}
                                         <td className="py-2 px-3">
-                                            <select value={line.product_id}
-                                                onChange={e => handleProductChange(idx, e.target.value)}
-                                                className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:border-[#1E6CB6] transition">
-                                                <option value="">اختر المنتج...</option>
-                                                {products.map(p => (
-                                                    <option key={p.id} value={p.id}>
-                                                        {p.name} {p.sku ? `(${p.sku})` : ''} {p.tracking_type === 'serial' ? '● SN' : ''}
-                                                    </option>
-                                                ))}
-                                            </select>
+                                            <SearchableSelect
+                                                value={line.product_id}
+                                                onChange={(val) => handleProductChange(idx, val)}
+                                                placeholder="اختر المنتج..."
+                                                searchPlaceholder="ابحث بالاسم أو SKU أو الباركود..."
+                                                buttonClassName="rounded-lg px-2 py-1.5"
+                                                options={products.map((p) => ({
+                                                    value: p.id,
+                                                    label: `${p.name}${p.tracking_type === 'serial' ? ' ● SN' : ''}`,
+                                                    subLabel: [p.sku ? `SKU: ${p.sku}` : '', p.barcode ? `باركود: ${p.barcode}` : ''].filter(Boolean).join(' | '),
+                                                    searchText: `${p.name} ${p.sku || ''} ${p.barcode || ''}`,
+                                                }))}
+                                            />
                                             {line.tracking_type === 'serial' && (
                                                 <div className="mt-0.5 text-[10px] text-[#1E6CB6] font-semibold flex items-center gap-1">
                                                     <Barcode className="w-3 h-3" /> أرقام تسلسلية عند الاستلام
@@ -782,12 +792,20 @@ export default function PurchaseCreate({
                                     <label className="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 border-dashed rounded-xl cursor-pointer hover:bg-slate-100 transition text-xs text-slate-600 flex-1">
                                         <FileText className="w-4 h-4 text-slate-400" />
                                         {documentName || 'اختر ملفاً...'}
-                                        <input type="file" ref={documentRef} accept=".pdf,.jpg,.jpeg,.png"
+                                        <input type="file" ref={documentRef} accept=".pdf,.jpg,.jpeg,.png,.webp"
                                             className="hidden"
-                                            onChange={e => setDocumentName(e.target.files?.[0]?.name || '')} />
+                                            onChange={e => {
+                                                const file = e.target.files?.[0] || null;
+                                                setDocumentName(file?.name || '');
+                                                setData('document_file', file);
+                                            }} />
                                     </label>
                                     {documentName && (
-                                        <button type="button" onClick={() => { setDocumentName(''); if (documentRef.current) documentRef.current.value = ''; }}
+                                        <button type="button" onClick={() => {
+                                            setDocumentName('');
+                                            setData('document_file', null);
+                                            if (documentRef.current) documentRef.current.value = '';
+                                        }}
                                             className="p-1.5 text-slate-400 hover:text-rose-500 transition">
                                             <X className="w-4 h-4" />
                                         </button>

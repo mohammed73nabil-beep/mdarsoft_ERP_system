@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Traits\BelongsToBranch;
+use App\Traits\HasZatcaDocumentProtection;
 use App\Traits\ValidatesFiscalYear;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +12,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SaleReturn extends Model
 {
-    use HasFactory, BelongsToBranch, ValidatesFiscalYear;
+    use HasFactory, BelongsToBranch, ValidatesFiscalYear, HasZatcaDocumentProtection;
+
+    public static function zatcaDocumentType(): string
+    {
+        return ZatcaDocument::DOCUMENT_TYPE_SALE_RETURN;
+    }
 
     protected $fillable = [
         'return_number',
@@ -27,12 +33,20 @@ class SaleReturn extends Model
         'status',
         'refund_method',
         'notes',
+        'zatca_uuid',
+        'invoice_hash',
+        'qr_code',
+        'zatca_status',
+        'zatca_submitted_at',
+        'zatca_portal_mode',
+        'zatca_error',
     ];
 
     protected $casts = [
-        'date' => 'date',
-        'total_amount' => 'decimal:4',
-        'tax_amount' => 'decimal:4',
+        'date'               => 'date',
+        'total_amount'       => 'decimal:4',
+        'tax_amount'         => 'decimal:4',
+        'zatca_submitted_at' => 'datetime',
     ];
 
     protected $appends = [
@@ -74,6 +88,14 @@ class SaleReturn extends Model
     public function originalSale(): BelongsTo
     {
         return $this->belongsTo(SaleOrder::class, 'original_sale_id');
+    }
+
+    /**
+     * Compatibility alias for originalSale().
+     */
+    public function saleOrder(): BelongsTo
+    {
+        return $this->originalSale();
     }
 
     public function fiscalYear(): BelongsTo

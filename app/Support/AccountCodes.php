@@ -24,7 +24,8 @@ final class AccountCodes
     public const OUTPUT_TAX       = '2200'; // ضريبة مخرجات مستحقة
 
     // Equity (حقوق الملكية)
-    public const OPENING_BALANCES = '3500'; // أرصدة افتتاحية
+    public const RETAINED_EARNINGS = '3200'; // الأرباح المبقاة
+    public const OPENING_BALANCES  = '3500'; // أرصدة افتتاحية
 
     // Revenue (الإيرادات)
     public const SALES_REVENUE    = '4100'; // إيرادات المبيعات

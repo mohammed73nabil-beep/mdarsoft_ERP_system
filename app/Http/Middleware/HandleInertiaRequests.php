@@ -67,15 +67,42 @@ class HandleInertiaRequests extends Middleware
         $company = null;
         $activeFiscalYear = null;
         $userBranch = null;
+        $notificationSummary = null;
 
         if ($user) {
-            $company = \App\Models\Business::query()->first(['id', 'name', 'name_en']);
+            $company = \App\Models\Business::query()->first(['id', 'name', 'name_en', 'tax_number', 'commercial_register', 'phone', 'address', 'logo']);
             $activeFiscalYear = \App\Models\FiscalYear::query()
                 ->where('status', 'open')
                 ->latest('id')
                 ->first(['id', 'name', 'start_date', 'end_date']);
             if ($user->branch_id) {
                 $userBranch = \App\Models\Branch::query()->find($user->branch_id, ['id', 'name']);
+            }
+
+            $canViewNotifications = in_array('مدير النظام', $acl['roles'], true)
+                || in_array('admin', $acl['roles'], true)
+                || in_array('notifications.view', $acl['permissions'], true);
+
+            if ($canViewNotifications && \Illuminate\Support\Facades\Schema::hasTable('notifications')) {
+                $preference = \App\Models\NotificationPreference::forUser($user);
+                $latest = $user->notifications()
+                    ->latest('created_at')
+                    ->limit(8)
+                    ->get()
+                    ->map(fn ($n) => \App\Http\Controllers\NotificationCenterController::formatNotification($n, $user))
+                    ->values()
+                    ->all();
+
+                $notificationSummary = [
+                    'unread_count' => $user->unreadNotifications()->count(),
+                    'latest' => $latest,
+                    'preferences' => [
+                        'sound_enabled' => $preference->sound_enabled,
+                        'sound_volume' => $preference->sound_volume,
+                        'sound_tone' => $preference->sound_tone,
+                        'is_muted' => $preference->is_muted,
+                    ],
+                ];
             }
         }
 
@@ -112,6 +139,7 @@ class HandleInertiaRequests extends Middleware
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
             ],
+            'notifications' => $notificationSummary,
         ];
     }
 }

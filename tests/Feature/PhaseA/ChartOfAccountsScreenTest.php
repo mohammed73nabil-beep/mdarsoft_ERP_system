@@ -156,8 +156,8 @@ class ChartOfAccountsScreenTest extends TestCase
         $this->assertNotNull($leaf5Node);
         $this->assertEquals(50.25, (float) $leaf5Node['natural_balance']);
 
-        // ledgerRoute is null until Batch 3 implements accounting.ledger
-        $this->assertNull($props['ledgerRoute']);
+        // ledgerRoute is now active with Phase 3 accounting.ledger
+        $this->assertSame('/accounting/reports/ledger', $props['ledgerRoute']);
     }
 
     public function test_create_update_delete_and_level_five_limit_enforcement(): void
@@ -642,5 +642,128 @@ class ChartOfAccountsScreenTest extends TestCase
         $b2Flat = collect($b2Res->viewData('page')['props']['flatAccounts'])->keyBy('code');
         $this->assertSame('0.0004', $b2Flat['5261']['natural_balance_decimal']);
         $this->assertSame('0.0004', $b2Flat['5260']['natural_balance_decimal']);
+    }
+
+    public function test_audit017_accounts_view_only_cannot_mutate_and_write_permissions_succeed(): void
+    {
+        $expenseRoot = Account::where('code', '5')->firstOrFail();
+
+        $viewer = User::factory()->create(['branch_id' => $this->branch1->id]);
+        $viewer->givePermissionTo(Permission::findOrCreate('accounts.view', 'web'));
+
+        // View-only user gets can.create/edit/delete = false and 403 on mutations
+        $this->actingAs($viewer)->get('/accounts')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('can.create', false)
+                ->where('can.edit', false)
+                ->where('can.delete', false)
+                ->where('can.toggle_active', false)
+            );
+
+        $this->actingAs($viewer)->post('/accounts', [
+            'code'      => '5291',
+            'name_ar'   => 'حساب غير مصرح',
+            'type'      => 'expense',
+            'parent_id' => $expenseRoot->id,
+        ])->assertForbidden();
+
+        $targetAcc = Account::create([
+            'code'      => '5292',
+            'name_ar'   => 'حساب للاختبار',
+            'type'      => 'expense',
+            'nature'    => 'debit',
+            'parent_id' => $expenseRoot->id,
+        ]);
+
+        $this->actingAs($viewer)->put("/accounts/{$targetAcc->id}", [
+            'code'      => '5292',
+            'name_ar'   => 'تعديل غير مصرح',
+            'type'      => 'expense',
+            'parent_id' => $expenseRoot->id,
+        ])->assertForbidden();
+        $this->actingAs($viewer)->post("/accounts/{$targetAcc->id}/toggle-active")->assertForbidden();
+        $this->actingAs($viewer)->delete("/accounts/{$targetAcc->id}")->assertForbidden();
+
+        // Writer with accounts.create + accounts.edit + accounts.delete succeeds
+        $writer = User::factory()->create(['branch_id' => $this->branch1->id]);
+        foreach (['accounts.view', 'accounts.create', 'accounts.edit', 'accounts.delete'] as $perm) {
+            $writer->givePermissionTo(Permission::findOrCreate($perm, 'web'));
+        }
+
+        $this->actingAs($writer)->post('/accounts', [
+            'code'      => '5293',
+            'name_ar'   => 'حساب مصرح',
+            'type'      => 'expense',
+            'parent_id' => $expenseRoot->id,
+        ])->assertRedirect();
+        $this->assertDatabaseHas('accounts', ['code' => '5293']);
+
+        $this->actingAs($writer)->put("/accounts/{$targetAcc->id}", [
+            'code'      => '5292',
+            'name_ar'   => 'تعديل مصرح',
+            'type'      => 'expense',
+            'parent_id' => $expenseRoot->id,
+        ])->assertRedirect();
+        $this->assertSame('تعديل مصرح', $targetAcc->fresh()->name_ar);
+
+        $this->actingAs($writer)->delete("/accounts/{$targetAcc->id}")->assertRedirect();
+        $this->assertDatabaseMissing('accounts', ['id' => $targetAcc->id]);
+    }
+
+    public function test_accounts_section_routes_render_real_components_and_enforce_permissions_and_branch_isolation(): void
+    {
+        $unauthUser = User::factory()->create(['branch_id' => $this->branch1->id]);
+
+        $this->actingAs($unauthUser)->get('/accounts/trial-balance')->assertForbidden();
+        $this->actingAs($unauthUser)->get('/accounts/cash-flow')->assertForbidden();
+        $this->actingAs($unauthUser)->get('/accounts/collected-invoices')->assertForbidden();
+
+        $b1AccountViewer = User::factory()->create(['branch_id' => $this->branch1->id]);
+        foreach (['accounts.trial_balance.view', 'accounts.cash_flow.view', 'accounts.collected_invoices.view'] as $perm) {
+            $b1AccountViewer->givePermissionTo(Permission::findOrCreate($perm, 'web'));
+        }
+
+        $this->actingAs($b1AccountViewer)->get('/accounts/trial-balance')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->component('Accounting/Reports/TrialBalance'));
+
+        $this->actingAs($b1AccountViewer)->get('/accounts/cash-flow')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->component('Accounting/Reports/CashFlow'));
+
+        // Collected invoices branch isolation: Branch 1 user sees only Branch 1 collected invoices
+        $wh1 = \App\Models\Warehouse::factory()->create(['branch_id' => $this->branch1->id]);
+        $wh2 = \App\Models\Warehouse::factory()->create(['branch_id' => $this->branch2->id]);
+
+        \App\Models\SaleOrder::factory()->create([
+            'order_number'   => 'INV-COL-B1',
+            'branch_id'      => $this->branch1->id,
+            'warehouse_id'   => $wh1->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'total_amount'   => 500,
+            'paid_amount'    => 300,
+            'payment_status' => 'partial',
+            'status'         => 'confirmed',
+        ]);
+        \App\Models\SaleOrder::factory()->create([
+            'order_number'   => 'INV-COL-B2',
+            'branch_id'      => $this->branch2->id,
+            'warehouse_id'   => $wh2->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'total_amount'   => 900,
+            'paid_amount'    => 900,
+            'payment_status' => 'paid',
+            'status'         => 'confirmed',
+        ]);
+
+        $this->actingAs($b1AccountViewer)->get('/accounts/collected-invoices')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Accounts/CollectedInvoices')
+                ->where('summary.invoices_count', 1)
+                ->where('summary.paid_amount', 300)
+                ->where('invoices.data.0.order_number', 'INV-COL-B1')
+            );
     }
 }

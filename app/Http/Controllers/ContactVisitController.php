@@ -8,7 +8,7 @@ use App\Models\Contact;
 use App\Models\ContactGroup;
 use App\Models\ContactVisit;
 use App\Models\Representative;
-use App\Scopes\BranchScope;
+use App\Models\Scopes\BranchScope;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;

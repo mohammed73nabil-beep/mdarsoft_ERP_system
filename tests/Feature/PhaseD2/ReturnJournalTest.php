@@ -338,7 +338,9 @@ class ReturnJournalTest extends TestCase
 
         $journalService = app(\App\Services\JournalService::class);
         $this->assertEquals(0.0, round($journalService->accountBalance($arAccount), 4));
-        $this->assertEquals(0.0, round($journalService->accountBalance($cashAccount), 4));
+        // Server-side return calculation (AUDIT-008 fix) computes 207.00 for product lines (200 - 20 discount + 27 tax),
+        // excluding the 10.00 shipping fee (4200), leaving 10.00 in cash.
+        $this->assertEquals(10.0, round($journalService->accountBalance($cashAccount), 4));
     }
 
     public function test_sale_with_header_discount_and_tax_id_recalculates_tax_and_balances_ar(): void

@@ -15,6 +15,9 @@ class Tax extends Model
         'rate',
         'type',
         'tax_type',
+        'zatca_category_code',
+        'zatca_exemption_reason_code',
+        'zatca_exemption_reason',
         'account_id',
         'is_active',
     ];

@@ -2,7 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\ProductSerial;
+use App\Models\SerialEvent;
 use App\Models\StockAdjustment;
+use App\Models\StockMovement;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -45,22 +48,62 @@ class StockAdjustmentService
                             throw new InvalidArgumentException("Serial ID required for line {$line->id}.");
                         }
 
-                        // If serial was damaged, rehabilitate to in_stock
-                        $serial = $line->serial;
-                        if ($serial && $serial->status === 'damaged') {
+                        /** @var ProductSerial $serial */
+                        $serial = ProductSerial::whereKey($line->serial_id)->lockForUpdate()->firstOrFail();
+
+                        if ((int) $serial->product_id !== (int) $line->product_id) {
+                            throw new InvalidArgumentException("السيريال ({$serial->serial_number}) لا يتبع المنتج المحدد.");
+                        }
+                        if ((int) ($serial->variation_id ?? 0) !== (int) ($line->variation_id ?? 0)) {
+                            throw new InvalidArgumentException("السيريال ({$serial->serial_number}) لا يتبع السمة المحددة.");
+                        }
+
+                        if ($serial->status === 'in_stock') {
+                            $netQty = (float) StockMovement::where('serial_id', $serial->id)
+                                ->selectRaw("COALESCE(SUM(CASE WHEN direction = 'in' THEN quantity ELSE -quantity END), 0) as net")
+                                ->value('net');
+
+                            if ($netQty > 0) {
+                                throw new InvalidArgumentException("السيريال ({$serial->serial_number}) موجود بالفعل في المخزون ولا يمكن إضافته مرتين.");
+                            }
+
+                            $serial->update([
+                                'warehouse_id' => $lockedAdjustment->warehouse_id,
+                                'cost_price'   => $cost > 0 ? $cost : $serial->cost_price,
+                            ]);
+
+                            SerialEvent::create([
+                                'serial_id'         => $serial->id,
+                                'event_type'        => 'adjusted',
+                                'from_warehouse_id' => null,
+                                'to_warehouse_id'   => $lockedAdjustment->warehouse_id,
+                                'from_status'       => 'in_stock',
+                                'to_status'         => 'in_stock',
+                                'reference_type'    => 'StockAdjustment',
+                                'reference_id'      => $lockedAdjustment->id,
+                                'unit_cost'         => $cost,
+                                'notes'             => "Adjustment #{$lockedAdjustment->adjustment_number}",
+                                'created_by'        => Auth::id(),
+                            ]);
+                        } else {
                             $this->serialStateMachine->transition(
-                                $line->serial_id,
+                                $serial,
                                 'in_stock',
                                 [
-                                    'event_type' => 'adjusted',
+                                    'event_type'             => 'adjusted',
                                     'is_approved_adjustment' => true,
-                                    'reference_type' => 'StockAdjustment',
-                                    'reference_id' => $lockedAdjustment->id,
-                                    'warehouse_id' => $lockedAdjustment->warehouse_id,
-                                    'unit_cost' => $cost,
-                                    'notes' => "Rehabilitated via adjustment #{$lockedAdjustment->adjustment_number}",
+                                    'reference_type'         => 'StockAdjustment',
+                                    'reference_id'           => $lockedAdjustment->id,
+                                    'to_warehouse_id'        => $lockedAdjustment->warehouse_id,
+                                    'warehouse_id'           => $lockedAdjustment->warehouse_id,
+                                    'unit_cost'              => $cost,
+                                    'notes'                  => "Adjustment #{$lockedAdjustment->adjustment_number}",
                                 ]
                             );
+
+                            if ($cost > 0) {
+                                $serial->update(['cost_price' => $cost]);
+                            }
                         }
 
                         $this->stockService->recordIn(
@@ -98,6 +141,35 @@ class StockAdjustmentService
                         if (!$line->serial_id) {
                             throw new InvalidArgumentException("Serial ID required for line {$line->id}.");
                         }
+
+                        /** @var ProductSerial $serial */
+                        $serial = ProductSerial::whereKey($line->serial_id)->lockForUpdate()->firstOrFail();
+
+                        if ((int) $serial->product_id !== (int) $line->product_id) {
+                            throw new InvalidArgumentException("السيريال ({$serial->serial_number}) لا يتبع المنتج المحدد.");
+                        }
+                        if ((int) ($serial->variation_id ?? 0) !== (int) ($line->variation_id ?? 0)) {
+                            throw new InvalidArgumentException("السيريال ({$serial->serial_number}) لا يتبع السمة المحددة.");
+                        }
+                        if ($serial->status !== 'in_stock') {
+                            throw new InvalidArgumentException("السيريال ({$serial->serial_number}) ليس في المخزون حالياً (الحالة: {$serial->status}).");
+                        }
+                        if ((int) $serial->warehouse_id !== (int) $lockedAdjustment->warehouse_id) {
+                            throw new InvalidArgumentException("السيريال ({$serial->serial_number}) غير موجود في المستودع المحدد.");
+                        }
+
+                        $this->serialStateMachine->transition(
+                            $serial,
+                            'damaged',
+                            [
+                                'event_type'     => 'adjusted',
+                                'reference_type' => 'StockAdjustment',
+                                'reference_id'   => $lockedAdjustment->id,
+                                'warehouse_id'   => $lockedAdjustment->warehouse_id,
+                                'unit_cost'      => $cost,
+                                'notes'          => "Adjustment #{$lockedAdjustment->adjustment_number}",
+                            ]
+                        );
 
                         $this->stockService->recordOut(
                             productId: $line->product_id,

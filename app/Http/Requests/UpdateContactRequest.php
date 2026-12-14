@@ -42,8 +42,13 @@ class UpdateContactRequest extends FormRequest
             return true;
         }
 
-        if (! $contact) {
+        if (! $contact || ! $user->can('contacts.edit')) {
             return false;
+        }
+
+        $hasScopedTypePerms = $user->can('contacts.suppliers.view') || $user->can('contacts.customers.view');
+        if (! $hasScopedTypePerms) {
+            return true;
         }
 
         if ($contact->type === 'supplier') {

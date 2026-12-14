@@ -30,6 +30,8 @@ export default function StocktakingSale({ balances, filters, warehouses, categor
         warehouse: true,
         barcode: true,
         sku: true,
+        item_no: false,
+        supplier_code: false,
         product_name: true,
         category: true,
         current_stock: true,
@@ -46,6 +48,8 @@ export default function StocktakingSale({ balances, filters, warehouses, categor
         { key: 'warehouse', label: 'المستودع', visible: columnVisibility.warehouse, accessor: (b) => b.warehouse?.name || '—' },
         { key: 'barcode', label: 'الباركود', visible: columnVisibility.barcode, accessor: (b) => b.barcode || '—' },
         { key: 'sku', label: 'رمز الصنف (SKU)', visible: columnVisibility.sku, accessor: (b) => b.product?.sku || '—' },
+        { key: 'item_no', label: 'رقم الصنف', visible: columnVisibility.item_no, accessor: (b) => b.product?.item_no || '—' },
+        { key: 'supplier_code', label: 'كود المورد', visible: columnVisibility.supplier_code, accessor: (b) => b.product?.supplier_product_code || '—' },
         { key: 'product_name', label: 'اسم المنتج', visible: columnVisibility.product_name, accessor: (b) => b.product?.name || '—' },
         { key: 'category', label: 'التصنيف', visible: columnVisibility.category, accessor: (b) => b.product?.category?.name || '—' },
         { key: 'current_stock', label: 'الرصيد المتاح', visible: columnVisibility.current_stock, accessor: (b) => b.current_stock },
@@ -293,6 +297,8 @@ export default function StocktakingSale({ balances, filters, warehouses, categor
                                 {columnVisibility.warehouse && <th className="py-2.5 px-3 border-l border-white/20">المستودع</th>}
                                 {columnVisibility.barcode && <th className="py-2.5 px-3 border-l border-white/20">الباركود</th>}
                                 {columnVisibility.sku && <th className="py-2.5 px-3 border-l border-white/20">رمز الصنف (SKU)</th>}
+                                {columnVisibility.item_no && <th className="py-2.5 px-3 border-l border-white/20">رقم الصنف</th>}
+                                {columnVisibility.supplier_code && <th className="py-2.5 px-3 border-l border-white/20">كود المورد</th>}
                                 {columnVisibility.product_name && <th className="py-2.5 px-3 min-w-[150px] border-l border-white/20">اسم المنتج</th>}
                                 {columnVisibility.category && <th className="py-2.5 px-3 border-l border-white/20">التصنيف</th>}
                                 {columnVisibility.current_stock && <th className="py-2.5 px-3 text-center border-l border-white/20">الرصيد المتاح</th>}
@@ -335,6 +341,18 @@ export default function StocktakingSale({ balances, filters, warehouses, categor
                                         {columnVisibility.sku && (
                                             <td className="py-2.5 px-3 font-mono text-[11px] text-[#2167B2]">
                                                 {b.product?.sku || '—'}
+                                            </td>
+                                        )}
+
+                                        {columnVisibility.item_no && (
+                                            <td className="py-2.5 px-3 font-mono text-[11px] text-[#475467]">
+                                                {b.product?.item_no || '—'}
+                                            </td>
+                                        )}
+
+                                        {columnVisibility.supplier_code && (
+                                            <td className="py-2.5 px-3 font-mono text-[11px] text-[#475467]">
+                                                {b.product?.supplier_product_code || '—'}
                                             </td>
                                         )}
 

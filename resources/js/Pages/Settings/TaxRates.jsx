@@ -1,18 +1,44 @@
 import React, { useState } from 'react';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, router, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import {
     Percent,
     Plus,
     Edit2,
+    Trash2,
     X,
     CheckCircle2,
     Receipt,
 } from 'lucide-react';
 
-export default function SettingsTaxRates({ taxes = [] }) {
+export default function SettingsTaxRates({ taxes = [], taxGroups = [] }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingTax, setEditingTax] = useState(null);
+    const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
+
+    const groupForm = useForm({
+        name: '',
+        tax_ids: [],
+        is_active: true,
+    });
+
+    const toggleTaxId = (id) => {
+        const current = groupForm.data.tax_ids;
+        groupForm.setData(
+            'tax_ids',
+            current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
+        );
+    };
+
+    const handleGroupSubmit = (e) => {
+        e.preventDefault();
+        groupForm.post('/settings/tax-groups', {
+            onSuccess: () => {
+                setIsGroupModalOpen(false);
+                groupForm.reset();
+            },
+        });
+    };
 
     const { data, setData, post, processing, errors, reset } = useForm({
         id: '',
@@ -151,7 +177,79 @@ export default function SettingsTaxRates({ taxes = [] }) {
                         </tbody>
                     </table>
                 </div>
+
+                {/* مجموعات الضرائب */}
+                <div style={{ marginTop: '32px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                        <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>مجموعات الضرائب (Tax Groups)</h2>
+                        <button
+                            type="button"
+                            onClick={() => setIsGroupModalOpen(true)}
+                            style={{
+                                display: 'inline-flex', alignItems: 'center', gap: '6px',
+                                padding: '8px 14px', borderRadius: '8px', border: 'none',
+                                background: '#0f172a', color: '#fff', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
+                            }}
+                        >
+                            <Plus size={15} /> إضافة مجموعة ضرائب
+                        </button>
+                    </div>
+                    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right' }}>
+                            <thead>
+                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', fontSize: '13px', color: '#475569' }}>
+                                    <th style={{ padding: '12px 18px' }}>اسم المجموعة</th>
+                                    <th style={{ padding: '12px 18px' }}>مجموع النسبة</th>
+                                    <th style={{ padding: '12px 18px' }}>الضرائب الفرعية</th>
+                                    <th style={{ padding: '12px 18px' }}>إجراءات</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {taxGroups.length === 0 ? (
+                                    <tr><td colSpan={4} style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>لا توجد مجموعات ضرائب مسجلة.</td></tr>
+                                ) : taxGroups.map((g) => (
+                                    <tr key={g.id} style={{ borderBottom: '1px solid #f1f5f9', fontSize: '14px' }}>
+                                        <td style={{ padding: '12px 18px', fontWeight: 700 }}>{g.name}</td>
+                                        <td style={{ padding: '12px 18px' }}>{g.rate}%</td>
+                                        <td style={{ padding: '12px 18px' }}>{(g.taxes || []).map(x => `${x.name} (${x.rate}%)`).join(' + ')}</td>
+                                        <td style={{ padding: '12px 18px' }}>
+                                            <button type="button" onClick={() => router.delete(`/settings/tax-groups/${g.id}`)} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #fecaca', background: '#fef2f2', color: '#b91c1c', cursor: 'pointer' }}>
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
+
+            {isGroupModalOpen && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
+                    <div style={{ background: '#fff', borderRadius: '16px', width: '90%', maxWidth: '440px', padding: '24px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '16px' }}>
+                            <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>إضافة مجموعة ضرائب</h3>
+                            <button type="button" onClick={() => setIsGroupModalOpen(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}><X size={18} /></button>
+                        </div>
+                        <form onSubmit={handleGroupSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <input type="text" required placeholder="اسم المجموعة" value={groupForm.data.name} onChange={e => groupForm.setData('name', e.target.value)} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} />
+                            <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', maxHeight: '160px', overflowY: 'auto' }}>
+                                <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '6px', color: '#475569' }}>اختر الضرائب الفرعية:</div>
+                                {taxes.map(t => (
+                                    <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', fontSize: '13px', cursor: 'pointer' }}>
+                                        <input type="checkbox" checked={groupForm.data.tax_ids.includes(t.id)} onChange={() => toggleTaxId(t.id)} />
+                                        <span>{t.name} ({t.rate}%)</span>
+                                    </label>
+                                ))}
+                            </div>
+                            <button type="submit" disabled={groupForm.processing} style={{ padding: '10px', borderRadius: '8px', border: 'none', background: '#10b981', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+                                حفظ المجموعة
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            )}
 
             {/* Modal */}
             {isModalOpen && (

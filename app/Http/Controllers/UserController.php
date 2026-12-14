@@ -70,6 +70,7 @@ class UserController extends Controller
         'fiscal_years'       => 'السنوات المالية',
         'payment_methods'    => 'طرق الدفع',
         'notification_templates' => 'قوالب الإشعارات',
+        'notifications'      => 'مركز الإشعارات',
         'dashboard'          => 'لوحة التحكم',
         'basics'             => 'الأساسيات',
         'contracting'        => 'المقاولات',
@@ -104,8 +105,12 @@ class UserController extends Controller
         $query = User::with(['branch:id,name', 'roles:id,name'])
             ->orderByDesc('id');
 
-        if ($currentUser && ! $currentUser->can('branches.view_all') && $currentUser->branch_id) {
-            $query->where('branch_id', $currentUser->branch_id);
+        if ($currentUser && ! $currentUser->can('branches.view_all')) {
+            if ($currentUser->branch_id) {
+                $query->where('branch_id', $currentUser->branch_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         if ($request->filled('search')) {
@@ -131,13 +136,22 @@ class UserController extends Controller
         $users   = $query->paginate($perPage)->withQueryString();
 
         $branchesQuery = Branch::select('id', 'name');
-        if ($currentUser && ! $currentUser->can('branches.view_all') && $currentUser->branch_id) {
-            $branchesQuery->where('id', $currentUser->branch_id);
+        if ($currentUser && ! $currentUser->can('branches.view_all')) {
+            if ($currentUser->branch_id) {
+                $branchesQuery->where('id', $currentUser->branch_id);
+            } else {
+                $branchesQuery->whereRaw('1 = 0');
+            }
+        }
+
+        $rolesQuery = Role::select('id', 'name');
+        if ($currentUser && ! ($currentUser->hasRole('مدير النظام') || $currentUser->hasRole('admin'))) {
+            $rolesQuery->whereNotIn('name', ['مدير النظام', 'admin']);
         }
 
         return Inertia::render('Users/Index', [
             'users'    => $users,
-            'roles'    => Role::select('id', 'name')->get(),
+            'roles'    => $rolesQuery->get(),
             'branches' => $branchesQuery->get(),
             'filters'  => $request->only(['search', 'branch_id', 'role', 'per_page']),
         ]);
@@ -153,6 +167,8 @@ class UserController extends Controller
             403,
             'غير مصرح لك بعرض المستخدم.'
         );
+
+        $this->assertUserInAllowedBranch($request->user(), $user);
 
         return Inertia::render('Users/Show', [
             'user' => $user->load(['branch:id,name', 'roles:id,name']),
@@ -192,7 +208,9 @@ class UserController extends Controller
             'username.regex'    => 'اسم المستخدم يجب أن يحتوي على حروف إنجليزية وأرقام وشرطات سفلية فقط.',
         ]);
 
-        $this->ensureCanGrantRole($request->user(), $validated['role']);
+        $actor = $request->user();
+        $resolvedBranchId = $this->resolveAndAuthorizeTargetBranch($actor, $validated['branch_id'] ?? null);
+        $this->ensureCanGrantRole($actor, $validated['role']);
 
         // توليد username تلقائياً إن تُرك فارغاً
         $username = !empty($validated['username']) ? $validated['username'] : $this->generateUsername($validated['name']);
@@ -203,7 +221,7 @@ class UserController extends Controller
             'email'                => $validated['email'],
             'password'             => Hash::make($validated['password']),
             'phone'                => $validated['phone'] ?? null,
-            'branch_id'            => $validated['branch_id'] ?? null,
+            'branch_id'            => $resolvedBranchId,
             'is_active'            => $validated['is_active'] ?? true,
             'allow_login'          => $validated['allow_login'] ?? true,
             'must_change_password' => $validated['must_change_password'] ?? false,
@@ -238,6 +256,10 @@ class UserController extends Controller
             'غير مصرح لك بتعديل المستخدم.'
         );
 
+        $actor = $request->user();
+        $this->assertUserInAllowedBranch($actor, $user);
+        $this->assertCanModifyTargetUser($actor, $user);
+
         $validated = $request->validate([
             'name'        => ['required', 'string', 'max:255'],
             'username'    => ['nullable', 'string', 'max:60', Rule::unique('users')->ignore($user->id), 'regex:/^[a-zA-Z0-9_\.]+$/'],
@@ -251,14 +273,15 @@ class UserController extends Controller
             'must_change_password' => ['boolean'],
         ]);
 
-        $this->ensureCanGrantRole($request->user(), $validated['role']);
+        $resolvedBranchId = $this->resolveAndAuthorizeTargetBranch($actor, $validated['branch_id'] ?? null);
+        $this->ensureCanGrantRole($actor, $validated['role']);
 
         $data = [
             'name'                 => $validated['name'],
             'username'             => !empty($validated['username']) ? $validated['username'] : $user->username,
             'email'                => $validated['email'],
             'phone'                => $validated['phone'] ?? null,
-            'branch_id'            => $validated['branch_id'] ?? null,
+            'branch_id'            => $resolvedBranchId,
             'is_active'            => $validated['is_active'] ?? true,
             'allow_login'          => $validated['allow_login'] ?? true,
             'must_change_password' => $validated['must_change_password'] ?? false,
@@ -295,6 +318,9 @@ class UserController extends Controller
             403,
             'غير مصرح لك بحذف المستخدم.'
         );
+
+        $this->assertUserInAllowedBranch($request->user(), $user);
+        $this->assertCanModifyTargetUser($request->user(), $user);
 
         if ($user->id === $request->user()->id) {
             return back()->withErrors(['error' => 'لا يمكنك حذف حسابك الحالي.']);
@@ -338,6 +364,9 @@ class UserController extends Controller
             'غير مصرح لك بتعديل حالة المستخدم.'
         );
 
+        $this->assertUserInAllowedBranch($request->user(), $user);
+        $this->assertCanModifyTargetUser($request->user(), $user);
+
         if ($user->id === $request->user()->id) {
             return back()->withErrors(['error' => 'لا يمكنك تعطيل حسابك الحالي.']);
         }
@@ -370,6 +399,9 @@ class UserController extends Controller
             403,
             'غير مصرح لك بإعادة تعيين كلمة المرور.'
         );
+
+        $this->assertUserInAllowedBranch($request->user(), $user);
+        $this->assertCanModifyTargetUser($request->user(), $user);
 
         $newPassword = Str::random(10);
         $user->update([
@@ -625,10 +657,54 @@ class UserController extends Controller
     // دوال مساعدة
     // ======================================================
 
+    private function assertUserInAllowedBranch(?User $actor, User $target): void
+    {
+        if (! $actor || $actor->can('branches.view_all')) {
+            return;
+        }
+
+        if (! $actor->branch_id || (int) $target->branch_id !== (int) $actor->branch_id) {
+            abort(403, 'غير مصرح لك بالوصول إلى مستخدم تابع لفرع آخر.');
+        }
+    }
+
+    private function assertCanModifyTargetUser(?User $actor, User $target): void
+    {
+        if (! $actor || $actor->hasRole('مدير النظام') || $actor->hasRole('admin')) {
+            return;
+        }
+
+        if ($target->hasRole('مدير النظام') || $target->hasRole('admin')) {
+            abort(403, 'غير مصرح لك بتعديل أو حذف حساب مدير النظام.');
+        }
+    }
+
+    private function resolveAndAuthorizeTargetBranch(?User $actor, mixed $requestedBranchId): ?int
+    {
+        $branchId = ($requestedBranchId !== null && $requestedBranchId !== '') ? (int) $requestedBranchId : null;
+
+        if (! $actor || $actor->can('branches.view_all')) {
+            return $branchId;
+        }
+
+        if (! $actor->branch_id) {
+            abort(403, 'غير مصرح لك بإدارة المستخدمين دون ارتباطك بفرع.');
+        }
+
+        if ($branchId !== null && $branchId !== (int) $actor->branch_id) {
+            abort(403, 'غير مصرح لك بتعيين أو نقل مستخدم إلى فرع آخر.');
+        }
+
+        return (int) $actor->branch_id;
+    }
+
     private function ensureCanGrantRole(User $actor, string $roleName): void
     {
         if ($actor->hasRole('مدير النظام') || $actor->hasRole('admin')) {
             return;
+        }
+        if (in_array($roleName, ['مدير النظام', 'admin'], true)) {
+            abort(403, 'لا يمكنك منح دور مدير النظام.');
         }
         $role = Role::where('name', $roleName)->first();
         if (! $role) {

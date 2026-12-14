@@ -13,6 +13,8 @@ use App\Models\PurchaseReturn;
 use App\Models\PurchaseReturnLine;
 use App\Models\PurchaseReturnLineSerial;
 use App\Models\ProductSerial;
+use App\Models\SerialEvent;
+use App\Models\StockMovement;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -175,7 +177,26 @@ class PurchaseService
                 $purchaseRequest?->refreshStatus();
             }
 
-            return $order->fresh('lines');
+            $freshOrder = $order->fresh(['lines', 'contact', 'branch']);
+            DB::afterCommit(function () use ($freshOrder): void {
+                event(new \App\Events\ErpDomainEvent(
+                    eventKey: 'purchase_order.created',
+                    variables: [
+                        'supplier_name' => $freshOrder->contact?->name ?? 'مورد',
+                        'purchase_number' => $freshOrder->order_number,
+                        'total_amount' => number_format((float) $freshOrder->total_amount, 2) . ' ر.س',
+                        'purchase_date' => is_string($freshOrder->date) ? $freshOrder->date : $freshOrder->date?->format('Y-m-d'),
+                        'branch_name' => $freshOrder->branch?->name ?? '',
+                    ],
+                    branchId: $freshOrder->branch_id ? (int) $freshOrder->branch_id : null,
+                    actionUrl: "/purchases/{$freshOrder->id}",
+                    requiredPermission: 'purchases.view',
+                    type: 'info',
+                    dedupKey: "purchase_order.created:{$freshOrder->id}",
+                ));
+            });
+
+            return $freshOrder;
         });
     }
 
@@ -194,15 +215,20 @@ class PurchaseService
      */
     public function receive(PurchaseOrder $order, array $receiveData = []): PurchaseOrder
     {
-        if (in_array($order->status, ['received', 'completed'])) {
-            throw new InvalidArgumentException('أمر الشراء مستلم بالفعل.');
-        }
-        if ($order->status === 'cancelled') {
-            throw new InvalidArgumentException('لا يمكن استلام أمر شراء ملغى.');
-        }
+        $originalOrder = $order;
 
-        return DB::transaction(function () use ($order, $receiveData) {
-            $order->loadMissing('lines.product');
+        return DB::transaction(function () use ($originalOrder, $receiveData) {
+            $order = PurchaseOrder::with('lines.product')
+                ->whereKey($originalOrder->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (in_array($order->status, ['received', 'completed'], true)) {
+                throw new InvalidArgumentException('أمر الشراء مستلم بالفعل.');
+            }
+            if ($order->status === 'cancelled') {
+                throw new InvalidArgumentException('لا يمكن استلام أمر شراء ملغى.');
+            }
 
             // ── ADR-30: توزيع الشحن والخصم العام على أسطر الفاتورة (landed_unit_cost) ──
             $shipping = (float) ($order->shipping_charges ?: $order->shipping_amount ?: 0);
@@ -234,9 +260,10 @@ class PurchaseService
             foreach ($order->lines as $line) {
                 $index++;
                 $qty = (float) $line->quantity;
+                $baseLineCost = $lineSubtotals[$line->id];
 
                 if (abs($netOverhead) < 0.0001 || $totalLinesSubtotal <= 0 || $qty <= 0) {
-                    $landedUnitCost = round((float) $line->unit_cost, 2);
+                    $landedUnitCost = $qty > 0 ? round(max(0, $baseLineCost / $qty), 2) : 0.0;
                 } else {
                     if ($index === $lineCount) {
                         // ترحيل فرق الكسر للسطر الأخير (ADR-26)
@@ -246,7 +273,6 @@ class PurchaseService
                         $lineShare = round($netOverhead * $ratio, 2);
                         $allocatedSoFar += $lineShare;
                     }
-                    $baseLineCost = (float) $line->unit_cost * $qty;
                     $landedUnitCost = round(max(0, ($baseLineCost + $lineShare) / $qty), 2);
                 }
 
@@ -257,50 +283,9 @@ class PurchaseService
                 $product  = $line->product;
 
                 if ($product->tracking_type === 'serial') {
-                    $serialIds = $lineData['serial_ids'] ?? [];
-                    if (count($serialIds) !== (int) $line->quantity) {
-                        throw new InvalidArgumentException(
-                            "عدد السيريالات ({$line->id}) لا يتطابق مع الكمية المطلوبة ({$line->quantity})."
-                        );
-                    }
+                    $resolvedSerials = $this->resolveLineSerials($order, $line, $lineData, $effectiveCost);
 
-                    foreach ($serialIds as $serialId) {
-                        $serial = ProductSerial::lockForUpdate()->findOrFail($serialId);
-
-                        // Prevent receiving a serial already received on another active purchase order
-                        if (PurchaseLineSerial::where('serial_id', $serialId)
-                            ->where('purchase_order_line_id', '!=', $line->id)
-                            ->whereHas('purchaseOrderLine.purchaseOrder', fn ($q) => $q->where('status', '!=', 'cancelled'))
-                            ->exists() && $serial->status !== 'returned_to_supplier') {
-                            throw new InvalidArgumentException("السيريال ({$serial->serial_number}) مسجل في أمر شراء آخر ولا يمكن تكراره.");
-                        }
-
-                        if ($serial->status !== 'in_stock') {
-                            $this->serialStateMachine->transition(
-                                $serial,
-                                'in_stock',
-                                [
-                                    'event_type'     => 'purchased',
-                                    'reference_type' => 'PurchaseOrder',
-                                    'reference_id'   => $order->id,
-                                    'created_by'     => Auth::id(),
-                                ]
-                            );
-                        } else {
-                            \App\Models\SerialEvent::create([
-                                'serial_id'         => $serial->id,
-                                'event_type'        => 'purchased',
-                                'from_warehouse_id' => null,
-                                'to_warehouse_id'   => $order->warehouse_id,
-                                'from_status'       => 'in_stock',
-                                'to_status'         => 'in_stock',
-                                'reference_type'    => 'PurchaseOrder',
-                                'reference_id'      => $order->id,
-                                'unit_cost'         => $effectiveCost,
-                                'created_by'        => Auth::id(),
-                            ]);
-                        }
-
+                    foreach ($resolvedSerials as $serial) {
                         $serial->update([
                             'cost_price'   => $effectiveCost,
                             'warehouse_id' => $order->warehouse_id,
@@ -308,7 +293,7 @@ class PurchaseService
 
                         PurchaseLineSerial::create([
                             'purchase_order_line_id' => $line->id,
-                            'serial_id'              => $serialId,
+                            'serial_id'              => $serial->id,
                         ]);
 
                         $this->stockService->recordIn(
@@ -320,7 +305,7 @@ class PurchaseService
                             movementType:  'purchase_in',
                             referenceType: 'PurchaseOrder',
                             referenceId:   $order->id,
-                            serialId:      $serialId,
+                            serialId:      $serial->id,
                             fiscalYearId:  $order->fiscal_year_id,
                             createdBy:     Auth::id(),
                         );
@@ -360,7 +345,29 @@ class PurchaseService
             // Phase D2: post purchase invoice journal entry
             $this->accountingService->postPurchaseInvoice($order->fresh(['lines']));
 
-            return $order->fresh();
+            $originalOrder->refresh();
+            $originalOrder->load('lines');
+
+            $freshOrder = $order->fresh(['contact', 'warehouse']);
+            DB::afterCommit(function () use ($freshOrder): void {
+                event(new \App\Events\ErpDomainEvent(
+                    eventKey: 'purchase_order.received',
+                    variables: [
+                        'supplier_name' => $freshOrder->contact?->name ?? 'مورد',
+                        'purchase_number' => $freshOrder->order_number,
+                        'total_amount' => number_format((float) $freshOrder->total_amount, 2) . ' ر.س',
+                        'received_date' => now()->format('Y-m-d'),
+                        'warehouse_name' => $freshOrder->warehouse?->name ?? '',
+                    ],
+                    branchId: $freshOrder->branch_id ? (int) $freshOrder->branch_id : null,
+                    actionUrl: "/purchases/{$freshOrder->id}",
+                    requiredPermission: 'purchases.view',
+                    type: 'success',
+                    dedupKey: "purchase_order.received:{$freshOrder->id}",
+                ));
+            });
+
+            return $freshOrder;
         });
     }
 
@@ -455,7 +462,16 @@ class PurchaseService
             $fiscalYearId = $data['fiscal_year_id']
                 ?? FiscalYear::where('status', 'open')->first()?->id;
 
-            $originalOrder = PurchaseOrder::findOrFail($data['original_purchase_id']);
+            /** @var PurchaseOrder $originalOrder */
+            $originalOrder = PurchaseOrder::whereKey($data['original_purchase_id'])
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($originalOrder->status !== 'received') {
+                throw new InvalidArgumentException(
+                    "لا يمكن إنشاء مرتجع مشتريات لأمر شراء غير مستلم (الحالة الحالية: {$originalOrder->status})."
+                );
+            }
 
             $returnNumber = $this->sequenceService->getNextNumber(
                 $data['branch_id'],
@@ -484,7 +500,11 @@ class PurchaseService
             ]);
 
             foreach ($data['lines'] as $lineData) {
-                $originalLine = PurchaseOrderLine::findOrFail($lineData['original_line_id']);
+                $originalLine = PurchaseOrderLine::with('product')
+                    ->where('purchase_order_id', $originalOrder->id)
+                    ->whereKey($lineData['original_line_id'])
+                    ->lockForUpdate()
+                    ->firstOrFail();
                 $product      = $originalLine->product;
 
                 // Validate return quantity against purchased and previously returned quantity
@@ -598,7 +618,196 @@ class PurchaseService
             // Phase D2: post purchase return journal entry
             $this->accountingService->postPurchaseReturn($return->fresh(['lines.product']));
 
-            return $return->fresh('lines');
+            $freshReturn = $return->fresh(['lines', 'contact', 'purchaseOrder']);
+            DB::afterCommit(function () use ($freshReturn): void {
+                event(new \App\Events\ErpDomainEvent(
+                    eventKey: 'purchase_return.created',
+                    variables: [
+                        'supplier_name' => $freshReturn->contact?->name ?? 'مورد',
+                        'return_number' => $freshReturn->return_number,
+                        'purchase_number' => $freshReturn->purchaseOrder?->order_number ?? '',
+                        'total_amount' => number_format((float) $freshReturn->total_amount, 2) . ' ر.س',
+                        'return_date' => is_string($freshReturn->date) ? $freshReturn->date : $freshReturn->date?->format('Y-m-d'),
+                    ],
+                    branchId: $freshReturn->branch_id ? (int) $freshReturn->branch_id : null,
+                    actionUrl: '/purchases/returns',
+                    requiredPermission: 'purchases.returns.view',
+                    type: 'warning',
+                    dedupKey: "purchase_return.created:{$freshReturn->id}",
+                ));
+            });
+
+            return $freshReturn;
         });
+    }
+
+    /**
+     * Resolve, validate, and activate serials for a received purchase order line.
+     *
+     * @return array<int, ProductSerial>
+     */
+    private function resolveLineSerials(
+        PurchaseOrder $order,
+        PurchaseOrderLine $line,
+        array $lineData,
+        float $effectiveCost,
+    ): array {
+        $requiredQty = (int) $line->quantity;
+
+        if (!empty($lineData['serials']) && is_array($lineData['serials'])) {
+            $entries = array_values($lineData['serials']);
+            if (count($entries) !== $requiredQty) {
+                throw new InvalidArgumentException(
+                    "عدد السيريالات ({$line->id}) لا يتطابق مع الكمية المطلوبة ({$line->quantity})."
+                );
+            }
+
+            $seenNumbers = [];
+            $seenImei1   = [];
+            $resolved    = [];
+
+            foreach ($entries as $entry) {
+                $serialNumber = trim((string) ($entry['serial_number'] ?? ''));
+                $imei1 = isset($entry['imei1']) ? trim((string) $entry['imei1']) : '';
+                $imei2 = isset($entry['imei2']) ? trim((string) $entry['imei2']) : '';
+                $imei1 = $imei1 !== '' ? $imei1 : null;
+                $imei2 = $imei2 !== '' ? $imei2 : null;
+
+                if ($serialNumber === '') {
+                    throw new InvalidArgumentException("رقم السيريال مطلوب لجميع القطع في السطر ({$line->id}).");
+                }
+                if (isset($seenNumbers[$serialNumber])) {
+                    throw new InvalidArgumentException("تم تكرار رقم السيريال ({$serialNumber}) في نفس الطلب.");
+                }
+                $seenNumbers[$serialNumber] = true;
+
+                if ($imei1 !== null) {
+                    if (isset($seenImei1[$imei1])) {
+                        throw new InvalidArgumentException("تم تكرار رقم IMEI1 ({$imei1}) في نفس الطلب.");
+                    }
+                    $seenImei1[$imei1] = true;
+                }
+
+                $serial = ProductSerial::where('serial_number', $serialNumber)->lockForUpdate()->first();
+                if ($serial) {
+                    $this->assertSerialReceivable($serial, $line);
+                    if ($imei1 !== null && ProductSerial::where('imei1', $imei1)->where('id', '!=', $serial->id)->exists()) {
+                        throw new InvalidArgumentException("رقم IMEI1 ({$imei1}) مسجل مسبقاً.");
+                    }
+                    $serial->update(array_filter([
+                        'imei1' => $imei1,
+                        'imei2' => $imei2,
+                    ], fn ($v) => $v !== null));
+                    $this->activateSerialForReceipt($serial, $order, $effectiveCost);
+                } else {
+                    if ($imei1 !== null && ProductSerial::where('imei1', $imei1)->exists()) {
+                        throw new InvalidArgumentException("رقم IMEI1 ({$imei1}) مسجل مسبقاً.");
+                    }
+                    $serial = ProductSerial::create([
+                        'product_id'    => $line->product_id,
+                        'variation_id'  => $line->variation_id,
+                        'serial_number' => $serialNumber,
+                        'imei1'         => $imei1,
+                        'imei2'         => $imei2,
+                        'status'        => 'in_stock',
+                        'warehouse_id'  => $order->warehouse_id,
+                        'cost_price'    => $effectiveCost,
+                    ]);
+                    SerialEvent::create([
+                        'serial_id'         => $serial->id,
+                        'event_type'        => 'purchased',
+                        'from_warehouse_id' => null,
+                        'to_warehouse_id'   => $order->warehouse_id,
+                        'from_status'       => 'in_stock',
+                        'to_status'         => 'in_stock',
+                        'reference_type'    => 'PurchaseOrder',
+                        'reference_id'      => $order->id,
+                        'unit_cost'         => $effectiveCost,
+                        'created_by'        => Auth::id(),
+                    ]);
+                }
+
+                $resolved[] = $serial;
+            }
+
+            return $resolved;
+        }
+
+        $serialIds = $lineData['serial_ids'] ?? [];
+        if (count($serialIds) !== $requiredQty) {
+            throw new InvalidArgumentException(
+                "عدد السيريالات ({$line->id}) لا يتطابق مع الكمية المطلوبة ({$line->quantity})."
+            );
+        }
+        if (count(array_unique($serialIds)) !== count($serialIds)) {
+            throw new InvalidArgumentException("يوجد تكرار في السيريالات المدخلة للسطر ({$line->id}).");
+        }
+
+        $resolved = [];
+        foreach ($serialIds as $serialId) {
+            $serial = ProductSerial::lockForUpdate()->findOrFail($serialId);
+            $this->assertSerialReceivable($serial, $line);
+            $this->activateSerialForReceipt($serial, $order, $effectiveCost);
+            $resolved[] = $serial;
+        }
+
+        return $resolved;
+    }
+
+    private function assertSerialReceivable(ProductSerial $serial, PurchaseOrderLine $line): void
+    {
+        if ($serial->status === 'returned_to_supplier') {
+            throw new InvalidArgumentException(
+                "السيريال ({$serial->serial_number}) مُرجع للمورد ولا يمكن إعادة استلامه (حالة نهائية)."
+            );
+        }
+
+        if (PurchaseLineSerial::where('serial_id', $serial->id)
+            ->where('purchase_order_line_id', '!=', $line->id)
+            ->whereHas('purchaseOrderLine.purchaseOrder', fn ($q) => $q->where('status', '!=', 'cancelled'))
+            ->exists()) {
+            throw new InvalidArgumentException(
+                "السيريال ({$serial->serial_number}) مسجل في أمر شراء آخر ولا يمكن تكراره."
+            );
+        }
+
+        if ($serial->status === 'in_stock'
+            && StockMovement::where('serial_id', $serial->id)
+                ->where('type', 'purchase_in')
+                ->exists()) {
+            throw new InvalidArgumentException(
+                "السيريال ({$serial->serial_number}) موجود بالفعل في المخزون ولا يمكن استلامه مرتين."
+            );
+        }
+    }
+
+    private function activateSerialForReceipt(ProductSerial $serial, PurchaseOrder $order, float $effectiveCost): void
+    {
+        if ($serial->status !== 'in_stock') {
+            $this->serialStateMachine->transition(
+                $serial,
+                'in_stock',
+                [
+                    'event_type'     => 'purchased',
+                    'reference_type' => 'PurchaseOrder',
+                    'reference_id'   => $order->id,
+                    'created_by'     => Auth::id(),
+                ]
+            );
+            return;
+        }
+
+        SerialEvent::create([
+            'serial_id'         => $serial->id,
+            'event_type'        => 'purchased',
+            'from_warehouse_id' => null,
+            'to_warehouse_id'   => $order->warehouse_id,
+            'from_status'       => 'in_stock',
+            'to_status'         => 'in_stock',
+            'reference_type'    => 'PurchaseOrder',
+            'reference_id'      => $order->id,
+            'unit_cost'         => $effectiveCost,
+            'created_by'        => Auth::id(),
+        ]);
     }
 }

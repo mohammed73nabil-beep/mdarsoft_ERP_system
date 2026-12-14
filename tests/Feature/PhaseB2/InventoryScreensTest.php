@@ -563,4 +563,46 @@ class InventoryScreensTest extends TestCase
         $damagedPerPageRes->assertOk();
         $this->assertEquals(12, $damagedPerPageRes->viewData('page')['props']['damagedStocks']['per_page']);
     }
+
+    public function test_audit015_voucher_attachment_upload_and_download_uses_local_disk_and_enforces_branch_isolation(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $admin = $this->createAdminUser();
+        $product = Product::factory()->create(['unit_id' => $this->unit->id, 'cost_price' => 50]);
+        $file = \Illuminate\Http\UploadedFile::fake()->create('voucher_doc.pdf', 100, 'application/pdf');
+
+        $this->actingAs($admin)->post('/inventory/vouchers/receiving', [
+            'type'         => 'receiving_voucher',
+            'warehouse_id' => $this->warehouseA->id,
+            'date'         => now()->toDateString(),
+            'attachment'   => $file,
+            'lines'        => [[
+                'product_id'        => $product->id,
+                'adjusted_quantity' => 2,
+                'unit_cost'         => 50,
+            ]],
+        ])->assertRedirect();
+
+        $voucher = \App\Models\StockAdjustment::where('type', 'receiving_voucher')->latest('id')->firstOrFail();
+        $this->assertNotNull($voucher->attachment_path);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertExists($voucher->attachment_path);
+
+        // Authorized user in Branch A downloads successfully (200)
+        $branchAUser = \App\Models\User::factory()->create(['branch_id' => $this->branchA->id]);
+        \Spatie\Permission\Models\Permission::findOrCreate('inventory.receiving_voucher.view', 'web');
+        $branchAUser->givePermissionTo('inventory.receiving_voucher.view');
+
+        $this->actingAs($branchAUser)
+            ->get("/inventory/vouchers/{$voucher->id}/attachment")
+            ->assertOk();
+
+        // User in Branch B gets 403
+        $branchBUser = \App\Models\User::factory()->create(['branch_id' => $this->branchB->id]);
+        $branchBUser->givePermissionTo('inventory.receiving_voucher.view');
+
+        $this->actingAs($branchBUser)
+            ->get("/inventory/vouchers/{$voucher->id}/attachment")
+            ->assertForbidden();
+    }
 }

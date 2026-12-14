@@ -222,6 +222,30 @@ class StockService
 
             $this->dispatchDeferredJournalEntry($movement);
 
+            $product = \App\Models\Product::find($productId);
+            if ($product && (float) $product->reorder_level > 0 && $newQty <= (float) $product->reorder_level) {
+                $warehouse = \App\Models\Warehouse::find($warehouseId);
+                $branchId = $warehouse?->branch_id ? (int) $warehouse->branch_id : null;
+                $dateBucket = now()->format('Y-m-d');
+                DB::afterCommit(function () use ($product, $warehouse, $newQty, $branchId, $dateBucket): void {
+                    event(new \App\Events\ErpDomainEvent(
+                        eventKey: 'inventory.low_stock',
+                        variables: [
+                            'product_name' => $product->name,
+                            'sku' => $product->sku ?? '',
+                            'warehouse_name' => $warehouse?->name ?? '',
+                            'current_qty' => (string) $newQty,
+                            'reorder_level' => (string) $product->reorder_level,
+                        ],
+                        branchId: $branchId,
+                        actionUrl: "/products/{$product->id}",
+                        requiredPermission: 'products.view',
+                        type: 'warning',
+                        dedupKey: "inventory.low_stock:{$product->id}:{$warehouse?->id}:{$dateBucket}",
+                    ));
+                });
+            }
+
             return $movement;
         });
     }

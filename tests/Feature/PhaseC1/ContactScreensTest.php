@@ -393,25 +393,50 @@ class ContactScreensTest extends TestCase
         Permission::firstOrCreate(['name' => 'contacts.view', 'guard_name' => 'web']);
         Permission::firstOrCreate(['name' => 'contacts.customers.view', 'guard_name' => 'web']);
         Permission::firstOrCreate(['name' => 'contacts.suppliers.view', 'guard_name' => 'web']);
+        Permission::firstOrCreate(['name' => 'contacts.edit', 'guard_name' => 'web']);
 
         $viewOnlyUser = User::factory()->create();
         $viewOnlyUser->givePermissionTo('contacts.view');
 
-        $customerOnlyUser = User::factory()->create();
-        $customerOnlyUser->givePermissionTo('contacts.customers.view');
+        $supplierViewOnlyUser = User::factory()->create();
+        $supplierViewOnlyUser->givePermissionTo('contacts.suppliers.view');
 
-        $supplierUser = User::factory()->create();
-        $supplierUser->givePermissionTo('contacts.suppliers.view');
+        $customerEditorUser = User::factory()->create();
+        $customerEditorUser->givePermissionTo(['contacts.customers.view', 'contacts.edit']);
+
+        $supplierEditorUser = User::factory()->create();
+        $supplierEditorUser->givePermissionTo(['contacts.suppliers.view', 'contacts.edit']);
 
         $supplier = Contact::factory()->supplier()->create(['is_active' => true]);
+        $customer = Contact::factory()->customer()->create(['name' => 'عميل أصلي']);
 
+        // View-only users (including contacts.suppliers.view without contacts.edit) get 403
         $this->actingAs($noPermUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
         $this->actingAs($viewOnlyUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
-        $this->actingAs($customerOnlyUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
+        $this->actingAs($supplierViewOnlyUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
+        // Cross-type editor (customer editor on supplier) gets 403
+        $this->actingAs($customerEditorUser)->post("/contacts/{$supplier->id}/toggle-active")->assertForbidden();
         $this->assertTrue($supplier->fresh()->is_active);
 
-        $this->actingAs($supplierUser)->post("/contacts/{$supplier->id}/toggle-active")->assertSessionHas('success');
+        // Authorized supplier editor succeeds
+        $this->actingAs($supplierEditorUser)->post("/contacts/{$supplier->id}/toggle-active")->assertSessionHas('success');
         $this->assertFalse($supplier->fresh()->is_active);
+
+        // AUDIT-017: Customer view-only cannot update customer (403), while customer editor succeeds
+        $customerViewOnly = User::factory()->create();
+        $customerViewOnly->givePermissionTo('contacts.customers.view');
+
+        $this->actingAs($customerViewOnly)->put("/contacts/customers/{$customer->id}", [
+            'type' => 'customer',
+            'name' => 'تعديل غير مصرح',
+        ])->assertForbidden();
+        $this->assertSame('عميل أصلي', $customer->fresh()->name);
+
+        $this->actingAs($customerEditorUser)->put("/contacts/customers/{$customer->id}", [
+            'type' => 'customer',
+            'name' => 'عميل محدّث بصلاحية كتابة',
+        ])->assertRedirect();
+        $this->assertSame('عميل محدّث بصلاحية كتابة', $customer->fresh()->name);
     }
 
     public function test_destroy_blocks_view_only_permissions_for_contacts_and_groups(): void

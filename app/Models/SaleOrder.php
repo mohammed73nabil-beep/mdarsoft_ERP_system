@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Traits\BelongsToBranch;
+use App\Traits\HasZatcaDocumentProtection;
 use App\Traits\ValidatesFiscalYear;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,7 +13,17 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class SaleOrder extends Model
 {
-    use HasFactory, SoftDeletes, BelongsToBranch, ValidatesFiscalYear;
+    use HasFactory, SoftDeletes, BelongsToBranch, ValidatesFiscalYear, HasZatcaDocumentProtection;
+
+    public static function zatcaDocumentType(): string
+    {
+        return ZatcaDocument::DOCUMENT_TYPE_SALE_ORDER;
+    }
+
+    protected static function zatcaOperationalAllowedFields(): array
+    {
+        return ['paid_amount', 'payment_status'];
+    }
 
     protected static function booted(): void
     {
@@ -61,6 +72,8 @@ class SaleOrder extends Model
         'qr_code',
         'zatca_status',
         'zatca_submitted_at',
+        'zatca_portal_mode',
+        'zatca_error',
         'notes',
         'staff_notes',
         'document_path',

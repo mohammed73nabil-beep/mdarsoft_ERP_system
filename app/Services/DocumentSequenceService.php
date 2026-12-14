@@ -37,15 +37,55 @@ class DocumentSequenceService
                     ->first();
             }
 
-            $sequence->last_number += 1;
+            do {
+                $sequence->last_number += 1;
+                $number = sprintf(
+                    '%s-%s',
+                    $sequence->prefix,
+                    str_pad((string) $sequence->last_number, $sequence->padding, '0', STR_PAD_LEFT)
+                );
+            } while ($this->numberExistsInTargetTable($docType, $number));
+
             $sequence->save();
 
-            return sprintf(
-                '%s-%s',
-                $sequence->prefix,
-                str_pad((string) $sequence->last_number, $sequence->padding, '0', STR_PAD_LEFT)
-            );
+            return $number;
         });
+    }
+
+    /**
+     * Check whether a generated sequence number already exists in its target document table
+     * (prevents cross-branch unique index collisions when multiple branches share a global unique column).
+     */
+    private function numberExistsInTargetTable(string $docType, string $number): bool
+    {
+        $target = match ($docType) {
+            'sale_invoice'     => ['sale_orders', 'order_number'],
+            'sale_return'      => ['sale_returns', 'return_number'],
+            'sale_draft'       => ['sale_drafts', 'draft_number'],
+            'quotation'        => ['quotations', 'quotation_number'],
+            'purchase'         => ['purchase_orders', 'order_number'],
+            'purchase_request' => ['purchase_requests', 'request_number'],
+            'purchase_return'  => ['purchase_returns', 'return_number'],
+            'journal_entry'    => ['journal_entries', 'entry_number'],
+            'voucher_payment',
+            'voucher_receipt'  => ['vouchers', 'voucher_number'],
+            'check'            => ['checks', 'document_number'],
+            'bank_transfer'    => ['bank_transfers', 'transfer_number'],
+            'expense'          => ['expenses', 'expense_number'],
+            'stock_adjustment' => ['stock_adjustments', 'adjustment_number'],
+            'transfer'         => ['inventory_transfers', 'transfer_number'],
+            'pos_session'      => ['pos_sessions', 'session_number'],
+            'damaged'          => ['damaged_stock', 'reference_number'],
+            default            => null,
+        };
+
+        if (! $target) {
+            return false;
+        }
+
+        [$table, $column] = $target;
+
+        return DB::table($table)->where($column, $number)->exists();
     }
 
     /**
@@ -62,10 +102,12 @@ class DocumentSequenceService
             'purchase_request' => 'PR',
             'purchase_return' => 'PRT',
             'journal_entry' => 'JE',
+            'opening_balance' => 'OB',
             'voucher_payment' => 'PAY',
             'voucher_receipt' => 'REC',
             'check' => 'CHK',
             'bank_transfer' => 'TRF',
+            'expense' => 'EXP',
             'stock_adjustment' => 'ADJ',
             'transfer' => 'ITR',
             'pos_session' => 'POS',

@@ -38,6 +38,7 @@
 | ADR-26 | تقريب مبالغ قيود COGS لخانتين عشريتين مع ترحيل فروق الكسور | الترحيل بـ 4 خانات للقيد | معايير المحاسبة والقيود تتطلب خانتين عشريتين (قروش/هللات) لضمان توازن المدين والدائن. |
 | ADR-27 | فصل قوالب التباينات العامة `variation_templates` وقيمها `variation_template_values` عن تباينات المنتجات | تكرار إدخال سمات التباين يدوياً في كل منتج | نمط Ultra Soft ERP: قوالب عامة قابلة لإعادة الاستخدام (مثل اللون، المقاس، السعة) تمنع أخطاء الإدخال وتسهّل توليد تباينات المنتجات مع منع حذف أي قالب مستخدم في منتج. |
 | ADR-28 | توسيع حقول فاتورة الشراء وأسطرها لتطابق مرجع Ultra Soft ERP (شروط السداد، الشحن، خصم الفاتورة، هوامش الربح) | الاكتفاء بحسابات السطور فقط وحرمان الفاتورة من خصم الرأس ومصاريف الشحن | تمكين تسجيل شروط السداد (أيام/أشهر)، تفاصيل وعنوان ومصاريف الشحن، وخصم رأس الفاتورة (نسبة/ثابت) مع حسابه في الإجماليات، وإتاحة هوامش الربح المقترحة لسطور المنتجات، وتجهيز حقل مركز التكلفة للربط المستقبلي. |
+| ADR-29 | جدول `settings` عام بنمط Key-Value مع `group` (`business_id`, `group`, `key`, `value`) | أعمدة ثابتة في `businesses` أو جداول منفصلة لكل تبويب | مرونة تخزين إعدادات التبويبات العامة مع عزل كامل لكل منشأة (`business_id`)، دون أن يكون بديلاً عن الجداول المتخصصة (`accounting_settings`, `zatca_settings`). |
 
 ---
 
@@ -223,8 +224,9 @@ sale_orders.pos_session_id  FK→pos_sessions.id NULL
 sale_payments.pos_session_id FK→pos_sessions.id NULL
 
 expected_closing = opening_balance
-  + SUM(sale_payments.amount WHERE payment_method.type='cash' AND pos_session_id=?)
-  - SUM(expenses.amount WHERE treasury_id=? AND date=session_date)
+  + SUM(sale_payments.amount WHERE payment_method.type='cash' AND sale_order_id IN session_sales)
+  - SUM(sale_returns.total_amount WHERE status='confirmed' AND refund_method='cash' AND original_sale_id IN session_sales)
+-- ملاحظة: لا تُخصم المصروفات (`expenses`) من expected_closing لعدم وجود عمود `pos_session_id` في جدول `expenses`.
 ```
 
 ---
@@ -608,16 +610,18 @@ serial_events
 
 ```
 accounts
-├── id          BIGINT UNSIGNED PK
-├── parent_id   BIGINT UNSIGNED FK→accounts.id NULL
-├── code        VARCHAR(20) UNIQUE NOT NULL
-├── name        VARCHAR(191) NOT NULL
-├── type        ENUM('asset','liability','equity','revenue','expense') NOT NULL
-├── level       TINYINT UNSIGNED DEFAULT 1   -- 1..5
-├── is_header   BOOLEAN DEFAULT false         -- لا يُرحَّل عليه مباشرة
-├── description TEXT NULL
-├── is_active   BOOLEAN DEFAULT true
-├── is_system   BOOLEAN DEFAULT false         -- لا يُحذف ولا يُغيَّر كوده
+├── id               BIGINT UNSIGNED PK
+├── parent_id        BIGINT UNSIGNED FK→accounts.id NULL
+├── code             VARCHAR(20) UNIQUE NOT NULL
+├── name             VARCHAR(191) NOT NULL
+├── type             ENUM('asset','liability','equity','revenue','expense') NOT NULL
+├── sub_account_type VARCHAR(100) NULL             -- نوع الحساب الفرعي (ADR-57)
+├── account_detail   VARCHAR(100) NULL             -- تفاصيل الحساب (ADR-57)
+├── level            TINYINT UNSIGNED DEFAULT 1    -- 1..5
+├── is_header        BOOLEAN DEFAULT false         -- لا يُرحَّل عليه مباشرة
+├── description      TEXT NULL
+├── is_active        BOOLEAN DEFAULT true
+├── is_system        BOOLEAN DEFAULT false         -- لا يُحذف ولا يُغيَّر كوده
 ├── created_at, updated_at TIMESTAMPS
 -- INDEX(parent_id, type, code)
 ```
@@ -674,6 +678,7 @@ journal_lines
 ├── id               BIGINT UNSIGNED PK
 ├── journal_entry_id BIGINT UNSIGNED FK→journal_entries.id CASCADE DELETE
 ├── account_id       BIGINT UNSIGNED FK→accounts.id
+├── cost_center_id   BIGINT UNSIGNED FK→cost_centers.id NULL -- مركز التكلفة (ADR-57)
 ├── description      TEXT NULL
 ├── debit            DECIMAL(18,4) DEFAULT 0
 ├── credit           DECIMAL(18,4) DEFAULT 0
@@ -685,6 +690,53 @@ journal_lines
 -- Validation (PHP): SUM(debit) = SUM(credit) قبل الترحيل
 -- Trigger: منع UPDATE و DELETE على journal_lines المرتبطة بقيد مرحَّل
 `
+
+### 5.4 جداول الميزانيات والإعدادات والقوائم المالية (`ADR-58`, `ADR-59`, `ADR-60`)
+
+```
+accounting_settings
+├── id          BIGINT UNSIGNED PK
+├── key         VARCHAR(80) UNIQUE NOT NULL
+├── account_id  BIGINT UNSIGNED FK→accounts.id RESTRICT
+├── updated_by  BIGINT UNSIGNED FK→users.id NULL
+├── created_at, updated_at TIMESTAMPS
+
+financial_statement_items
+├── id              BIGINT UNSIGNED PK
+├── statement_type  ENUM('income_statement','balance_sheet') NOT NULL
+├── name            VARCHAR(150) NOT NULL
+├── item_type       ENUM('accounts','formula') DEFAULT 'accounts'
+├── account_ids     JSON NULL
+├── formula_json    JSON NULL
+├── sort_order      INT DEFAULT 0
+├── created_at, updated_at TIMESTAMPS
+-- INDEX(statement_type, sort_order)
+
+budgets
+├── id              BIGINT UNSIGNED PK
+├── branch_id       BIGINT UNSIGNED FK→branches.id RESTRICT
+├── fiscal_year_id  BIGINT UNSIGNED FK→fiscal_years.id RESTRICT
+├── name            VARCHAR(150) NOT NULL
+├── period_type     ENUM('annual','quarterly','monthly') DEFAULT 'annual'
+├── start_date      DATE NOT NULL
+├── end_date        DATE NOT NULL
+├── status          ENUM('draft','approved') DEFAULT 'draft'
+├── notes           TEXT NULL
+├── created_by      BIGINT UNSIGNED FK→users.id RESTRICT
+├── approved_by     BIGINT UNSIGNED FK→users.id NULL
+├── approved_at     TIMESTAMP NULL
+├── created_at, updated_at TIMESTAMPS
+-- INDEX(branch_id, fiscal_year_id, status)
+
+budget_lines
+├── id              BIGINT UNSIGNED PK
+├── budget_id       BIGINT UNSIGNED FK→budgets.id CASCADE DELETE
+├── account_id      BIGINT UNSIGNED FK→accounts.id RESTRICT
+├── planned_amount  DECIMAL(18,4) DEFAULT 0
+├── notes           VARCHAR(255) NULL
+├── created_at, updated_at TIMESTAMPS
+-- UNIQUE(budget_id, account_id)
+```
 
 ---
 
@@ -1203,67 +1255,112 @@ expenses
 
 ## القسم العاشر: الحسابات العامة
 
-### 10.1 `vouchers` — سندات القبض/الصرف (إصلاح #7)
+### 10.1 `vouchers` — سندات القبض/الصرف (إصلاح #7 + ADR-54)
 
 ```
 vouchers
 ├── id, type ENUM('payment','receipt') NOT NULL
-├── voucher_number VARCHAR(30) UNIQUE, date DATE, fiscal_year_id
+├── voucher_number VARCHAR(30) NOT NULL, date DATE NOT NULL, fiscal_year_id FK→fiscal_years.id
 ├── contact_id NULL FK→contacts.id
-├── payment_method_id FK→payment_methods.id
+├── payment_method_id FK→payment_methods.id   -- مسموح فقط: cash | bank | network (ADR-54)
 --   type='payment': method=cash → صندوق | method=bank → بنك | method=network → شبكة
 --   type='receipt': نفس المنطق
 ├── treasury_id NULL FK→treasuries.id
 ├── bank_account_id NULL FK→bank_accounts.id
-├── amount DECIMAL(18,4) NOT NULL
-├── contra_account_id FK→accounts.id NULL   -- الحساب المقابل [إصلاح #7]
+├── contra_account_id FK→accounts.id NOT NULL -- الحساب المقابل إلزامي (ADR-54)
 --   مثال سند صرف لمورد: contra = AP (2100)
 --   مثال سند صرف مصروف: contra = حساب المصروف (52XX)
+├── cost_center_id NULL FK→cost_centers.id    -- مهيأ اختيارياً (ADR-54)
+├── amount DECIMAL(18,4) NOT NULL
+├── status ENUM('draft','posted','cancelled') DEFAULT 'posted' -- (ADR-54)
 ├── description TEXT NULL, reference VARCHAR(100) NULL
-├── branch_id, created_by FK→users.id
+├── branch_id FK→branches.id, created_by FK→users.id
 ├── created_at, updated_at TIMESTAMPS, deleted_at NULL
--- INDEX(type, date, contact_id)
+-- UNIQUE(fiscal_year_id, branch_id, voucher_number)
+-- INDEX(type, date, contact_id), INDEX(branch_id, date)
 ```
 
 ### 10.2 `checks`
 
 ```
 checks
-├── id, type ENUM('issued','received') NOT NULL
-├── check_number VARCHAR(50) NOT NULL, bank_name NULL
-├── bank_account_id FK→bank_accounts.id NULL
-├── date DATE NOT NULL, due_date DATE NULL
-├── amount DECIMAL(18,4) NOT NULL
-├── contact_id NULL FK→contacts.id
-├── checks_account_id FK→accounts.id NOT NULL
---   issued → أوراق دفع (2XXX) | received → أوراق قبض (1XXX)
-├── status ENUM('pending','collected','deposited','bounced','cancelled') DEFAULT 'pending'
-├── fiscal_year_id, branch_id, notes NULL, created_by FK→users.id
-├── created_at, updated_at TIMESTAMPS
--- INDEX(type, status, due_date, contact_id)
+├── id                    BIGINT UNSIGNED PK
+├── document_number       VARCHAR(30) NOT NULL     -- ترقيم DocumentSequenceService (CHK-00001)
+├── type                  ENUM('issued','received') NOT NULL
+├── check_number          VARCHAR(50) NOT NULL
+├── bank_name             VARCHAR(150) NULL
+├── bank_account_id       BIGINT UNSIGNED NULL FK→bank_accounts.id (restrictOnDelete)
+├── date                  DATE NOT NULL
+├── due_date              DATE NULL
+├── amount                DECIMAL(18,4) NOT NULL     -- CHECK (amount > 0)
+├── contact_id            BIGINT UNSIGNED NULL FK→contacts.id (restrictOnDelete)
+├── contra_account_id     BIGINT UNSIGNED NOT NULL FK→accounts.id (restrictOnDelete)
+├── checks_account_id     BIGINT UNSIGNED NOT NULL FK→accounts.id (restrictOnDelete) -- 1160 للوارد | 2120 للصادر
+├── cost_center_id        BIGINT UNSIGNED NULL FK→cost_centers.id (nullOnDelete)
+├── status                ENUM('pending','deposited','collected','endorsed','bounced','cancelled') DEFAULT 'pending'
+├── fiscal_year_id        BIGINT UNSIGNED FK→fiscal_years.id (restrictOnDelete)
+├── branch_id             BIGINT UNSIGNED FK→branches.id (restrictOnDelete)
+├── notes                 TEXT NULL
+├── created_by            BIGINT UNSIGNED FK→users.id (restrictOnDelete)
+├── created_at, updated_at TIMESTAMPS, deleted_at NULL
+-- UNIQUE(fiscal_year_id, branch_id, document_number) [uq_checks_fy_branch_doc]
+-- INDEX(type, status, due_date, contact_id), INDEX(branch_id, date)
 ```
 
 ### 10.3 `check_transactions`
 
 ```
 check_transactions
-├── id, check_id FK→checks.id, action ENUM('collect','deposit','bounce','cancel','return')
-├── date DATE, from_status VARCHAR(30), to_status VARCHAR(30)
-├── target_account_id FK→accounts.id NULL
-├── notes NULL, created_by FK→users.id, created_at TIMESTAMP
--- INDEX(check_id, date)
+├── id                    BIGINT UNSIGNED PK
+├── check_id              BIGINT UNSIGNED FK→checks.id (restrictOnDelete)
+├── action                ENUM('collect','deposit','endorse','bounce','cancel','return') NOT NULL
+├── date                  DATE NOT NULL
+├── from_status           VARCHAR(30) NOT NULL
+├── to_status             VARCHAR(30) NOT NULL
+├── treasury_id           BIGINT UNSIGNED NULL FK→treasuries.id (restrictOnDelete)
+├── bank_account_id       BIGINT UNSIGNED NULL FK→bank_accounts.id (restrictOnDelete)
+├── target_account_id     BIGINT UNSIGNED NULL FK→accounts.id (restrictOnDelete)
+├── contact_id            BIGINT UNSIGNED NULL FK→contacts.id (restrictOnDelete)
+├── journal_entry_id      BIGINT UNSIGNED NULL FK→journal_entries.id (nullOnDelete)
+├── is_reverted           BOOLEAN DEFAULT false
+├── reverted_at           TIMESTAMP NULL
+├── notes                 TEXT NULL
+├── created_by            BIGINT UNSIGNED FK→users.id (restrictOnDelete)
+├── created_at, updated_at TIMESTAMPS
+-- INDEX(check_id, date), INDEX(action, date)
+-- (تحديث 2026-12-06 وفق ADR-56)
 ```
 
 ### 10.4 `bank_transfers`
 
 ```
 bank_transfers
-├── id, type ENUM('transfer','deposit','withdrawal')
-├── transfer_number VARCHAR(30) UNIQUE, date DATE, fiscal_year_id
-├── from_account_id FK→accounts.id, to_account_id FK→accounts.id NULL
-├── amount DECIMAL(18,4), fees DECIMAL(18,4) DEFAULT 0
-├── reference NULL, branch_id, notes NULL, created_by FK→users.id
+├── id                    BIGINT UNSIGNED PK
+├── type                  ENUM('transfer','deposit','withdrawal') NOT NULL
+├── transfer_number       VARCHAR(30) NOT NULL
+├── date                  DATE NOT NULL
+├── fiscal_year_id        BIGINT UNSIGNED FK→fiscal_years.id (restrictOnDelete)
+├── branch_id             BIGINT UNSIGNED FK→branches.id (restrictOnDelete)
+├── from_treasury_id      BIGINT UNSIGNED NULL FK→treasuries.id (restrictOnDelete)
+├── from_bank_account_id  BIGINT UNSIGNED NULL FK→bank_accounts.id (restrictOnDelete)
+├── to_treasury_id        BIGINT UNSIGNED NULL FK→treasuries.id (restrictOnDelete)
+├── to_bank_account_id    BIGINT UNSIGNED NULL FK→bank_accounts.id (restrictOnDelete)
+├── amount                DECIMAL(18,4) NOT NULL
+├── fees                  DECIMAL(18,4) NOT NULL DEFAULT 0
+├── cost_center_id        BIGINT UNSIGNED NULL FK→cost_centers.id (nullOnDelete)
+├── status                ENUM('draft','posted','cancelled') NOT NULL DEFAULT 'posted'
+├── reference             VARCHAR(100) NULL
+├── notes                 TEXT NULL
+├── created_by            BIGINT UNSIGNED FK→users.id (restrictOnDelete)
 ├── created_at, updated_at TIMESTAMPS
+├── deleted_at            TIMESTAMP NULL (softDeletes)
+-- UNIQUE(fiscal_year_id, branch_id, transfer_number) [uq_bt_fy_branch_no]
+-- INDEX(type, date), INDEX(branch_id, date), INDEX(status)
+-- CHECK(amount > 0), CHECK(fees = 0)
+-- CHECK XOR على جهة المصدر (from_treasury_id أو from_bank_account_id فقط)
+-- CHECK XOR على جهة الوجهة (to_treasury_id أو to_bank_account_id فقط)
+-- CHECK عدم تطابق المصدر والوجهة، ومطابقة الأطراف لنوع العملية (deposit: خزينة→بنك، withdrawal: بنك→خزينة)
+-- (تحديث 2026-12-06 وفق ADR-55: استخراج الحسابات المحاسبية من علاقة الخزينة/البنك دون تكرار from_account_id/to_account_id)
 ```
 
 ---
@@ -1392,6 +1489,17 @@ daily_report_logs
 ```
 notification_templates: id, name, event VARCHAR(100), channel ENUM('sms','email','whatsapp'),
   subject NULL, body TEXT, is_active BOOLEAN, timestamps
+  INDEX(event, channel, is_active)
+
+notifications (Laravel Notifiable + dedup_key — ADR-62):
+  id CHAR(36) PK (UUID), type VARCHAR(255), notifiable_type, notifiable_id,
+  data TEXT (JSON), dedup_key VARCHAR(191) NULL, read_at TIMESTAMP NULL, timestamps
+  INDEX(notifiable_type, notifiable_id), INDEX(notifiable_type, notifiable_id, dedup_key)
+
+notification_preferences (ADR-62):
+  id BIGINT UNSIGNED PK, user_id BIGINT UNSIGNED UNIQUE FK→users.id CASCADE DELETE,
+  sound_enabled BOOLEAN DEFAULT true, sound_volume TINYINT UNSIGNED DEFAULT 25,
+  sound_tone VARCHAR(30) DEFAULT 'chime', is_muted BOOLEAN DEFAULT false, timestamps
 
 settings: id, business_id FK→businesses.id, key VARCHAR(100), value TEXT NULL, timestamps
   UNIQUE(business_id, key)
@@ -1784,3 +1892,63 @@ purchase_requests, purchase_request_lines (مؤجلة — ADR-10)
 | مستقبلية | 7 |
 | مؤجلة (exchange_rates + purchase_requests) | 3 |
 | **الإجمالي الكلي** | **84** |
+
+
+### جدول `fiscal_periods` — الفترات المالية الشهرية (ADR-61)
+
+```
+fiscal_periods
+├── id              BIGINT UNSIGNED PK
+├── fiscal_year_id  BIGINT UNSIGNED FK→fiscal_years.id
+├── name            VARCHAR(100) NOT NULL
+├── start_date      DATE NOT NULL
+├── end_date        DATE NOT NULL
+├── status          ENUM('open','closed') DEFAULT 'open'
+├── closed_by       BIGINT UNSIGNED FK→users.id NULL
+├── closed_at       TIMESTAMP NULL
+├── created_at, updated_at TIMESTAMPS
+-- UNIQUE(fiscal_year_id, start_date, end_date)
+```
+
+
+### جدول `settings` — الإعدادات العامة للمنشأة (ADR-29)
+
+```
+settings
+├── id             BIGINT UNSIGNED PK
+├── business_id    BIGINT UNSIGNED FK→businesses.id CASCADE
+├── group          VARCHAR(100) NOT NULL
+├── key            VARCHAR(150) NOT NULL
+├── value          TEXT NULL
+├── created_at, updated_at TIMESTAMPS
+-- UNIQUE(business_id, group, key)
+-- للإعدادات العامة فقط، وليس بديلاً عن accounting_settings أو zatca_settings
+```
+
+
+### جدول `branch_invoice_settings` — إعدادات الفاتورة الخاصة بالفرع (ADR-63)
+
+```
+branch_invoice_settings
+├── id                    BIGINT UNSIGNED PK
+├── branch_id             BIGINT UNSIGNED UNIQUE FK→branches.id CASCADE
+├── printer_type          VARCHAR(50) DEFAULT 'browser'
+├── auto_print            BOOLEAN DEFAULT false
+├── sale_invoice_layout   VARCHAR(100) DEFAULT 'default'
+├── pos_invoice_layout    VARCHAR(100) DEFAULT 'default'
+├── created_at, updated_at TIMESTAMPS
+```
+
+
+### جداول Batch 1 — الفواتير والباركود والطابعات ومجموعات الضرائب (ADR-64)
+- `invoice_layouts`: (`id`, `business_id` FK, `name`, `header_text`, `footer_text`, `show_logo`, `show_tax_number`, `is_default`, `timestamps`)
+- `barcode_settings`: (`id`, `business_id` FK, `name`, `description`, `sticker_type`, `width`, `height`, `paper_width`, `is_default`, `timestamps`)
+- `receipt_printers`: (`id`, `business_id` FK, `name`, `connection_type`, `capability_profile`, `char_per_line`, `ip_address`, `port`, `path`, `timestamps`)
+- `tax_groups`: (`id`, `business_id` FK, `name`, `rate`, `is_active`, `timestamps`) و `tax_group_items` (`id`, `tax_group_id` FK, `tax_id` FK)
+
+
+### جداول ZATCA Phase 2 (ADR-65, ADR-66 / التصميم V3)
+- `zatca_egs_units`: (`id`, `business_id`, `branch_id`, `name`, `egs_serial` UNIQUE, `portal_mode`, `onboarding_status`, `invoice_type_mask`, `csr_metadata` JSON, `icv_counter`, `last_invoice_hash`, `is_active`, `UNIQUE(id, business_id, branch_id)`)
+- `zatca_egs_certificates`: (`id`, `egs_unit_id`, `cert_type`, `portal_mode`, `invoice_type_mask`, `status`, `csr`, `private_key_encrypted`, `csid` ENCRYPTED, `secret_encrypted`, `request_id`, `compliance_checks` JSON, `compliance_completed_at`, `last_error`, `is_current`, `current_lock` GENERATED, `expires_at`, `revoked_at`, `UNIQUE(egs_unit_id, cert_type, current_lock)`)
+- `zatca_documents`: (`id`, `business_id`, `branch_id`, `egs_unit_id`, `document_type`, `document_id`, `attempt_number`, `supersedes_document_id`, `invoice_type`, `invoice_type_code`, `invoice_type_subcode`, `uuid` UNIQUE, `icv`, `pih`, `invoice_hash`, `qr_code`, `unsigned_xml_path`, `signed_xml_path`, `cleared_xml_path`, `status`, `active_lock` GENERATED, `zatca_warnings`, `zatca_response`, `error_message`, `last_http_status`, `send_retries`, `submitted_at`, `accepted_at`)
+- `taxes`: إضافة `zatca_category_code`, `zatca_exemption_reason_code`, `zatca_exemption_reason`

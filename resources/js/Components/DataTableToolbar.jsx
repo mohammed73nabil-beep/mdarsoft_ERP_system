@@ -71,7 +71,7 @@ export default function DataTableToolbar({
     };
 
     const handlePrint = () => {
-        printTable(title, visibleColumns, rows);
+        printTable(title, visibleColumns.filter(c => c.key !== 'actions'), rows);
     };
 
     return (

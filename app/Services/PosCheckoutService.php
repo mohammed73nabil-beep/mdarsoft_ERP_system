@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Contact;
 use App\Models\FiscalYear;
+use App\Models\PaymentMethod;
 use App\Models\PosSession;
 use App\Models\Product;
 use App\Models\ProductSerial;
@@ -336,11 +337,23 @@ class PosCheckoutService
         // وما زاد في الكاش هو باقي (فكة) للعميل لا يدخل في إيراد الخزينة ولا في رصيد الفاتورة
         $preparedPayments = [];
         $remainingOrderAmount = $totalOrderAmount;
+        $paymentMethodIds = collect($payments)->pluck('payment_method_id')->filter()->unique()->values();
+        $methodsMap = $paymentMethodIds->isNotEmpty()
+            ? PaymentMethod::whereIn('id', $paymentMethodIds)->get()->keyBy('id')
+            : collect();
 
         foreach ($payments as $p) {
             $tenderedAmt = round((float) ($p['amount'] ?? 0), 4);
             if ($tenderedAmt <= 0) {
                 continue;
+            }
+
+            $method = $methodsMap->get((int) ($p['payment_method_id'] ?? 0));
+            if (! $method || ! $method->is_active) {
+                throw new InvalidArgumentException('وسيلة الدفع المحددة غير موجودة أو معطلة.');
+            }
+            if (in_array($method->type, ['credit', 'check'], true)) {
+                throw new InvalidArgumentException('لا يمكن تسجيل طريقة الدفع الآجل أو الشيك كدفعة مسددة في نقطة البيع.');
             }
 
             // تطبيق المبلغ بما لا يتجاوز المتبقي من إجمالي الفاتورة
@@ -357,8 +370,8 @@ class PosCheckoutService
                 'amount'            => $appliedAmt,
                 'payment_method_id' => $p['payment_method_id'],
                 'pos_session_id'    => $session->id,
-                'treasury_id'       => $p['treasury_id'] ?? $treasuryId,
-                'bank_account_id'   => $p['bank_account_id'] ?? null,
+                'treasury_id'       => $method->type === 'cash' ? ($p['treasury_id'] ?? $treasuryId) : null,
+                'bank_account_id'   => $method->type === 'bank' ? ($p['bank_account_id'] ?? null) : null,
                 'date'              => $p['date'] ?? $data['date'] ?? now()->toDateString(),
                 'reference'         => $p['reference'] ?? null,
                 'notes'             => $noteText,

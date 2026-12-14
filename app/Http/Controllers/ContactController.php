@@ -276,14 +276,7 @@ class ContactController extends Controller
     public function suppliersEdit(Request $request, Contact $contact): Response
     {
         $user = $request->user();
-        $isAdmin = $user?->hasRole('مدير النظام') || $user?->hasRole('admin');
-        $authorized = $isAdmin || (
-            $contact->type === 'both'
-                ? ($user?->can('contacts.suppliers.view') && $user?->can('contacts.customers.view'))
-                : $user?->can('contacts.suppliers.view')
-        );
-
-        abort_unless($authorized, 403, 'غير مصرح لك بتعديل بيانات المورد.');
+        abort_unless($this->canEditContact($user, $contact->type), 403, 'غير مصرح لك بتعديل بيانات المورد.');
         abort_unless($contact->isSupplier(), 404, 'جهة التعامل ليست مورداً.');
 
         $groups = ContactGroup::whereIn('type', ['supplier', 'both'])->select('id', 'name')->orderBy('name')->get();
@@ -562,14 +555,7 @@ class ContactController extends Controller
     public function customersEdit(Request $request, Contact $contact): Response
     {
         $user = $request->user();
-        $isAdmin = $user?->hasRole('مدير النظام') || $user?->hasRole('admin');
-        $authorized = $isAdmin || (
-            $contact->type === 'both'
-                ? ($user?->can('contacts.suppliers.view') && $user?->can('contacts.customers.view'))
-                : $user?->can('contacts.customers.view')
-        );
-
-        abort_unless($authorized, 403, 'غير مصرح لك بتعديل بيانات العميل.');
+        abort_unless($this->canEditContact($user, $contact->type), 403, 'غير مصرح لك بتعديل بيانات العميل.');
         abort_unless($contact->isCustomer(), 404, 'جهة التعامل ليست عميلاً.');
 
         $groups = ContactGroup::whereIn('type', ['customer', 'both'])->select('id', 'name')->orderBy('name')->get();
@@ -650,15 +636,7 @@ class ContactController extends Controller
     public function toggleActive(Request $request, Contact $contact): RedirectResponse
     {
         $user = $request->user();
-        $isAdmin = $user?->hasRole('admin') || $user?->hasRole('مدير النظام');
-        $authorized = $isAdmin || match ($contact->type) {
-            'supplier' => $user?->can('contacts.suppliers.view'),
-            'customer' => $user?->can('contacts.customers.view'),
-            'both'     => $user?->can('contacts.suppliers.view') && $user?->can('contacts.customers.view'),
-            default    => false,
-        };
-
-        abort_unless($authorized, 403, 'غير مصرح لك بتغيير حالة جهة التعامل.');
+        abort_unless($this->canEditContact($user, $contact->type), 403, 'غير مصرح لك بتغيير حالة جهة التعامل.');
 
         $contact->update(['is_active' => ! $contact->is_active]);
 
@@ -847,18 +825,39 @@ class ContactController extends Controller
         return in_array($perPage, [10, 15, 25, 50, 100], true) ? $perPage : $default;
     }
 
+    private function canEditContact(?\App\Models\User $user, string $type): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->hasRole('admin') || $user->hasRole('مدير النظام')) {
+            return true;
+        }
+
+        if (! $user->can('contacts.edit')) {
+            return false;
+        }
+
+        $hasScopedTypePerms = $user->can('contacts.suppliers.view') || $user->can('contacts.customers.view');
+        if (! $hasScopedTypePerms) {
+            return true;
+        }
+
+        return match ($type) {
+            'supplier' => $user->can('contacts.suppliers.view'),
+            'customer' => $user->can('contacts.customers.view'),
+            'both'     => $user->can('contacts.suppliers.view') && $user->can('contacts.customers.view'),
+            default    => false,
+        };
+    }
+
     private function contactPermissions(?\App\Models\User $user, string $type): array
     {
         $isAdmin = $user?->hasRole('admin') || $user?->hasRole('مدير النظام');
 
-        $canEdit = $isAdmin || match ($type) {
-            'supplier' => (bool) $user?->can('contacts.suppliers.view'),
-            'customer' => (bool) $user?->can('contacts.customers.view'),
-            'both'     => (bool) ($user?->can('contacts.suppliers.view') && $user?->can('contacts.customers.view')),
-            default    => false,
-        };
-
-        $canCreate = $isAdmin || (bool) $user?->can('contacts.create') || $canEdit;
+        $canEdit = $this->canEditContact($user, $type);
+        $canCreate = $isAdmin || (bool) $user?->can('contacts.create');
         $canDelete = $isAdmin || (bool) $user?->can('contacts.delete');
 
         return [

@@ -245,7 +245,7 @@ class SaleController extends Controller
 
         $paymentMethods    = PaymentMethod::where('is_active', true)->select('id', 'name', 'type')->get();
         $treasuries        = Treasury::where('is_active', true)->select('id', 'name', 'branch_id')->get();
-        $bankAccounts      = BankAccount::where('is_active', true)->select('id', 'bank_name', 'account_number')->get();
+        $bankAccounts      = BankAccount::where('is_active', true)->select('id', 'bank_name', 'account_number', 'branch_id')->get();
         $shippingCompanies = \App\Models\ShippingCompany::where('is_active', true)->select('id', 'name')->get();
 
         return Inertia::render('Sales/Index', [
@@ -445,9 +445,9 @@ class SaleController extends Controller
             'warehouses'          => Warehouse::select('id', 'name', 'branch_id')->get(),
             'products'            => $products,
             'taxes'               => Tax::where('is_active', true)->select('id', 'name', 'rate')->get(),
-            'paymentMethods'      => PaymentMethod::where('is_active', true)->select('id', 'name')->get(),
-            'treasuries'          => Treasury::select('id', 'name', 'branch_id')->get(),
-            'bankAccounts'        => BankAccount::select('id', 'bank_name', 'account_number')->get(),
+            'paymentMethods'      => PaymentMethod::where('is_active', true)->whereNotIn('type', ['credit', 'check'])->select('id', 'name', 'type')->get(),
+            'treasuries'          => Treasury::where('is_active', true)->select('id', 'name', 'branch_id')->get(),
+            'bankAccounts'        => BankAccount::where('is_active', true)->select('id', 'bank_name', 'account_number', 'branch_id')->get(),
             'representatives'     => Representative::select('id', 'name')->get(),
             'discounts'           => Discount::where('is_active', true)->select('id', 'name', 'type', 'value', 'applies_to')->get(),
             'sellingPriceGroups'  => SellingPriceGroup::where('is_active', true)->select('id', 'name')->get(),
@@ -461,7 +461,7 @@ class SaleController extends Controller
     /**
      * Store a newly created sale invoice in storage.
      */
-    public function store(StoreSaleOrderRequest $request): RedirectResponse
+    public function store(StoreSaleOrderRequest $request): RedirectResponse|\Illuminate\Http\JsonResponse
     {
         $validated = $request->validated();
 
@@ -475,22 +475,33 @@ class SaleController extends Controller
         $saveAs = $validated['save_as'] ?? 'invoice';
         unset($validated['save_as']);
 
-        if ($saveAs === 'draft') {
-            $draft = $this->saleService->createDraft($validated);
-            return redirect()->route('sales.drafts.show', $draft->id)
-                ->with('success', "تم حفظ المسودة بنجاح برقم {$draft->draft_number}");
+        try {
+            if ($saveAs === 'draft') {
+                $draft = $this->saleService->createDraft($validated);
+                return redirect()->route('sales.drafts.show', $draft->id)
+                    ->with('success', "تم حفظ المسودة بنجاح برقم {$draft->draft_number}");
+            }
+
+            if ($saveAs === 'quotation') {
+                $quotation = $this->saleService->createQuotation($validated);
+                return redirect()->route('sales.quotations.show', $quotation->id)
+                    ->with('success', "تم إنشاء عرض السعر بنجاح برقم {$quotation->quotation_number}");
+            }
+
+            $order = $this->saleService->create($validated);
+
+            return redirect()->route('sales.show', $order->id)
+                ->with('success', "تم إنشاء فاتورة المبيعات بنجاح برقم {$order->order_number}");
+        } catch (\InvalidArgumentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors'  => ['error' => [$e->getMessage()]],
+                ], 422);
+            }
+
+            return back()->withInput()->withErrors(['error' => $e->getMessage()]);
         }
-
-        if ($saveAs === 'quotation') {
-            $quotation = $this->saleService->createQuotation($validated);
-            return redirect()->route('sales.quotations.show', $quotation->id)
-                ->with('success', "تم إنشاء عرض السعر بنجاح برقم {$quotation->quotation_number}");
-        }
-
-        $order = $this->saleService->create($validated);
-
-        return redirect()->route('sales.show', $order->id)
-            ->with('success', "تم إنشاء فاتورة المبيعات بنجاح برقم {$order->order_number}");
     }
 
     private function authorizeSaleAccess(\App\Models\User $user, SaleOrder $sale, string $message = 'غير مصرح لك بعرض الفاتورة.'): void
@@ -601,9 +612,9 @@ class SaleController extends Controller
         return Inertia::render('Sales/Show', [
             'sale'           => $sale,
             'timeline'       => $timeline,
-            'paymentMethods' => PaymentMethod::where('is_active', true)->select('id', 'name')->get(),
-            'treasuries'     => Treasury::where('branch_id', $sale->branch_id)->select('id', 'name')->get(),
-            'bankAccounts'   => BankAccount::select('id', 'bank_name', 'account_number')->get(),
+            'paymentMethods' => PaymentMethod::where('is_active', true)->whereNotIn('type', ['credit', 'check'])->select('id', 'name', 'type')->get(),
+            'treasuries'     => Treasury::where('branch_id', $sale->branch_id)->where('is_active', true)->select('id', 'name')->get(),
+            'bankAccounts'   => BankAccount::where('branch_id', $sale->branch_id)->where('is_active', true)->select('id', 'bank_name', 'account_number')->get(),
         ]);
     }
 
@@ -652,6 +663,10 @@ class SaleController extends Controller
         $user = $request->user();
         if ($user && !$user->can('branches.view_all') && (!$user->branch_id || $sale->branch_id !== $user->branch_id)) {
             abort(403, 'غير مصرح لك بحذف فاتورة فرع آخر.');
+        }
+
+        if ($sale->hasLockedZatcaDocument()) {
+            abort(422, 'لا يمكن حذف فاتورة مبيعات مقفلة ضريبياً لدى ZATCA؛ التصحيح يكون عبر مرتجع المبيعات.');
         }
 
         abort(422, 'لا يمكن حذف فاتورة مرحّلة، استخدم مرتجع المبيعات');

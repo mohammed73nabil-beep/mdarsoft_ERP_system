@@ -148,6 +148,30 @@ class SaleReturnController extends Controller
                 'lines.variation',
                 'lines.serials.serial',
             ])->find($request->sale_id);
+
+            if ($selectedSale) {
+                $lineIds = $selectedSale->lines->pluck('id')->all();
+                $priorStats = \App\Models\SaleReturnLine::whereIn('original_line_id', $lineIds)
+                    ->whereHas('saleReturn', fn ($q) => $q->where('status', '!=', 'cancelled'))
+                    ->groupBy('original_line_id')
+                    ->selectRaw('original_line_id, COALESCE(SUM(quantity), 0) as qty_sum, COALESCE(SUM(tax_amount), 0) as tax_sum, COALESCE(SUM(total_amount), 0) as total_sum')
+                    ->get()
+                    ->keyBy('original_line_id');
+
+                $selectedSale->lines->each(function ($line) use ($priorStats) {
+                    $stat = $priorStats->get($line->id);
+                    $retQty = (float) ($stat->qty_sum ?? 0);
+                    $retTax = (float) ($stat->tax_sum ?? 0);
+                    $retTotal = (float) ($stat->total_sum ?? 0);
+                    $retNet = max(0.0, $retTotal - $retTax);
+
+                    $line->setAttribute('already_returned_qty', round($retQty, 4));
+                    $line->setAttribute('already_returned_tax', round($retTax, 4));
+                    $line->setAttribute('already_returned_total', round($retTotal, 4));
+                    $line->setAttribute('already_returned_net', round($retNet, 4));
+                    $line->setAttribute('available_to_return', round(max(0.0, (float) $line->quantity - $retQty), 4));
+                });
+            }
         }
 
         $salesQuery = SaleOrder::where('status', '!=', 'cancelled')
@@ -246,6 +270,10 @@ class SaleReturnController extends Controller
             'notes'         => 'nullable|string|max:1000',
         ]);
 
+        if ($saleReturn->hasLockedZatcaDocument()) {
+            abort(422, 'لا يمكن تعديل مرتجع مبيعات مقفل ضريبياً لدى ZATCA.');
+        }
+
         if ($this->isProtectedReturn($saleReturn)) {
             $currentDate = $saleReturn->date instanceof \DateTimeInterface
                 ? $saleReturn->date->format('Y-m-d')
@@ -283,8 +311,8 @@ class SaleReturnController extends Controller
             abort(403, 'غير مصرح لك بحذف مرتجع تابع لفرع آخر.');
         }
 
-        if ($this->isProtectedReturn($saleReturn) || $saleReturn->payments()->exists()) {
-            abort(422, 'لا يمكن حذف مرتجع مبيعات مؤكد أو مرتبط بقيود محاسبية أو حركات مخزون أو أقساط استرداد.');
+        if ($saleReturn->hasLockedZatcaDocument() || $this->isProtectedReturn($saleReturn) || $saleReturn->payments()->exists()) {
+            abort(422, 'لا يمكن حذف مرتجع مبيعات مؤكد أو مقفل ضريبياً لدى ZATCA أو مرتبط بقيود محاسبية أو حركات مخزون.');
         }
 
         DB::transaction(function () use ($saleReturn) {

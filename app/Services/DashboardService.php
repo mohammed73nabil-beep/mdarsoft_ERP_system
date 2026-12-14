@@ -420,6 +420,7 @@ class DashboardService
         $netPurchases = round($receivedPurchasesExclTax - $purchaseReturnsExclTax, 2);
 
         // أرصدة GL (السيولة 1111/1121/1131 حتى date_to، ومجمل الربح 4100 - 5100 ضمن الفترة)
+        $journalService = app(JournalService::class);
         $liquidCodes = [AccountCodes::CASH, AccountCodes::BANK, AccountCodes::NETWORK];
         $liquidQuery = DB::table('journal_lines as jl')
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
@@ -427,6 +428,7 @@ class DashboardService
             ->whereIn('je.status', ['posted', 'reversed'])
             ->whereIn('a.code', $liquidCodes)
             ->whereDate('je.date', '<=', $to);
+        $journalService->excludeYearOpeningEntries($liquidQuery, 'je');
         if ($context['allowed_branch_ids'] !== null) {
             $liquidQuery->whereIn('je.branch_id', $context['allowed_branch_ids']);
         }
@@ -443,6 +445,7 @@ class DashboardService
             ->whereIn('a.code', [AccountCodes::SALES_REVENUE, AccountCodes::COGS])
             ->whereDate('je.date', '>=', $from)
             ->whereDate('je.date', '<=', $to);
+        $journalService->excludeClosingAndYearOpeningEntries($glPeriodQuery, 'je');
         if ($context['allowed_branch_ids'] !== null) {
             $glPeriodQuery->whereIn('je.branch_id', $context['allowed_branch_ids']);
         }

@@ -904,4 +904,175 @@ class SaleOrderTest extends TestCase
             'price'                  => 180.00,
         ]);
     }
+
+    public function test_delete_sale_payment_via_http_reverses_journal_and_matches_contact_ledger_with_ar_1130(): void
+    {
+        Permission::findOrCreate('sales.all.view', 'web');
+        $this->user->givePermissionTo('sales.all.view');
+
+        $product = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+            'cost_price'    => 100,
+            'selling_price' => 200,
+        ]);
+        $this->stockService->recordIn($product->id, null, $this->warehouse->id, 10, 100, 'opening_stock');
+
+        $order = $this->saleService->create([
+            'date'         => now()->toDateString(),
+            'branch_id'    => $this->branch->id,
+            'warehouse_id' => $this->warehouse->id,
+            'contact_id'   => $this->customer->id,
+            'lines'        => [
+                [
+                    'product_id' => $product->id,
+                    'quantity'   => 5,
+                    'unit_price' => 200, // 1000 total
+                ],
+            ],
+        ]);
+
+        $pay1 = $this->saleService->recordPayment($order, [
+            'amount'            => 300,
+            'payment_method_id' => $this->paymentMethod->id,
+            'date'              => now()->toDateString(),
+        ]);
+        $pay2 = $this->saleService->recordPayment($order, [
+            'amount'            => 400,
+            'payment_method_id' => $this->paymentMethod->id,
+            'date'              => now()->toDateString(),
+        ]);
+
+        $response = $this->actingAs($this->user)
+            ->delete(route('sales.payments.destroy', $pay1->id));
+        $response->assertRedirect();
+
+        $order->refresh();
+        $this->assertEquals(400.0000, (float) $order->paid_amount);
+        $this->assertEquals('partial', $order->payment_status);
+
+        // ContactLedgerEntry balance must equal 600 (1000 sale - 400 remaining payment)
+        $subLedgerBalance = round((float) \App\Models\ContactLedgerEntry::where('contact_id', $this->customer->id)
+            ->selectRaw('COALESCE(SUM(debit - credit), 0) as bal')
+            ->value('bal'), 2);
+        $this->assertEquals(600.00, $subLedgerBalance);
+
+        // 1130 AR GL balance for this customer must match sub-ledger (600.00)
+        $arAccountId = \App\Models\Account::where('code', \App\Support\AccountCodes::AR)->value('id');
+        $glArBalance = round((float) \App\Models\JournalLine::where('account_id', $arAccountId)
+            ->where('contact_id', $this->customer->id)
+            ->selectRaw('COALESCE(SUM(debit - credit), 0) as bal')
+            ->value('bal'), 2);
+        $this->assertEquals($subLedgerBalance, $glArBalance);
+
+        // Reversed journal entry exists for deleted payment
+        $this->assertDatabaseHas('journal_entries', [
+            'journalable_type' => 'SalePayment',
+            'journalable_id'   => $pay1->id,
+            'status'           => 'reversed',
+        ]);
+    }
+
+    public function test_audit011_serial_validation_and_inclusive_tax_with_header_discount(): void
+    {
+        $vatTax = \App\Models\Tax::create([
+            'name'      => 'ضريبة القيمة المضافة 15%',
+            'rate'      => 15,
+            'type'      => 'percentage',
+            'tax_type'  => 'vat_output',
+            'is_active' => true,
+        ]);
+
+        // 1. Inclusive tax (15%) with header discount: unit_price = 115, header discount = 23 -> net_gross = 92 -> tax = 12, net = 80
+        $incProduct = Product::factory()->create([
+            'tracking_type' => 'none',
+            'unit_id'       => $this->unit->id,
+            'tax_id'        => $vatTax->id,
+            'tax_type'      => 'inclusive',
+            'cost_price'    => 50,
+            'selling_price' => 115,
+        ]);
+        $this->stockService->recordIn($incProduct->id, null, $this->warehouse->id, 5, 50, 'opening_stock');
+
+        $order = $this->saleService->create([
+            'date'            => now()->toDateString(),
+            'branch_id'       => $this->branch->id,
+            'warehouse_id'    => $this->warehouse->id,
+            'contact_id'      => $this->customer->id,
+            'discount_type'   => 'fixed',
+            'discount_amount' => 23,
+            'lines'           => [[
+                'product_id' => $incProduct->id,
+                'quantity'   => 1,
+                'unit_price' => 115,
+            ]],
+        ]);
+
+        $this->assertEquals(12.00, round((float) $order->tax_amount, 2));
+        $this->assertEquals(92.00, round((float) $order->total_amount, 2));
+
+        $je = \App\Models\JournalEntry::where('journalable_type', 'SaleOrder')
+            ->where('journalable_id', $order->id)
+            ->where('entry_subtype', 'sale_revenue')
+            ->with('lines')
+            ->firstOrFail();
+
+        $this->assertEquals(
+            round((float) $je->lines->sum('debit'), 4),
+            round((float) $je->lines->sum('credit'), 4)
+        );
+        $vatAccId = \App\Models\Account::where('code', \App\Support\AccountCodes::OUTPUT_TAX)->value('id');
+        $this->assertEquals(12.00, round((float) $je->lines->where('account_id', $vatAccId)->sum('credit'), 2));
+
+        // 2. Reject selling a serial belonging to another product or another warehouse
+        $serProductA = Product::factory()->create(['tracking_type' => 'serial', 'unit_id' => $this->unit->id]);
+        $serProductB = Product::factory()->create(['tracking_type' => 'serial', 'unit_id' => $this->unit->id]);
+        $otherWarehouse = Warehouse::factory()->create(['branch_id' => $this->branch->id]);
+
+        $serialOfB = ProductSerial::create([
+            'product_id'    => $serProductB->id,
+            'serial_number' => 'SN-PROD-B-01',
+            'status'        => 'in_stock',
+            'warehouse_id'  => $this->warehouse->id,
+            'cost_price'    => 100,
+        ]);
+        $serialInOtherWh = ProductSerial::create([
+            'product_id'    => $serProductA->id,
+            'serial_number' => 'SN-OTHER-WH-01',
+            'status'        => 'in_stock',
+            'warehouse_id'  => $otherWarehouse->id,
+            'cost_price'    => 100,
+        ]);
+
+        $caughtWrongProduct = false;
+        try {
+            $this->saleService->create([
+                'date'         => now()->toDateString(),
+                'branch_id'    => $this->branch->id,
+                'warehouse_id' => $this->warehouse->id,
+                'lines'        => [[
+                    'product_id' => $serProductA->id,
+                    'quantity'   => 1,
+                    'unit_price' => 200,
+                    'serial_ids' => [$serialOfB->id],
+                ]],
+            ]);
+        } catch (InvalidArgumentException) {
+            $caughtWrongProduct = true;
+        }
+        $this->assertTrue($caughtWrongProduct, 'Must reject serial belonging to another product.');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->saleService->create([
+            'date'         => now()->toDateString(),
+            'branch_id'    => $this->branch->id,
+            'warehouse_id' => $this->warehouse->id,
+            'lines'        => [[
+                'product_id' => $serProductA->id,
+                'quantity'   => 1,
+                'unit_price' => 200,
+                'serial_ids' => [$serialInOtherWh->id],
+            ]],
+        ]);
+    }
 }

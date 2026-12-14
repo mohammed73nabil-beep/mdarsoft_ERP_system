@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Head, Link, useForm, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import ModalShell from '@/Components/Sales/ModalShell';
+import SearchableSelect from '@/Components/SearchableSelect';
 import { formatCurrency } from '@/Components/Sales/formatCurrency';
 import {
     FileCode,
@@ -354,16 +355,20 @@ export default function DraftCreate({
                                         <span>عميل سريع</span>
                                     </button>
                                 </div>
-                                <select
+                                <SearchableSelect
                                     value={data.contact_id}
-                                    onChange={(e) => setData('contact_id', e.target.value)}
-                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] transition font-semibold"
-                                >
-                                    <option value="">عميل نقدي افتراضي</option>
-                                    {customerList.map((c) => (
-                                        <option key={c.id} value={c.id}>{c.name} {c.phone ? `(${c.phone})` : ''}</option>
-                                    ))}
-                                </select>
+                                    onChange={(val) => setData('contact_id', val)}
+                                    emptyOptionLabel="عميل نقدي افتراضي"
+                                    emptyOptionValue=""
+                                    placeholder="اختر العميل..."
+                                    searchPlaceholder="ابحث عن العميل بالاسم أو الجوال..."
+                                    options={customerList.map((c) => ({
+                                        value: c.id,
+                                        label: c.name,
+                                        subLabel: c.phone || '',
+                                        searchText: `${c.name} ${c.phone || ''}`,
+                                    }))}
+                                />
                             </div>
 
                             {/* Date */}
@@ -530,20 +535,22 @@ export default function DraftCreate({
 
                                             {/* 2. منتج */}
                                             <td className="px-3 py-2">
-                                                <select
+                                                <SearchableSelect
                                                     value={line.product_id}
-                                                    onChange={(e) => {
-                                                        const p = products.find((prod) => prod.id === Number(e.target.value));
+                                                    onChange={(val) => {
+                                                        const p = products.find((prod) => prod.id === Number(val));
                                                         if (p) handleSelectProduct(p, idx);
                                                     }}
-                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-[var(--color-action)] font-medium"
-                                                    required
-                                                >
-                                                    <option value="">-- اختر صنفاً --</option>
-                                                    {products.map((p) => (
-                                                        <option key={p.id} value={p.id}>{p.name} {p.sku ? `(${p.sku})` : ''}</option>
-                                                    ))}
-                                                </select>
+                                                    placeholder="-- اختر صنفاً --"
+                                                    searchPlaceholder="ابحث بالاسم أو SKU أو الباركود..."
+                                                    buttonClassName="rounded-lg px-2.5 py-1.5"
+                                                    options={products.map((p) => ({
+                                                        value: p.id,
+                                                        label: p.name,
+                                                        subLabel: [p.sku ? `SKU: ${p.sku}` : '', p.barcode ? `باركود: ${p.barcode}` : ''].filter(Boolean).join(' | '),
+                                                        searchText: `${p.name} ${p.sku || ''} ${p.barcode || ''}`,
+                                                    }))}
+                                                />
 
                                                 {/* Serial Selection for Devices */}
                                                 {(() => {

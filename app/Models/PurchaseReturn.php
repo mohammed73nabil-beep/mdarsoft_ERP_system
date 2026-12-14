@@ -41,6 +41,14 @@ class PurchaseReturn extends Model
         return $this->belongsTo(PurchaseOrder::class, 'original_purchase_id');
     }
 
+    /**
+     * Compatibility alias for originalPurchase().
+     */
+    public function purchaseOrder(): BelongsTo
+    {
+        return $this->originalPurchase();
+    }
+
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class);

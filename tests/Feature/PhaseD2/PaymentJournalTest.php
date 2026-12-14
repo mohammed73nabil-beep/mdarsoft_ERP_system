@@ -429,4 +429,284 @@ class PaymentJournalTest extends TestCase
             'payment_method_id' => $this->paymentMethod->id,
         ]);
     }
+
+    public function test_split_payments_route_each_channel_to_its_independent_account(): void
+    {
+        $cashParent = \App\Models\Account::where('code', '1110')->first()
+            ?? \App\Models\Account::where('is_header', true)->first();
+        $arAccount = \App\Models\Account::where('code', \App\Support\AccountCodes::AR)->firstOrFail();
+
+        $makeLeaf = function (string $code, string $name) use ($cashParent) {
+            return \App\Models\Account::create([
+                'code'      => $code,
+                'name'      => $name,
+                'type'      => 'asset',
+                'nature'    => 'debit',
+                'parent_id' => $cashParent?->id,
+                'level'     => ($cashParent?->level ?? 3) + 1,
+                'is_parent' => false,
+                'is_header' => false,
+                'is_active' => true,
+            ]);
+        };
+
+        $branchTreasuryAcc = $makeLeaf('11191', 'خزينة المعرض');
+        $madaAcc           = \App\Models\Account::where('code', \App\Support\AccountCodes::NETWORK)->firstOrFail();
+        $visaAcc           = $makeLeaf('11312', 'مستحقات فيزا');
+        $bankDefaultAcc    = \App\Models\Account::where('code', \App\Support\AccountCodes::BANK)->firstOrFail();
+        $bankSpecificAcc   = $makeLeaf('11212', 'بنك الراجحي - المعرض');
+        $tabbyAcc          = $makeLeaf('11391', 'ذمم تابي');
+        $tamaraAcc         = $makeLeaf('11392', 'ذمم تمارا');
+
+        $treasury = \App\Models\Treasury::create([
+            'branch_id'  => $this->branch->id,
+            'name'       => 'صندوق المعرض الرئيسي',
+            'account_id' => $branchTreasuryAcc->id,
+            'is_default' => true,
+            'is_active'  => true,
+        ]);
+
+        $bankAccount = \App\Models\BankAccount::create([
+            'branch_id'      => $this->branch->id,
+            'bank_name'      => 'مصرف الراجحي',
+            'account_number' => 'SA123456789',
+            'account_id'     => $bankSpecificAcc->id,
+            'is_active'      => true,
+        ]);
+
+        $cashMethod   = $this->paymentMethod; // type=cash -> 1111
+        $madaMethod   = PaymentMethod::create(['name' => 'مدى', 'type' => 'network', 'account_id' => $madaAcc->id, 'is_active' => true]);
+        $visaMethod   = PaymentMethod::create(['name' => 'فيزا', 'type' => 'network', 'account_id' => $visaAcc->id, 'is_active' => true]);
+        $bankMethod   = PaymentMethod::create(['name' => 'تحويل بنكي', 'type' => 'bank', 'account_id' => $bankDefaultAcc->id, 'is_active' => true]);
+        $tabbyMethod  = PaymentMethod::create(['name' => 'تابي', 'type' => 'other', 'account_id' => $tabbyAcc->id, 'is_active' => true]);
+        $tamaraMethod = PaymentMethod::create(['name' => 'تمارا', 'type' => 'other', 'account_id' => $tamaraAcc->id, 'is_active' => true]);
+
+        $product = Product::factory()->create(['unit_id' => $this->unit->id]);
+        app(\App\Services\StockService::class)->recordIn(
+            productId: $product->id,
+            variationId: null,
+            warehouseId: $this->warehouse->id,
+            quantity: 5,
+            unitCost: 100,
+            movementType: 'opening_stock',
+        );
+
+        $saleService = app(SaleService::class);
+        $sale = $saleService->create([
+            'contact_id'     => $this->customer->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => now()->toDateString(),
+            'lines'          => [
+                [
+                    'product_id' => $product->id,
+                    'quantity'   => 1,
+                    'unit_id'    => $this->unit->id,
+                    'unit_price' => 800,
+                ],
+            ],
+        ]);
+
+        // 1. Cash with valid treasury
+        $pCashTreasury = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $cashMethod->id,
+            'treasury_id'       => $treasury->id,
+        ]);
+        // 2. Cash without treasury -> falls back to PaymentMethod account
+        $pCashDefault = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $cashMethod->id,
+        ]);
+        // 3. Mada with stray treasury_id -> must strip treasury_id & route to madaAcc
+        $pMada = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $madaMethod->id,
+            'treasury_id'       => $treasury->id,
+        ]);
+        // 4. Visa with stray treasury_id -> must route to visaAcc
+        $pVisa = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $visaMethod->id,
+            'treasury_id'       => $treasury->id,
+        ]);
+        // 5. Bank with specific bank_account_id & stray treasury_id -> bankSpecificAcc
+        $pBankSpecific = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $bankMethod->id,
+            'treasury_id'       => $treasury->id,
+            'bank_account_id'   => $bankAccount->id,
+        ]);
+        // 6. Bank without bank_account_id -> bankDefaultAcc
+        $pBankDefault = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $bankMethod->id,
+        ]);
+        // 7. Tabby with stray treasury_id -> tabbyAcc
+        $pTabby = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $tabbyMethod->id,
+            'treasury_id'       => $treasury->id,
+        ]);
+        // 8. Tamara with stray treasury_id -> tamaraAcc
+        $pTamara = $saleService->recordPayment($sale, [
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $tamaraMethod->id,
+            'treasury_id'       => $treasury->id,
+        ]);
+
+        $this->assertNull($pMada->treasury_id);
+        $this->assertNull($pVisa->treasury_id);
+        $this->assertNull($pBankSpecific->treasury_id);
+        $this->assertNull($pTabby->treasury_id);
+        $this->assertNull($pTamara->treasury_id);
+
+        $assertDebitAccount = function ($payment, int $expectedAccountId) use ($arAccount) {
+            $entry = JournalEntry::where('journalable_type', 'SalePayment')
+                ->where('journalable_id', $payment->id)
+                ->where('entry_subtype', 'customer_payment')
+                ->with('lines')
+                ->firstOrFail();
+
+            $debitLine = $entry->lines->firstWhere('debit', '>', 0);
+            $creditLine = $entry->lines->firstWhere('credit', '>', 0);
+            $this->assertEquals($expectedAccountId, (int) $debitLine->account_id);
+            $this->assertEquals($arAccount->id, (int) $creditLine->account_id);
+        };
+
+        $assertDebitAccount($pCashTreasury, $branchTreasuryAcc->id);
+        $assertDebitAccount($pCashDefault, (int) $cashMethod->account_id);
+        $assertDebitAccount($pMada, $madaAcc->id);
+        $assertDebitAccount($pVisa, $visaAcc->id);
+        $assertDebitAccount($pBankSpecific, $bankSpecificAcc->id);
+        $assertDebitAccount($pBankDefault, $bankDefaultAcc->id);
+        $assertDebitAccount($pTabby, $tabbyAcc->id);
+        $assertDebitAccount($pTamara, $tamaraAcc->id);
+
+        $sale->refresh();
+        $this->assertEquals(800.0, (float) $sale->paid_amount);
+        $this->assertEquals('paid', $sale->payment_status);
+    }
+
+    public function test_sale_payment_rejects_credit_check_inactive_invalid_account_and_cross_branch_or_business(): void
+    {
+        $product = Product::factory()->create(['unit_id' => $this->unit->id]);
+        app(\App\Services\StockService::class)->recordIn(
+            productId: $product->id,
+            variationId: null,
+            warehouseId: $this->warehouse->id,
+            quantity: 5,
+            unitCost: 50,
+            movementType: 'opening_stock',
+        );
+
+        $saleService = app(SaleService::class);
+        $sale = $saleService->create([
+            'contact_id'     => $this->customer->id,
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'date'           => now()->toDateString(),
+            'lines'          => [
+                [
+                    'product_id' => $product->id,
+                    'quantity'   => 1,
+                    'unit_id'    => $this->unit->id,
+                    'unit_price' => 500,
+                ],
+            ],
+        ]);
+
+        $creditMethod   = PaymentMethod::create(['name' => 'آجل', 'type' => 'credit', 'account_id' => $this->paymentMethod->account_id, 'is_active' => true]);
+        $checkMethod    = PaymentMethod::create(['name' => 'شيك', 'type' => 'check', 'account_id' => $this->paymentMethod->account_id, 'is_active' => true]);
+        $inactiveMethod = PaymentMethod::create(['name' => 'معطلة', 'type' => 'network', 'account_id' => $this->paymentMethod->account_id, 'is_active' => false]);
+        $headerAccount  = \App\Models\Account::where('is_header', true)->firstOrFail();
+        $headerMethod   = PaymentMethod::create(['name' => 'حساب تجميعي', 'type' => 'network', 'account_id' => $headerAccount->id, 'is_active' => true]);
+
+        $otherBranch = Branch::factory()->create(['business_id' => $this->branch->business_id]);
+        $otherBranchTreasury = \App\Models\Treasury::create([
+            'branch_id'  => $otherBranch->id,
+            'name'       => 'خزينة فرع آخر',
+            'account_id' => $this->paymentMethod->account_id,
+            'is_active'  => true,
+        ]);
+
+        $otherBusiness = Business::factory()->create();
+        $otherBusinessBranch = Branch::factory()->create(['business_id' => $otherBusiness->id]);
+        $otherBusinessBank = \App\Models\BankAccount::create([
+            'branch_id'      => $otherBusinessBranch->id,
+            'bank_name'      => 'بنك منشأة أخرى',
+            'account_number' => 'SA999',
+            'account_id'     => $this->paymentMethod->account_id,
+            'is_active'      => true,
+        ]);
+        $bankMethod = PaymentMethod::create(['name' => 'تحويل', 'type' => 'bank', 'account_id' => $this->paymentMethod->account_id, 'is_active' => true]);
+
+        foreach ([
+            ['payment_method_id' => $creditMethod->id],
+            ['payment_method_id' => $checkMethod->id],
+            ['payment_method_id' => $inactiveMethod->id],
+            ['payment_method_id' => $headerMethod->id],
+            ['payment_method_id' => $this->paymentMethod->id, 'treasury_id' => $otherBranchTreasury->id],
+            ['payment_method_id' => $bankMethod->id, 'bank_account_id' => $otherBusinessBank->id],
+        ] as $payload) {
+            $threw = false;
+            try {
+                $saleService->recordPayment($sale, array_merge([
+                    'date'   => now()->toDateString(),
+                    'amount' => 50,
+                ], $payload));
+            } catch (\InvalidArgumentException $e) {
+                $threw = true;
+            }
+            $this->assertTrue($threw, 'Expected InvalidArgumentException for payload: ' . json_encode($payload));
+        }
+
+        // Also reject an account that has actual children even if is_header=false and is_parent=false
+        $parentWithChild = \App\Models\Account::where('is_header', false)
+            ->where('is_parent', false)
+            ->firstOrFail();
+        \App\Models\Account::create([
+            'code'      => '99991',
+            'name'      => 'حساب فرعي تجريبي',
+            'type'      => $parentWithChild->type,
+            'nature'    => $parentWithChild->nature,
+            'parent_id' => $parentWithChild->id,
+            'level'     => $parentWithChild->level + 1,
+            'is_parent' => false,
+            'is_header' => false,
+            'is_active' => true,
+        ]);
+        \Illuminate\Support\Facades\DB::table('accounts')
+            ->where('id', $parentWithChild->id)
+            ->update(['is_header' => false, 'is_parent' => false]);
+
+        $methodWithChildParent = PaymentMethod::create([
+            'name'       => 'وسيلة بحساب له أبناء',
+            'type'       => 'network',
+            'account_id' => $parentWithChild->id,
+            'is_active'  => true,
+        ]);
+
+        $threwChild = false;
+        try {
+            $saleService->recordPayment($sale, [
+                'date'              => now()->toDateString(),
+                'amount'            => 50,
+                'payment_method_id' => $methodWithChildParent->id,
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            $threwChild = true;
+        }
+        $this->assertTrue($threwChild, 'Expected InvalidArgumentException when PaymentMethod account has children.');
+    }
 }

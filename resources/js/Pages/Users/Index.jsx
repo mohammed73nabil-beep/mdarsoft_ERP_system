@@ -4,7 +4,7 @@ import AppLayout from '@/Layouts/AppLayout';
 import { exportToCsv, exportToExcel, printTable } from '@/utils/exportUtils';
 import {
     Users, UserPlus, Search, Edit2, Eye, X, Filter, Trash2,
-    RotateCcw, Download, Printer, SlidersHorizontal, Check,
+    RotateCcw, Download, Printer, SlidersHorizontal, Check, ChevronDown, ChevronUp,
 } from 'lucide-react';
 
 const DEFAULT_COLUMNS = {
@@ -36,6 +36,7 @@ export default function UsersIndex({ users, roles = [], branches = [], filters =
     const [perPage, setPerPage]         = useState(Number(filters.per_page || 25));
     const [columnVis, setColumnVis]     = useState(DEFAULT_COLUMNS);
     const [colMenuOpen, setColMenuOpen] = useState(false);
+    const [showFilters, setShowFilters] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingUser, setEditingUser] = useState(null);
 
@@ -142,32 +143,44 @@ export default function UsersIndex({ users, roles = [], branches = [], filters =
                 </div>
 
                 {/* شريط أدوات */}
-                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 18px', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    {/* بحث */}
-                    <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
-                        <input type="text" value={search} onChange={e => setSearch(e.target.value)}
-                            onKeyDown={e => e.key === 'Enter' && applyFilters()}
-                            placeholder="ابحث بالاسم أو البريد أو اسم المستخدم..."
-                            style={{ width: '100%', padding: '8px 12px 8px 34px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }} />
-                        <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 18px', marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <button type="button" onClick={() => setShowFilters(!showFilters)} style={{ ...btnSecondary, background: showFilters ? '#4f46e5' : '#f8fafc', color: showFilters ? '#fff' : '#334155', borderColor: showFilters ? '#4f46e5' : '#cbd5e1' }}>
+                            <Filter size={14} /> التصفية المتقدمة {showFilters ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                        </button>
+                        <select value={perPage} onChange={e => handlePerPage(Number(e.target.value))} style={{ ...selectStyle, minWidth: '90px' }}>
+                            {[10, 25, 50, 100].map(n => <option key={n} value={n}>عرض {n}</option>)}
+                        </select>
+                        <div style={{ display: 'flex', gap: '6px', marginRight: 'auto' }}>
+                            <button onClick={() => exportToCsv(exportRows, exportCols, 'المستخدمون')} style={btnTool}><Download size={14} /> CSV</button>
+                            <button onClick={() => exportToExcel(exportRows, exportCols, 'المستخدمون')} style={btnTool}><Download size={14} /> Excel</button>
+                            <button onClick={() => printTable(exportRows, exportCols, 'المستخدمون')} style={btnTool}><Printer size={14} /></button>
+                        </div>
                     </div>
-                    <select value={branchFilter} onChange={e => setBranchFilter(e.target.value)} style={selectStyle}>
-                        <option value="">جميع الفروع</option>
-                        {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                    </select>
-                    <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} style={selectStyle}>
-                        <option value="">جميع الأدوار</option>
-                        {roles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
-                    </select>
-                    <select value={perPage} onChange={e => handlePerPage(Number(e.target.value))} style={{ ...selectStyle, minWidth: '90px' }}>
-                        {[10, 25, 50, 100].map(n => <option key={n} value={n}>عرض {n}</option>)}
-                    </select>
-                    <button onClick={() => applyFilters()} style={btnSecondary}><Filter size={14} /> تصفية</button>
 
-                    <div style={{ display: 'flex', gap: '6px', marginRight: 'auto' }}>
-                        <button onClick={() => exportToCsv(exportRows, exportCols, 'المستخدمون')} style={btnTool}><Download size={14} /> CSV</button>
-                        <button onClick={() => exportToExcel(exportRows, exportCols, 'المستخدمون')} style={btnTool}><Download size={14} /> Excel</button>
-                        <button onClick={() => printTable(exportRows, exportCols, 'المستخدمون')} style={btnTool}><Printer size={14} /></button>
+                    {showFilters && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
+                        {/* بحث */}
+                        <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
+                            <input type="text" value={search} onChange={e => setSearch(e.target.value)}
+                                onKeyDown={e => e.key === 'Enter' && applyFilters()}
+                                placeholder="ابحث بالاسم أو البريد أو اسم المستخدم..."
+                                style={{ width: '100%', padding: '8px 12px 8px 34px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }} />
+                            <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+                        </div>
+                        <select value={branchFilter} onChange={e => setBranchFilter(e.target.value)} style={selectStyle}>
+                            <option value="">جميع الفروع</option>
+                            {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>
+                        <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} style={selectStyle}>
+                            <option value="">جميع الأدوار</option>
+                            {roles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
+                        </select>
+                        <button onClick={() => applyFilters()} style={btnSecondary}><Filter size={14} /> تصفية</button>
+                    </div>
+                    )}
+
+                    <div style={{ display: 'none' }}>
                         {/* رؤية الأعمدة */}
                         <div style={{ position: 'relative' }}>
                             <button onClick={() => setColMenuOpen(!colMenuOpen)} style={btnTool}><SlidersHorizontal size={14} /></button>

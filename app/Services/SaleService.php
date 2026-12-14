@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Exceptions\MissingAccountException;
+use App\Models\Account;
+use App\Models\BankAccount;
 use App\Models\ContactLedgerEntry;
 use App\Models\Discount;
 use App\Models\FiscalYear;
 use App\Models\JournalEntry;
+use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductSerial;
 use App\Models\Quotation;
@@ -21,7 +24,9 @@ use App\Models\SaleReturn;
 use App\Models\SaleReturnLine;
 use App\Models\SaleReturnLineSerial;
 use App\Models\SaleReturnPayment;
+use App\Models\Scopes\BranchScope;
 use App\Models\Tax;
+use App\Models\Treasury;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -117,6 +122,14 @@ class SaleService
 
             if (!empty($data['order_number']) && SaleOrder::where('order_number', $orderNumber)->exists()) {
                 $orderNumber .= '-' . strtoupper(substr(uniqid(), -4));
+            } else {
+                while (SaleOrder::where('order_number', $orderNumber)->exists()) {
+                    $orderNumber = $this->sequenceService->getNextNumber(
+                        $data['branch_id'],
+                        $fiscalYearId,
+                        'sale_invoice',
+                    );
+                }
             }
 
             // Process lines
@@ -249,32 +262,79 @@ class SaleService
             if ($headerDiscountAmount > 0 && $subtotal > 0) {
                 $allocatedDisc = 0.0;
                 $lineCount = $processedLines->count();
-                $processedLines = $processedLines->values()->map(function ($line, $idx) use ($headerDiscountAmount, $subtotal, &$allocatedDisc, $lineCount) {
+                $isPercentageHeader = (($data['discount_type'] ?? null) === 'percentage')
+                    || (!empty($data['discount_id']) && isset($discountModel) && $discountModel->type === 'percentage');
+                $pctRate = $isPercentageHeader
+                    ? (float) ($data['discount_value'] ?? ($discountModel->value ?? 0))
+                    : 0.0;
+
+                // Total gross for proportional fixed header discount on inclusive lines
+                $totalGross = $processedLines->sum(fn ($l) => max(0, ((float) $l['unit_price'] * (float) $l['quantity']) - (float) $l['discount_amount']));
+                $allocatedGrossDisc = 0.0;
+                $effectiveHeaderDiscTotal = 0.0;
+
+                $processedLines = $processedLines->values()->map(function ($line, $idx) use (
+                    $headerDiscountAmount,
+                    $subtotal,
+                    &$allocatedDisc,
+                    $lineCount,
+                    $isPercentageHeader,
+                    $pctRate,
+                    $totalGross,
+                    &$allocatedGrossDisc,
+                    &$effectiveHeaderDiscTotal
+                ) {
                     $lineSub = (float) $line['subtotal'];
-                    if ($idx === $lineCount - 1) {
-                        $share = round($headerDiscountAmount - $allocatedDisc, 4);
-                    } else {
-                        $share = round($headerDiscountAmount * ($lineSub / $subtotal), 4);
-                        $allocatedDisc += $share;
-                    }
-                    $taxableNet = max(0, $lineSub - $share);
                     $productForTax = Product::with('tax')->find($line['product_id']);
                     $effectiveTaxId = $productForTax?->tax_id ?? ($line['tax_id'] ?? null);
-                    if ($effectiveTaxId) {
-                        $taxRate = $productForTax?->tax_id
+                    $taxType = $productForTax?->tax_type ?? 'exclusive';
+                    $taxRate = $effectiveTaxId
+                        ? ($productForTax?->tax_id
                             ? (float) ($productForTax->tax?->rate ?? 0)
-                            : (float) (Tax::find($effectiveTaxId)?->rate ?? 0);
-                        $newTax = $taxRate > 0
-                            ? round($taxableNet * $taxRate / 100, 2, PHP_ROUND_HALF_UP)
-                            : 0.0;
+                            : (float) (Tax::find($effectiveTaxId)?->rate ?? 0))
+                        : 0.0;
+
+                    if ($taxType === 'inclusive' && $taxRate > 0) {
+                        $grossLine = max(0, ((float) $line['unit_price'] * (float) $line['quantity']) - (float) $line['discount_amount']);
+                        if ($isPercentageHeader) {
+                            $grossShare = round($grossLine * ($pctRate / 100), 4);
+                        } else {
+                            if ($idx === $lineCount - 1) {
+                                $grossShare = round($headerDiscountAmount - $allocatedGrossDisc, 4);
+                            } else {
+                                $grossShare = $totalGross > 0 ? round($headerDiscountAmount * ($grossLine / $totalGross), 4) : 0.0;
+                                $allocatedGrossDisc += $grossShare;
+                            }
+                        }
+
+                        $netGrossAfterDisc = max(0, $grossLine - $grossShare);
+                        $newTax = round($netGrossAfterDisc - ($netGrossAfterDisc / (1 + ($taxRate / 100))), 2, PHP_ROUND_HALF_UP);
+                        $netRevenueAfterDisc = round($netGrossAfterDisc - $newTax, 4);
+                        $effectiveHeaderDiscTotal += max(0, round($lineSub - $netRevenueAfterDisc, 4));
                     } else {
-                        $newTax = (float) $line['tax_amount'];
+                        if ($idx === $lineCount - 1) {
+                            $share = round($headerDiscountAmount - $allocatedDisc, 4);
+                        } else {
+                            $share = round($headerDiscountAmount * ($lineSub / $subtotal), 4);
+                            $allocatedDisc += $share;
+                        }
+                        $taxableNet = max(0, $lineSub - $share);
+                        $effectiveHeaderDiscTotal += $share;
+                        if ($effectiveTaxId) {
+                            $newTax = $taxRate > 0
+                                ? round($taxableNet * $taxRate / 100, 2, PHP_ROUND_HALF_UP)
+                                : 0.0;
+                        } else {
+                            $newTax = (float) $line['tax_amount'];
+                        }
                     }
+
                     $line['tax_amount']   = $newTax;
                     $line['total_amount'] = round($lineSub + $newTax, 4);
                     return $line;
                 });
                 $linesTaxAmount = $processedLines->sum('tax_amount');
+                $headerDiscountAmount = round($effectiveHeaderDiscTotal, 4);
             }
 
             $shippingAmt = (float) ($data['shipping_amount'] ?? 0);
@@ -357,6 +417,24 @@ class SaleService
                         foreach ($serialIds as $serialId) {
                             /** @var ProductSerial $serial */
                             $serial = ProductSerial::lockForUpdate()->findOrFail($serialId);
+
+                            if ((int) $serial->product_id !== (int) $product->id) {
+                                throw new InvalidArgumentException(
+                                    "السيريال ({$serial->serial_number}) لا يتبع الصنف المحدد ({$product->name})."
+                                );
+                            }
+
+                            if ($product->isVariable() && (int) ($serial->variation_id ?? 0) !== (int) ($line['variation_id'] ?? 0)) {
+                                throw new InvalidArgumentException(
+                                    "السيريال ({$serial->serial_number}) لا يتبع المتغير المحدد للصنف ({$product->name})."
+                                );
+                            }
+
+                            if ((int) $serial->warehouse_id !== (int) $order->warehouse_id) {
+                                throw new InvalidArgumentException(
+                                    "السيريال ({$serial->serial_number}) غير متوفر في المستودع المحدد للفاتورة."
+                                );
+                            }
 
                             if ($serial->status !== 'in_stock') {
                                 throw new InvalidArgumentException(
@@ -446,7 +524,26 @@ class SaleService
             // Phase D2: post journal entries (must be inside same transaction)
             $this->accountingService->postSaleInvoice($order->fresh(['lines']));
 
-            return $order->fresh(['lines.serials', 'payments']);
+            $freshOrder = $order->fresh(['lines.serials', 'payments', 'contact', 'branch']);
+            DB::afterCommit(function () use ($freshOrder): void {
+                event(new \App\Events\ErpDomainEvent(
+                    eventKey: 'sale_order.created',
+                    variables: [
+                        'customer_name' => $freshOrder->contact?->name ?? 'عميل نقدي',
+                        'invoice_number' => $freshOrder->order_number,
+                        'total_amount' => number_format((float) $freshOrder->total_amount, 2) . ' ر.س',
+                        'invoice_date' => is_string($freshOrder->date) ? $freshOrder->date : $freshOrder->date?->format('Y-m-d'),
+                        'branch_name' => $freshOrder->branch?->name ?? '',
+                    ],
+                    branchId: $freshOrder->branch_id ? (int) $freshOrder->branch_id : null,
+                    actionUrl: "/sales/{$freshOrder->id}",
+                    requiredPermission: 'sales.view',
+                    type: 'success',
+                    dedupKey: "sale_order.created:{$freshOrder->id}",
+                ));
+            });
+
+            return $freshOrder;
         });
     }
 
@@ -457,7 +554,7 @@ class SaleService
     public function recordPayment(SaleOrder $order, array $data): SalePayment
     {
         return DB::transaction(function () use ($order, $data) {
-            $order = SaleOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $order = SaleOrder::with('branch')->whereKey($order->id)->lockForUpdate()->firstOrFail();
 
             if ($order->status === 'cancelled') {
                 throw new InvalidArgumentException('لا يمكن إضافة دفعة لفاتورة مبيعات ملغاة.');
@@ -475,14 +572,21 @@ class SaleService
                 throw new InvalidArgumentException('مبلغ الدفعة يتجاوز الرصيد المتبقي على الفاتورة.');
             }
 
+            [$normalizedTreasuryId, $normalizedBankAccountId] = $this->validateAndNormalizeSalePaymentChannel(
+                order:         $order,
+                paymentMethodId: (int) ($data['payment_method_id'] ?? 0),
+                treasuryId:    ! empty($data['treasury_id']) ? (int) $data['treasury_id'] : null,
+                bankAccountId: ! empty($data['bank_account_id']) ? (int) $data['bank_account_id'] : null,
+            );
+
             $payment = SalePayment::create([
                 'sale_order_id'     => $order->id,
                 'pos_session_id'    => $data['pos_session_id'] ?? $order->pos_session_id,
                 'date'              => $data['date'] ?? $order->date ?? now()->toDateString(),
                 'amount'            => $amount,
                 'payment_method_id' => $data['payment_method_id'],
-                'treasury_id'       => $data['treasury_id'] ?? null,
-                'bank_account_id'   => $data['bank_account_id'] ?? null,
+                'treasury_id'       => $normalizedTreasuryId,
+                'bank_account_id'   => $normalizedBankAccountId,
                 'reference'         => $data['reference'] ?? null,
                 'notes'             => $data['notes'] ?? $data['note'] ?? null,
                 'created_by'        => Auth::id() ?? $data['created_by'] ?? null,
@@ -521,20 +625,173 @@ class SaleService
             // Phase D2: post customer payment journal entry
             $this->accountingService->postCustomerPayment($payment);
 
+            DB::afterCommit(function () use ($payment, $order): void {
+                $payment->loadMissing(['paymentMethod', 'saleOrder.contact']);
+                event(new \App\Events\ErpDomainEvent(
+                    eventKey: 'sale_payment.recorded',
+                    variables: [
+                        'customer_name' => $order->contact?->name ?? 'عميل نقدي',
+                        'invoice_number' => $order->order_number,
+                        'paid_amount' => number_format((float) $payment->amount, 2) . ' ر.س',
+                        'payment_date' => is_string($payment->date) ? $payment->date : $payment->date?->format('Y-m-d'),
+                        'payment_method' => $payment->paymentMethod?->name ?? '',
+                    ],
+                    branchId: $order->branch_id ? (int) $order->branch_id : null,
+                    actionUrl: "/sales/{$order->id}",
+                    requiredPermission: 'sales.view',
+                    type: 'info',
+                    dedupKey: "sale_payment.recorded:{$payment->id}",
+                ));
+            });
+
             return $payment;
         });
+    }
+
+    /**
+     * التحقق من وسيلة الدفع والخزينة والبنك وتطبيع القنوات حسب نوع الوسيلة قبل الحفظ.
+     *
+     * @return array{0: int|null, 1: int|null}
+     */
+    private function validateAndNormalizeSalePaymentChannel(
+        SaleOrder $order,
+        int $paymentMethodId,
+        ?int $treasuryId,
+        ?int $bankAccountId,
+    ): array {
+        $method = PaymentMethod::with('account')->find($paymentMethodId);
+        if (! $method || ! $method->is_active) {
+            throw new InvalidArgumentException('وسيلة الدفع المحددة غير موجودة أو معطلة.');
+        }
+
+        if (in_array($method->type, ['credit', 'check'], true)) {
+            throw new InvalidArgumentException('لا يمكن تسجيل طريقة الدفع الآجل أو الشيك كدفعة مسددة.');
+        }
+
+        $this->assertValidActiveLeafAccount($method->account, 'وسيلة الدفع غير مربوطة بحساب محاسبي فرعي نشط.');
+
+        $orderBranchId = (int) $order->branch_id;
+        $orderBusinessId = $order->branch?->business_id ? (int) $order->branch->business_id : null;
+        $actor = Auth::user();
+
+        if ($method->type === 'cash') {
+            if ($treasuryId !== null) {
+                $treasury = Treasury::withoutGlobalScope(BranchScope::class)
+                    ->with(['account', 'branch'])
+                    ->find($treasuryId);
+
+                if (! $treasury || ! $treasury->is_active) {
+                    throw new InvalidArgumentException('الخزينة المحددة غير موجودة أو معطلة.');
+                }
+                if ((int) $treasury->branch_id !== $orderBranchId) {
+                    throw new InvalidArgumentException('الخزينة المحددة لا تتبع فرع الفاتورة.');
+                }
+                if ($orderBusinessId !== null && (int) $treasury->branch?->business_id !== $orderBusinessId) {
+                    throw new InvalidArgumentException('الخزينة المحددة لا تتبع منشأة الفاتورة.');
+                }
+                if ($actor && ! $actor->can('branches.view_all') && $actor->branch_id && (int) $treasury->branch_id !== (int) $actor->branch_id) {
+                    throw new InvalidArgumentException('غير مصرح لك باستخدام خزينة تابعة لفرع آخر.');
+                }
+                $this->assertValidActiveLeafAccount($treasury->account, 'الخزينة غير مربوطة بحساب محاسبي فرعي نشط.');
+
+                return [(int) $treasury->id, null];
+            }
+
+            return [null, null];
+        }
+
+        if ($method->type === 'bank') {
+            if ($bankAccountId !== null) {
+                $bank = BankAccount::withoutGlobalScope(BranchScope::class)
+                    ->with(['account', 'branch'])
+                    ->find($bankAccountId);
+
+                if (! $bank || ! $bank->is_active) {
+                    throw new InvalidArgumentException('الحساب البنكي المحدد غير موجود أو معطل.');
+                }
+                if ((int) $bank->branch_id !== $orderBranchId) {
+                    throw new InvalidArgumentException('الحساب البنكي المحدد لا يتبع فرع الفاتورة.');
+                }
+                if ($orderBusinessId !== null && (int) $bank->branch?->business_id !== $orderBusinessId) {
+                    throw new InvalidArgumentException('الحساب البنكي المحدد لا يتبع منشأة الفاتورة.');
+                }
+                if ($actor && ! $actor->can('branches.view_all') && $actor->branch_id && (int) $bank->branch_id !== (int) $actor->branch_id) {
+                    throw new InvalidArgumentException('غير مصرح لك باستخدام حساب بنكي تابع لفرع آخر.');
+                }
+                $this->assertValidActiveLeafAccount($bank->account, 'الحساب البنكي غير مربوط بحساب محاسبي فرعي نشط.');
+
+                return [null, (int) $bank->id];
+            }
+
+            return [null, null];
+        }
+
+        // network | other: force both treasury_id and bank_account_id to null
+        return [null, null];
+    }
+
+    private function assertValidActiveLeafAccount(?Account $account, string $message): void
+    {
+        if (! $account || ! $account->is_active || $account->is_header || $account->is_parent || $account->children()->exists()) {
+            throw new InvalidArgumentException($message);
+        }
     }
 
     public function deletePayment(SalePayment $payment): bool
     {
         return DB::transaction(function () use ($payment) {
+            $lockedPayment = SalePayment::whereKey($payment->id)->lockForUpdate()->first();
+            if (! $lockedPayment) {
+                throw new InvalidArgumentException('الدفعة غير موجودة أو تم حذفها بالفعل.');
+            }
+
+            /** @var SaleOrder $order */
+            $order = SaleOrder::withoutGlobalScopes()
+                ->whereKey($lockedPayment->sale_order_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $actor = Auth::user();
+            if ($actor && ! $actor->can('branches.view_all') && (! $actor->branch_id || (int) $order->branch_id !== (int) $actor->branch_id)) {
+                throw new InvalidArgumentException('غير مصرح لك بحذف دفعة لفرع آخر.');
+            }
+
+            if ($order->fiscal_year_id) {
+                $fiscalYear = FiscalYear::find($order->fiscal_year_id);
+                if ($fiscalYear && $fiscalYear->status === 'closed') {
+                    throw new InvalidArgumentException('لا يمكن حذف دفعة في سنة مالية مغلقة.');
+                }
+            }
+
             $this->accountingService->reverseForDocument(
                 'SalePayment',
-                $payment->id,
-                "عكس قيد دفعة عميل محذوفة #{$payment->id}"
+                $lockedPayment->id,
+                "عكس قيد دفعة عميل محذوفة #{$lockedPayment->id}"
             );
 
-            return $payment->delete();
+            $deleted = (bool) $lockedPayment->delete();
+
+            // Recalculate paid_amount & payment_status inside the locked transaction
+            // bypassing BranchScope (ZATCA E2 whitelist permits paid_amount & payment_status).
+            $paid = round((float) $order->payments()->sum('amount'), 4);
+            $total = round((float) $order->total_amount, 4);
+            $recordedPaid = min($paid, $total);
+            $status = match (true) {
+                $recordedPaid <= 0     => 'unpaid',
+                $recordedPaid < $total => 'partial',
+                default                => 'paid',
+            };
+
+            $order->update([
+                'paid_amount'    => round($recordedPaid, 4),
+                'payment_status' => $status,
+            ]);
+
+            ContactLedgerEntry::where('reference_type', 'SalePayment')
+                ->where('reference_id', $lockedPayment->id)
+                ->delete();
+
+            return $deleted;
         });
     }
 
@@ -552,7 +809,8 @@ class SaleService
             $fiscalYearId = $data['fiscal_year_id']
                 ?? FiscalYear::where('status', 'open')->first()?->id;
 
-            $originalOrder = SaleOrder::findOrFail($data['original_sale_id']);
+            /** @var SaleOrder $originalOrder */
+            $originalOrder = SaleOrder::whereKey($data['original_sale_id'])->lockForUpdate()->firstOrFail();
 
             $returnNumber = $this->sequenceService->getNextNumber(
                 $data['branch_id'] ?? $originalOrder->branch_id,
@@ -561,8 +819,87 @@ class SaleService
                 'SRT'
             );
 
-            $totalAmount = collect($data['lines'])->sum('total_amount');
-            $taxAmount = collect($data['lines'])->sum('tax_amount');
+            // First pass: lock original lines, validate remaining returnable quantities,
+            // and compute net, tax, and total strictly server-side from the original sale lines
+            // (ignoring client-supplied unit_price, tax_amount, and total_amount).
+            $preparedLines = [];
+            $pendingQtyByOriginalLine = [];
+
+            foreach ($data['lines'] as $lineData) {
+                /** @var SaleOrderLine $originalLine */
+                $originalLine = SaleOrderLine::with('product')
+                    ->where('sale_order_id', $originalOrder->id)
+                    ->whereKey($lineData['original_line_id'])
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $product = $originalLine->product;
+
+                $previousReturnStats = SaleReturnLine::where('original_line_id', $originalLine->id)
+                    ->whereHas('saleReturn', fn ($q) => $q->where('status', '!=', 'cancelled'))
+                    ->selectRaw('COALESCE(SUM(quantity), 0) as qty_sum, COALESCE(SUM(tax_amount), 0) as tax_sum, COALESCE(SUM(total_amount), 0) as total_sum')
+                    ->first();
+
+                $alreadyReturnedQty = (float) ($previousReturnStats->qty_sum ?? 0);
+                $alreadyReturnedTax = (float) ($previousReturnStats->tax_sum ?? 0);
+                $alreadyReturnedTotal = (float) ($previousReturnStats->total_sum ?? 0);
+                $alreadyReturnedNet = max(0.0, $alreadyReturnedTotal - $alreadyReturnedTax);
+
+                $inBatchQty = $pendingQtyByOriginalLine[$originalLine->id] ?? 0.0;
+                $origQty = (float) $originalLine->quantity;
+                $availableToReturn = round($origQty - $alreadyReturnedQty - $inBatchQty, 4);
+                $returnQty = (float) $lineData['quantity'];
+
+                if ($returnQty <= 0) {
+                    throw new InvalidArgumentException('كمية المرتجع يجب أن تكون أكبر من الصفر.');
+                }
+
+                if ($returnQty > $availableToReturn) {
+                    throw new InvalidArgumentException(
+                        "لا يمكن إرجاع كمية ({$returnQty}) أكبر من الكمية المتاحة للإرجاع ({$availableToReturn}) للسطر {$originalLine->id}."
+                    );
+                }
+
+                $pendingQtyByOriginalLine[$originalLine->id] = $inBatchQty + $returnQty;
+
+                $origTotal = (float) $originalLine->total_amount;
+                $origTax = (float) $originalLine->tax_amount;
+                $origSubtotal = max(0.0, $origTotal - $origTax);
+
+                // Allocate proportional share of order-level header discount if present
+                $orderSubtotal = (float) ($originalOrder->subtotal ?? 0);
+                $orderHeaderDiscount = (float) ($originalOrder->discount_amount ?? 0);
+                $headerDiscountShare = ($orderHeaderDiscount > 0 && $orderSubtotal > 0)
+                    ? ($orderHeaderDiscount * ($origSubtotal / $orderSubtotal))
+                    : 0.0;
+                $origNet = max(0.0, $origSubtotal - $headerDiscountShare);
+
+                // If returning the exact remaining quantity on the line, settle exact remainder to avoid rounding drift
+                if ($inBatchQty === 0.0 && abs($returnQty - $availableToReturn) < 0.0001) {
+                    $computedNet = round(max(0.0, $origNet - $alreadyReturnedNet), 2, PHP_ROUND_HALF_UP);
+                    $computedTax = round(max(0.0, $origTax - $alreadyReturnedTax), 2, PHP_ROUND_HALF_UP);
+                    $computedTotal = round($computedNet + $computedTax, 2, PHP_ROUND_HALF_UP);
+                } else {
+                    $ratio = $origQty > 0 ? ($returnQty / $origQty) : 0.0;
+                    $computedNet = round($origNet * $ratio, 2, PHP_ROUND_HALF_UP);
+                    $computedTax = round($origTax * $ratio, 2, PHP_ROUND_HALF_UP);
+                    $computedTotal = round($computedNet + $computedTax, 2, PHP_ROUND_HALF_UP);
+                }
+
+                $preparedLines[] = [
+                    'originalLine'      => $originalLine,
+                    'product'           => $product,
+                    'quantity'          => $returnQty,
+                    'unit_price'        => round((float) $originalLine->unit_price, 4),
+                    'return_cost_price' => round((float) ($originalLine->cost_price ?? 0), 4),
+                    'tax_amount'        => round($computedTax, 4),
+                    'total_amount'      => round($computedTotal, 4),
+                    'serial_ids'        => $lineData['serial_ids'] ?? [],
+                ];
+            }
+
+            $totalAmount = round((float) collect($preparedLines)->sum('total_amount'), 4);
+            $taxAmount = round((float) collect($preparedLines)->sum('tax_amount'), 4);
 
             $return = SaleReturn::create([
                 'return_number'    => $returnNumber,
@@ -573,55 +910,35 @@ class SaleService
                 'branch_id'        => $data['branch_id'] ?? $originalOrder->branch_id,
                 'warehouse_id'     => $data['warehouse_id'] ?? $originalOrder->warehouse_id,
                 'user_id'          => Auth::id() ?? $data['user_id'] ?? null,
-                'total_amount'     => round((float) $totalAmount, 4),
-                'tax_amount'       => round((float) $taxAmount, 4),
+                'total_amount'     => $totalAmount,
+                'tax_amount'       => $taxAmount,
                 'status'           => 'confirmed',
                 'refund_method'    => $data['refund_method'] ?? 'cash',
                 'notes'            => $data['notes'] ?? null,
             ]);
 
-            foreach ($data['lines'] as $lineData) {
-                $originalLine = SaleOrderLine::findOrFail($lineData['original_line_id']);
-                $product = $originalLine->product;
-
-                // Validate return quantity against sold and previously returned
-                $alreadyReturned = (float) SaleReturnLine::where('original_line_id', $originalLine->id)
-                    ->whereHas('saleReturn', fn ($q) => $q->where('status', '!=', 'cancelled'))
-                    ->sum('quantity');
-
-                $availableToReturn = (float) $originalLine->quantity - $alreadyReturned;
-                $returnQty = (float) $lineData['quantity'];
-
-                if ($returnQty <= 0) {
-                    throw new InvalidArgumentException("كمية المرتجع يجب أن تكون أكبر من الصفر.");
-                }
-
-                if ($returnQty > $availableToReturn) {
-                    throw new InvalidArgumentException(
-                        "لا يمكن إرجاع كمية ({$returnQty}) أكبر من الكمية المتاحة للإرجاع ({$availableToReturn}) للسطر {$originalLine->id}."
-                    );
-                }
-
-                // Determine return_cost_price
-                // ADR-17: For none-tracked products, uses original_line.cost_price
-                $returnCostPrice = (float) ($originalLine->cost_price ?? 0);
+            foreach ($preparedLines as $item) {
+                /** @var SaleOrderLine $originalLine */
+                $originalLine = $item['originalLine'];
+                $product = $item['product'];
+                $returnQty = $item['quantity'];
 
                 $returnLine = SaleReturnLine::create([
                     'sale_return_id'    => $return->id,
                     'original_line_id'  => $originalLine->id,
-                    'product_id'        => $lineData['product_id'],
-                    'variation_id'      => $lineData['variation_id'] ?? null,
+                    'product_id'        => $originalLine->product_id,
+                    'variation_id'      => $originalLine->variation_id,
                     'quantity'          => $returnQty,
-                    'unit_id'           => $lineData['unit_id'] ?? $originalLine->unit_id,
-                    'unit_price'        => round((float) $lineData['unit_price'], 4),
-                    'return_cost_price' => round($returnCostPrice, 4),
-                    'tax_amount'        => round((float) ($lineData['tax_amount'] ?? 0), 4),
-                    'total_amount'      => round((float) $lineData['total_amount'], 4),
+                    'unit_id'           => $originalLine->unit_id,
+                    'unit_price'        => $item['unit_price'],
+                    'return_cost_price' => $item['return_cost_price'],
+                    'tax_amount'        => $item['tax_amount'],
+                    'total_amount'      => $item['total_amount'],
                 ]);
 
                 if (! $product->isService()) {
                     if ($product->tracking_type === 'serial') {
-                        $serialIds = $lineData['serial_ids'] ?? [];
+                        $serialIds = $item['serial_ids'];
                         if (count($serialIds) !== (int) $returnQty) {
                             throw new InvalidArgumentException(
                                 "عدد السيريالات لا يتطابق مع كمية المرتجع في السطر {$returnLine->id}."
@@ -680,7 +997,7 @@ class SaleService
 
                                 $this->stockService->recordIn(
                                     productId:     $product->id,
-                                    variationId:   $lineData['variation_id'] ?? null,
+                                    variationId:   $originalLine->variation_id,
                                     warehouseId:   $return->warehouse_id,
                                     quantity:      1,
                                     unitCost:      $serialCost,
@@ -696,11 +1013,11 @@ class SaleService
                     } else {
                         // Regular product: recordIn at original cost (ADR-17)
                         $this->stockService->recordIn(
-                            productId:     $lineData['product_id'],
-                            variationId:   $lineData['variation_id'] ?? null,
+                            productId:     $originalLine->product_id,
+                            variationId:   $originalLine->variation_id,
                             warehouseId:   $return->warehouse_id,
                             quantity:      $returnQty,
-                            unitCost:      $returnCostPrice,
+                            unitCost:      $item['return_cost_price'],
                             movementType:  'sale_return_in',
                             referenceType: 'SaleReturn',
                             referenceId:   $return->id,
@@ -741,7 +1058,26 @@ class SaleService
             // Phase D2: post sale return journal entries
             $this->accountingService->postSaleReturn($return->fresh(['lines.product']));
 
-            return $return->fresh('lines.serials');
+            $freshReturn = $return->fresh(['lines.serials', 'contact', 'saleOrder']);
+            DB::afterCommit(function () use ($freshReturn): void {
+                event(new \App\Events\ErpDomainEvent(
+                    eventKey: 'sale_return.created',
+                    variables: [
+                        'customer_name' => $freshReturn->contact?->name ?? 'عميل نقدي',
+                        'return_number' => $freshReturn->return_number,
+                        'invoice_number' => $freshReturn->saleOrder?->order_number ?? '',
+                        'total_amount' => number_format((float) $freshReturn->total_amount, 2) . ' ر.س',
+                        'return_date' => is_string($freshReturn->date) ? $freshReturn->date : $freshReturn->date?->format('Y-m-d'),
+                    ],
+                    branchId: $freshReturn->branch_id ? (int) $freshReturn->branch_id : null,
+                    actionUrl: "/sales/returns/{$freshReturn->id}",
+                    requiredPermission: 'sales.returns.view',
+                    type: 'warning',
+                    dedupKey: "sale_return.created:{$freshReturn->id}",
+                ));
+            });
+
+            return $freshReturn;
         });
     }
 

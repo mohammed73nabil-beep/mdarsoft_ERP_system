@@ -179,4 +179,74 @@ class PosSessionSummaryTest extends TestCase
                     ->has('shiftSummary.payment_breakdown', 1);
             });
     }
+
+    public function test_pos_session_allows_negative_net_cash_when_cash_returns_exceed_cash_sales(): void
+    {
+        $this->session->update(['opening_balance' => 500]);
+        $session = $this->session;
+
+        // Split sale: 100 cash + 200 card = 300
+        $sale = SaleOrder::factory()->create([
+            'branch_id'      => $this->branch->id,
+            'warehouse_id'   => $this->warehouse->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'pos_session_id' => $session->id,
+            'total_amount'   => 300,
+            'paid_amount'    => 300,
+            'payment_status' => 'paid',
+            'status'         => 'confirmed',
+        ]);
+
+        SalePayment::create([
+            'sale_order_id'     => $sale->id,
+            'pos_session_id'    => $session->id,
+            'date'              => now()->toDateString(),
+            'amount'            => 100,
+            'payment_method_id' => $this->cashMethod->id,
+            'treasury_id'       => $this->treasury->id,
+        ]);
+
+        SalePayment::create([
+            'sale_order_id'     => $sale->id,
+            'pos_session_id'    => $session->id,
+            'date'              => now()->toDateString(),
+            'amount'            => 200,
+            'payment_method_id' => $this->cardMethod->id,
+        ]);
+
+        // Cash return of 250 -> net_cash = 100 - 250 = -150 -> expected_closing = 500 - 150 = 350
+        \App\Models\SaleReturn::create([
+            'return_number'    => 'SRT-POS-NEG-01',
+            'original_sale_id' => $sale->id,
+            'branch_id'        => $this->branch->id,
+            'warehouse_id'     => $this->warehouse->id,
+            'fiscal_year_id'   => $this->fiscalYear->id,
+            'date'             => now()->toDateString(),
+            'subtotal'         => 250,
+            'tax_amount'       => 0,
+            'total_amount'     => 250,
+            'refund_method'    => 'cash',
+            'status'           => 'confirmed',
+        ]);
+
+        $this->actingAs($this->cashierUser)
+            ->get('/sales/pos')
+            ->assertStatus(200)
+            ->assertInertia(fn ($page) => $page
+                ->where('shiftSummary.net_cash', -150)
+                ->where('shiftSummary.expected_cash', 350)
+            );
+
+        // Close session with actual_closing = 350 -> expected_closing = 350, difference = 0
+        $this->actingAs($this->cashierUser)
+            ->post(route('sales.pos.close', $session->id), [
+                'actual_closing' => 350,
+            ])
+            ->assertRedirect();
+
+        $session->refresh();
+        $this->assertSame('closed', $session->status);
+        $this->assertEquals(350.0, (float) $session->expected_closing);
+        $this->assertEquals(0.0, (float) $session->difference);
+    }
 }

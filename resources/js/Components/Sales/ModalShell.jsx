@@ -15,11 +15,11 @@ export default function ModalShell({ open, isOpen, onClose, title, children, max
 
     return (
         <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 flex items-start justify-center p-4 overflow-y-auto"
             style={{ background: 'rgba(0,0,0,0.45)' }}
             onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}
         >
-            <div className={`bg-white rounded-2xl shadow-xl w-full ${maxWidth} animate-fade-in-up overflow-hidden`}>
+            <div className={`my-auto bg-white rounded-2xl shadow-xl w-full ${maxWidth} animate-fade-in-up overflow-hidden max-h-[90vh] flex flex-col`}>
                 {/* رأس المودال */}
                 <div
                     className="flex items-center justify-between px-5 py-4"
@@ -43,7 +43,7 @@ export default function ModalShell({ open, isOpen, onClose, title, children, max
                     </button>
                 </div>
                 {/* محتوى المودال */}
-                <div className="p-5">{children}</div>
+                <div className="p-5 overflow-y-auto">{children}</div>
             </div>
         </div>
     );

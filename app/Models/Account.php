@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\BranchScope;
 use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +20,8 @@ class Account extends Model
         'name_ar',
         'name_en',
         'type',
+        'sub_account_type',
+        'account_detail',
         'nature',
         'parent_id',
         'level',
@@ -263,11 +266,11 @@ class Account extends Model
             throw new DomainException('لا يمكن تعطيل حساب تندرج تحته حسابات فرعية نشطة.');
         }
 
-        if (Schema::hasTable('treasuries') && Treasury::where('account_id', $this->id)->where('is_active', true)->exists()) {
+        if (Schema::hasTable('treasuries') && Treasury::withoutGlobalScope(BranchScope::class)->where('account_id', $this->id)->where('is_active', true)->exists()) {
             throw new DomainException('لا يمكن تعطيل حساب مرتبط بخزينة نشطة.');
         }
 
-        if (Schema::hasTable('bank_accounts') && BankAccount::where('account_id', $this->id)->where('is_active', true)->exists()) {
+        if (Schema::hasTable('bank_accounts') && BankAccount::withoutGlobalScope(BranchScope::class)->where('account_id', $this->id)->where('is_active', true)->exists()) {
             throw new DomainException('لا يمكن تعطيل حساب مرتبط بحساب بنكي نشط.');
         }
 
@@ -277,6 +280,10 @@ class Account extends Model
 
         if (Schema::hasTable('taxes') && Tax::where('account_id', $this->id)->where('is_active', true)->exists()) {
             throw new DomainException('لا يمكن تعطيل حساب مرتبط بضريبة نشطة.');
+        }
+
+        if (Schema::hasTable('expense_categories') && ExpenseCategory::where('account_id', $this->id)->where('is_active', true)->exists()) {
+            throw new DomainException('لا يمكن تعطيل حساب مرتبط بفئة مصاريف نشطة.');
         }
 
         if (Schema::hasTable('products') && Product::where('is_active', true)
@@ -294,11 +301,11 @@ class Account extends Model
      */
     public function ensureNoOperationalLinks(): void
     {
-        if (Schema::hasTable('treasuries') && Treasury::where('account_id', $this->id)->exists()) {
+        if (Schema::hasTable('treasuries') && Treasury::withoutGlobalScope(BranchScope::class)->where('account_id', $this->id)->exists()) {
             throw new DomainException('لا يمكن حذف حساب مرتبط بخزينة.');
         }
 
-        if (Schema::hasTable('bank_accounts') && BankAccount::where('account_id', $this->id)->exists()) {
+        if (Schema::hasTable('bank_accounts') && BankAccount::withoutGlobalScope(BranchScope::class)->where('account_id', $this->id)->exists()) {
             throw new DomainException('لا يمكن حذف حساب مرتبط بحساب بنكي.');
         }
 
@@ -308,6 +315,10 @@ class Account extends Model
 
         if (Schema::hasTable('taxes') && Tax::where('account_id', $this->id)->exists()) {
             throw new DomainException('لا يمكن حذف حساب مرتبط بضريبة.');
+        }
+
+        if (Schema::hasTable('expense_categories') && ExpenseCategory::where('account_id', $this->id)->exists()) {
+            throw new DomainException('لا يمكن حذف حساب مرتبط بفئة مصاريف.');
         }
 
         if (Schema::hasTable('products') && Product::query()
