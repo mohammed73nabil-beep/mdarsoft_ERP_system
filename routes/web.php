@@ -536,6 +536,7 @@ Route::prefix('email-reports')->name('email_reports.')->group(function () {
     Route::get('/create', [\App\Http\Controllers\EmailReportController::class, 'create'])->name('create');
     Route::post('/', [\App\Http\Controllers\EmailReportController::class, 'store'])->name('store');
     Route::get('/logs', [\App\Http\Controllers\EmailReportController::class, 'logs'])->name('logs');
+    Route::get('/logs/{logId}/download', [\App\Http\Controllers\EmailReportController::class, 'downloadLog'])->whereNumber('logId')->name('logs.download');
     Route::post('/logs/{logId}/retry', [\App\Http\Controllers\EmailReportController::class, 'retryLog'])->name('logs.retry');
     Route::get('/{id}/edit', [\App\Http\Controllers\EmailReportController::class, 'edit'])->whereNumber('id')->name('edit');
     Route::put('/{id}', [\App\Http\Controllers\EmailReportController::class, 'update'])->whereNumber('id')->name('update');
@@ -602,6 +603,12 @@ Route::delete('/settings/tax-groups/{taxGroup}', [\App\Http\Controllers\Settings
 
 Route::get('/settings/tax-rates', [\App\Http\Controllers\SettingsController::class, 'taxRates'])->name('settings.tax_rates');
 Route::post('/settings/tax-rates', [\App\Http\Controllers\SettingsController::class, 'storeTaxRate'])->name('settings.tax_rates.store');
+
+Route::get('/settings/backups', [\App\Http\Controllers\SystemBackupController::class, 'index'])->name('settings.backups.index');
+Route::post('/settings/backups', [\App\Http\Controllers\SystemBackupController::class, 'store'])->name('settings.backups.store');
+Route::get('/settings/backups/{filename}/download', [\App\Http\Controllers\SystemBackupController::class, 'download'])->name('settings.backups.download');
+Route::post('/settings/backups/{filename}/restore', [\App\Http\Controllers\SystemBackupController::class, 'restore'])->name('settings.backups.restore');
+Route::delete('/settings/backups/{filename}', [\App\Http\Controllers\SystemBackupController::class, 'destroy'])->name('settings.backups.destroy');
 
 Route::get('/settings/subscription', fn () => abort(404)); // بند اشتراك معطل
 

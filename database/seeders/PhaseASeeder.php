@@ -292,6 +292,7 @@ class PhaseASeeder extends Seeder
             'notification_templates.view', 'notification_templates.create', 'notification_templates.edit', 'notification_templates.delete',
             'notifications.view',
             'email_reports.view', 'email_reports.create', 'email_reports.edit', 'email_reports.delete', 'email_reports.send',
+            'settings.backups.view', 'settings.backups.manage',
         ];
 
         // Also add permissions from menu.config.js if exists

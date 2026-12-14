@@ -365,13 +365,13 @@ export const menuConfig = [
         children: []
     },
 
-    // 23. أساسيات
+    // 23. التقارير البريدية المجدولة
     {
-        key: 'basics',
-        label: 'أساسيات',
-        icon: 'FolderKanban',
-        href: '/basics',
-        permission: 'basics.view',
+        key: 'email_reports',
+        label: 'التقارير البريدية المجدولة',
+        icon: 'Mail',
+        href: '/email-reports',
+        permission: 'email_reports.view',
         enabled: true,
         children: []
     }

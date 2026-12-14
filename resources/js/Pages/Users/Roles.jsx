@@ -20,6 +20,7 @@ export default function UsersRoles({
 }) {
     const [selectedRole, setSelectedRole] = useState(roles[0] || null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const [permSearch, setPermSearch] = useState('');
 
     const { data, setData, post, processing, reset } = useForm({
         role_id: roles[0]?.id || '',
@@ -58,6 +59,17 @@ export default function UsersRoles({
             });
         }
         setData('permissions', perms);
+    };
+
+    const allGlobalSelected = permissions.length > 0 && data.permissions.length === permissions.length;
+
+    const toggleGlobalAll = () => {
+        if (isAdminRole) return;
+        if (allGlobalSelected) {
+            setData('permissions', []);
+        } else {
+            setData('permissions', permissions.map(p => p.name));
+        }
     };
 
     const isAdminRole = selectedRole && ['مدير النظام', 'admin'].includes(selectedRole.name);
@@ -209,24 +221,82 @@ export default function UsersRoles({
                                 </div>
 
                                 {!isAdminRole && (
-                                <button
-                                    type="submit"
-                                    disabled={processing}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        onClick={toggleGlobalAll}
+                                        style={{
+                                            padding: '10px 16px', borderRadius: '10px',
+                                            border: allGlobalSelected ? '1px solid #fca5a5' : '1px solid #bae6fd',
+                                            background: allGlobalSelected ? '#fef2f2' : '#f0f9ff',
+                                            color: allGlobalSelected ? '#b91c1c' : '#0369a1',
+                                            fontWeight: 700, fontSize: '13px', cursor: 'pointer',
+                                        }}
+                                    >
+                                        {allGlobalSelected ? 'إلغاء تحديد الكل' : 'تحديد كل الصلاحيات'}
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={processing}
+                                        style={{
+                                            padding: '10px 24px', borderRadius: '10px', border: 'none',
+                                            background: 'linear-gradient(135deg, #0ea5e9, #0284c7)',
+                                            color: '#fff', fontWeight: 700, fontSize: '14px',
+                                            cursor: processing ? 'not-allowed' : 'pointer',
+                                        }}
+                                    >
+                                        {processing ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                                    </button>
+                                </div>
+                                )}
+                            </div>
+
+                            {/* شريط البحث في الصلاحيات */}
+                            <div style={{
+                                position: 'relative', marginBottom: '16px', display: 'flex', alignItems: 'center',
+                            }}>
+                                <input
+                                    type="text"
+                                    value={permSearch}
+                                    onChange={(e) => setPermSearch(e.target.value)}
+                                    placeholder="بحث في الصلاحيات أو الأقسام (مثال: مبيعات، حذف، تقارير)..."
                                     style={{
-                                        padding: '10px 24px', borderRadius: '10px', border: 'none',
-                                        background: 'linear-gradient(135deg, #0ea5e9, #0284c7)',
-                                        color: '#fff', fontWeight: 700, fontSize: '14px',
-                                        cursor: processing ? 'not-allowed' : 'pointer',
+                                        width: '100%', padding: '10px 14px', paddingLeft: permSearch ? '36px' : '14px',
+                                        borderRadius: '10px', border: '1px solid #cbd5e1',
+                                        background: '#f8fafc', fontSize: '13px', color: '#0f172a',
+                                        outline: 'none',
                                     }}
-                                >
-                                    {processing ? 'جاري الحفظ...' : 'حفظ التعديلات'}
-                                </button>
+                                />
+                                {permSearch && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setPermSearch('')}
+                                        title="مسح البحث"
+                                        style={{
+                                            position: 'absolute', left: '10px', border: 'none',
+                                            background: 'transparent', color: '#64748b',
+                                            fontSize: '16px', fontWeight: 800, cursor: 'pointer',
+                                        }}
+                                    >
+                                        ×
+                                    </button>
                                 )}
                             </div>
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                                 {Object.entries(groupedPermissions).map(([mod, perms]) => {
-                                    const allChecked = perms.every(p => data.permissions.includes(p.name));
+                                    const q = permSearch.trim().toLowerCase();
+                                    const modLabel = (permissionLabels.modules?.[mod] || mod).toLowerCase();
+                                    const filteredPerms = !q
+                                        ? perms
+                                        : (modLabel.includes(q)
+                                            ? perms
+                                            : perms.filter((p) => {
+                                                const pLabel = (permissionLabels.permissions?.[p.name] || p.name).toLowerCase();
+                                                return pLabel.includes(q) || p.name.toLowerCase().includes(q);
+                                            }));
+                                    if (filteredPerms.length === 0) return null;
+                                    const allChecked = filteredPerms.every(p => data.permissions.includes(p.name));
                                     return (
                                         <div key={mod} style={{
                                             border: '1px solid #e2e8f0', borderRadius: '12px',
@@ -242,7 +312,7 @@ export default function UsersRoles({
                                                 {!isAdminRole && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => toggleModuleAll(perms)}
+                                                    onClick={() => toggleModuleAll(filteredPerms)}
                                                     style={{
                                                         fontSize: '12px', color: '#0284c7', background: 'transparent',
                                                         border: 'none', cursor: 'pointer', fontWeight: 600,
@@ -254,7 +324,7 @@ export default function UsersRoles({
                                             </div>
 
                                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '8px' }}>
-                                                {perms.map(p => {
+                                                {filteredPerms.map(p => {
                                                     const isChecked = data.permissions.includes(p.name);
                                                     const label = permissionLabels.permissions?.[p.name] || p.name;
                                                     return (

@@ -1,7 +1,7 @@
 import React from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
-import { Printer } from 'lucide-react';
+import { Printer, Mail } from 'lucide-react';
 
 export default function ReportsLayout({
     title,
@@ -9,6 +9,9 @@ export default function ReportsLayout({
     actions,
     children,
 }) {
+    const { auth } = usePage().props;
+    const canViewEmailReports = auth?.permissions?.includes('email_reports.view') || auth?.user?.is_super_admin;
+
     return (
         <AppLayout>
             <Head title={title} />
@@ -20,6 +23,15 @@ export default function ReportsLayout({
                     </div>
                     <div className="flex items-center gap-2 print:hidden">
                         {actions}
+                        {canViewEmailReports && (
+                            <Link
+                                href="/email-reports"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0B1F3A] text-xs font-semibold hover:bg-[#F8FAFC] transition"
+                            >
+                                <Mail className="w-4 h-4" />
+                                <span>التقارير البريدية المجدولة</span>
+                            </Link>
+                        )}
                         <button
                             type="button"
                             onClick={() => window.print()}

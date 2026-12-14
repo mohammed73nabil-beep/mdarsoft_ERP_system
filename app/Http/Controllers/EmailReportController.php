@@ -4,7 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreEmailReportRequest;
 use App\Http\Requests\UpdateEmailReportRequest;
+use App\Jobs\EmailReportDispatchJob;
 use App\Models\Branch;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use App\Models\Business;
 use App\Models\EmailReport;
 use App\Models\EmailReportLog;
@@ -283,7 +287,7 @@ class EmailReportController extends Controller
             'recentLogs' => $recentLogs,
             'smtpStatus' => $this->smtpStatus(),
             'can' => $this->permissions(),
-            'backendReady' => false,
+            'backendReady' => true,
         ]);
     }
 
@@ -329,7 +333,7 @@ class EmailReportController extends Controller
             'reportTypes' => $this->reportTypes(),
             'branches' => $this->accessibleBranches(),
             'can' => $this->permissions(),
-            'backendReady' => false,
+            'backendReady' => true,
         ]);
     }
 
@@ -342,7 +346,7 @@ class EmailReportController extends Controller
             'reportTypes' => $this->reportTypes(),
             'branches' => $this->accessibleBranches(),
             'smtpStatus' => $this->smtpStatus(),
-            'backendReady' => false,
+            'backendReady' => true,
         ]);
     }
 
@@ -423,7 +427,7 @@ class EmailReportController extends Controller
             'reportId' => $report->id,
             'logs' => $logs,
             'can' => $this->permissions(),
-            'backendReady' => false,
+            'backendReady' => true,
         ]);
     }
 
@@ -456,7 +460,7 @@ class EmailReportController extends Controller
             'reportTypes' => $this->reportTypes(),
             'branches' => $this->accessibleBranches(),
             'smtpStatus' => $this->smtpStatus(),
-            'backendReady' => false,
+            'backendReady' => true,
         ]);
     }
 
@@ -569,7 +573,7 @@ class EmailReportController extends Controller
             'logs' => $logs,
             'filters' => $request->only(['from_date', 'to_date', 'report_id', 'recipient', 'status']),
             'reportsList' => $reportsList,
-            'backendReady' => false,
+            'backendReady' => true,
         ]);
     }
 
@@ -577,10 +581,27 @@ class EmailReportController extends Controller
     {
         $this->authorizePermission('email_reports.send');
 
-        $report = EmailReport::findOrFail($id);
+        $report = EmailReport::with('branch')->findOrFail($id);
         $this->authorizeReportAccess($report);
 
-        return back()->with('error', 'سيتم تفعيل الإرسال الفوري في المرحلة الثانية من محرك التقارير البريدية.');
+        $log = EmailReportLog::create([
+            'business_id' => $report->business_id,
+            'branch_id' => $report->branch_id,
+            'email_report_id' => $report->id,
+            'report_name' => $report->name,
+            'report_type' => $report->report_type,
+            'branch_name' => $report->branch?->name ?? 'جميع الفروع',
+            'idempotency_key' => hash('sha256', 'manual:' . $report->id . ':' . Str::uuid()),
+            'trigger_type' => 'manual',
+            'recipients' => $report->recipients ?? [],
+            'file_format' => $report->file_format,
+            'status' => 'not_sent',
+            'triggered_by' => Auth::id(),
+        ]);
+
+        EmailReportDispatchJob::dispatch($log->id);
+
+        return back()->with('success', "تمت جدولة إرسال التقرير «{$report->name}» بنجاح.");
     }
 
     public function retryLog(int $logId): RedirectResponse
@@ -596,6 +617,64 @@ class EmailReportController extends Controller
             abort_if(! $user->branch_id || (int) $log->branch_id !== (int) $user->branch_id, 403);
         }
 
-        return back()->with('error', 'سيتم تفعيل إعادة المحاولة في المرحلة الثانية من محرك التقارير البريدية.');
+        if ($log->status === 'sent') {
+            return back()->with('error', 'تم إرسال هذا التقرير مسبقاً ولا يمكن إعادة محاولته.');
+        }
+
+        if ($log->status === 'processing' && $log->locked_until && $log->locked_until->isFuture()) {
+            return back()->with('error', 'التقرير قيد المعالجة حالياً.');
+        }
+
+        $retryLog = EmailReportLog::create([
+            'business_id' => $log->business_id,
+            'branch_id' => $log->branch_id,
+            'email_report_id' => $log->email_report_id,
+            'report_name' => $log->report_name,
+            'report_type' => $log->report_type,
+            'branch_name' => $log->branch_name,
+            'idempotency_key' => hash('sha256', 'retry:' . $log->id . ':' . Str::uuid()),
+            'trigger_type' => 'retry',
+            'recipients' => $log->recipients ?? [],
+            'file_format' => $log->file_format,
+            'status' => 'not_sent',
+            'triggered_by' => Auth::id(),
+        ]);
+
+        EmailReportDispatchJob::dispatch($retryLog->id);
+
+        return back()->with('success', 'تمت إعادة جدولة إرسال التقرير بنجاح.');
+    }
+
+    public function downloadLog(int $logId): BinaryFileResponse
+    {
+        $this->authorizePermission('email_reports.view');
+
+        $log = EmailReportLog::findOrFail($logId);
+        $user = Auth::user();
+        $businessId = $this->currentBusinessId();
+
+        abort_if(! $user || ! $businessId || (int) $log->business_id !== (int) $businessId, 403);
+        if (! $user->can('branches.view_all')) {
+            abort_if(! $user->branch_id || (int) $log->branch_id !== (int) $user->branch_id, 403);
+        }
+
+        if ($log->file_deleted_at !== null || empty($log->file_path)) {
+            abort(404, 'ملف التقرير غير متوفر أو تم حذفه.');
+        }
+
+        $disk = Storage::disk('local');
+        $baseDir = realpath($disk->path("email-reports/{$businessId}"));
+        $targetPath = realpath($disk->path($log->file_path));
+
+        if ($baseDir === false || $targetPath === false || ! is_file($targetPath)) {
+            abort(404, 'ملف التقرير غير موجود.');
+        }
+
+        $prefix = rtrim($baseDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if (! str_starts_with($targetPath, $prefix)) {
+            abort(403, 'مسار الملف غير صالح.');
+        }
+
+        return response()->download($targetPath, basename($targetPath));
     }
 }

@@ -283,6 +283,8 @@
     "serials.accept_return": "قبول مرتجع بسيريال",
     "serials.view": "عرض الأرقام التسلسلية",
     "settings.barcodes.view": "إعدادات الباركود",
+    "settings.backups.manage": "إدارة النسخ الاحتياطي والاستعادة",
+    "settings.backups.view": "عرض النسخ الاحتياطي وصحة النظام",
     "settings.branches.view": "إعدادات الفروع",
     "settings.business.view": "إعدادات المنشأة",
     "settings.currencies.view": "إعدادات العملات",

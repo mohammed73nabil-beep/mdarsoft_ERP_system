@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
-import { Building2, Save, Upload, Lock, Calendar, Mail } from 'lucide-react';
+import { Building2, Save, Upload, Lock, Calendar, Mail, ShieldCheck } from 'lucide-react';
 
 const SETTINGS_TABS = [
     { key: 'business', label: 'النشاط', active: true },
@@ -240,14 +240,28 @@ export default function SettingsBusiness({ business, logoUrl, activeFiscalYear, 
         <AppLayout>
             <Head title="إعدادات الشركة والمنشأة" />
             <div style={{ padding: '24px', maxWidth: '1240px', margin: '0 auto' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '24px' }}>
-                    <div style={{ width: '48px', height: '48px', borderRadius: '14px', background: 'linear-gradient(135deg, #4f46e5, #6366f1)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 16px rgba(79, 70, 229, 0.25)' }}>
-                        <Building2 size={24} color="#fff" />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '24px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '14px', background: 'linear-gradient(135deg, #4f46e5, #6366f1)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 16px rgba(79, 70, 229, 0.25)' }}>
+                            <Building2 size={24} color="#fff" />
+                        </div>
+                        <div>
+                            <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>إعدادات الشركة والمنشأة</h1>
+                            <p style={{ margin: '4px 0 0', fontSize: '14px', color: '#64748b' }}>إدارة جميع تبويبات إعدادات النشاط والتشغيل والنظام</p>
+                        </div>
                     </div>
-                    <div>
-                        <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>إعدادات الشركة والمنشأة</h1>
-                        <p style={{ margin: '4px 0 0', fontSize: '14px', color: '#64748b' }}>إدارة جميع تبويبات إعدادات النشاط والتشغيل والنظام</p>
-                    </div>
+                    <Link
+                        href="/settings/backups"
+                        style={{
+                            display: 'inline-flex', alignItems: 'center', gap: '8px',
+                            padding: '10px 16px', borderRadius: '10px',
+                            background: '#eef2ff', color: '#4338ca', border: '1px solid #c7d2fe',
+                            fontSize: '14px', fontWeight: 700, textDecoration: 'none',
+                        }}
+                    >
+                        <ShieldCheck size={18} />
+                        <span>النسخ الاحتياطي وصحة النظام</span>
+                    </Link>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: '20px', alignItems: 'start' }}>
