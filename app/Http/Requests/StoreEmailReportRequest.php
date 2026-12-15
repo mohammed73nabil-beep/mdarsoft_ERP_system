@@ -9,6 +9,7 @@ use Illuminate\Validation\Validator;
 class StoreEmailReportRequest extends FormRequest
 {
     public const REPORT_SCOPES = [
+        'all_reports_summary' => ['summary'],
         'sales' => ['summary', 'detailed', 'by_branch'],
         'purchases' => ['summary', 'detailed'],
         'expenses' => ['by_category', 'detailed'],

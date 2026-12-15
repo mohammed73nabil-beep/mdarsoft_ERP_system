@@ -26,6 +26,9 @@ const WEEKDAYS = [
 ];
 
 const DATA_SCOPE_OPTIONS = {
+    all_reports_summary: [
+        { value: 'summary', label: 'ملخص كامل التقارير السبعة (موصى به)' },
+    ],
     sales: [
         { value: 'summary', label: 'ملخص المبيعات' },
         { value: 'detailed', label: 'تفصيلي بالفواتير' },
@@ -239,6 +242,14 @@ export default function EmailReportForm({
                                 <p className="mt-1 text-xs font-semibold text-rose-600">
                                     {clientErrors.report_type || form.errors.report_type}
                                 </p>
+                            )}
+                            {form.data.report_type === 'all_reports_summary' && (
+                                <div className="mt-2.5 p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-700 leading-relaxed">
+                                    <span className="font-bold text-[#1E6CB6] block mb-0.5">
+                                        التقرير الشامل الموحد:
+                                    </span>
+                                    سيقوم النظام بتجميع كافة التقارير السبعة (المبيعات، المشتريات، المصروفات، الأرباح والخسائر، أرصدة المخزون، الخزائن والبنوك، والملخص المالي اليومي) في رسالة بريدية واحدة ومرفق واحد منظم.
+                                </div>
                             )}
                         </div>
 

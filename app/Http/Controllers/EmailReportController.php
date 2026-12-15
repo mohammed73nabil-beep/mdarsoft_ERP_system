@@ -30,6 +30,13 @@ class EmailReportController extends Controller
     {
         return [
             [
+                'key' => 'all_reports_summary',
+                'label' => 'التقرير الشامل الموحد (ملخص كامل التقارير)',
+                'description' => 'تجميع كافة التقارير السبعة المعتمدة في رسالة بريدية واحدة ومرفق واحد منظم.',
+                'data_source_ready' => true,
+                'reason' => null,
+            ],
+            [
                 'key' => 'sales',
                 'label' => 'تقرير المبيعات',
                 'description' => 'ملخص فواتير المبيعات والضرائب والمدفوعات حسب الفرع.',
