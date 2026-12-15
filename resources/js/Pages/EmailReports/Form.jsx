@@ -350,14 +350,37 @@ export default function EmailReportForm({
 
                         <div>
                             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                                وقت الإرسال <span className="text-rose-600">*</span>
+                                وقت الإرسال (نظام 24 ساعة) <span className="text-rose-600">*</span>
                             </label>
-                            <input
-                                type="time"
-                                value={form.data.send_time}
-                                onChange={(e) => form.setData('send_time', e.target.value)}
-                                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]"
-                            />
+                            <div className="flex items-center gap-2" dir="ltr">
+                                <select
+                                    aria-label="الساعة"
+                                    value={(form.data.send_time || '08:00').split(':')[0] || '08'}
+                                    onChange={(e) => {
+                                        const mm = (form.data.send_time || '08:00').split(':')[1] || '00';
+                                        form.setData('send_time', `${e.target.value}:${mm}`);
+                                    }}
+                                    className="flex-1 h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]"
+                                >
+                                    {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((hh) => (
+                                        <option key={hh} value={hh}>{hh}</option>
+                                    ))}
+                                </select>
+                                <span className="font-mono font-black text-slate-500">:</span>
+                                <select
+                                    aria-label="الدقيقة"
+                                    value={(form.data.send_time || '08:00').split(':')[1] || '00'}
+                                    onChange={(e) => {
+                                        const hh = (form.data.send_time || '08:00').split(':')[0] || '08';
+                                        form.setData('send_time', `${hh}:${e.target.value}`);
+                                    }}
+                                    className="flex-1 h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]"
+                                >
+                                    {Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map((mm) => (
+                                        <option key={mm} value={mm}>{mm}</option>
+                                    ))}
+                                </select>
+                            </div>
                             {clientErrors.send_time && (
                                 <p className="mt-1 text-xs font-semibold text-rose-600">{clientErrors.send_time}</p>
                             )}

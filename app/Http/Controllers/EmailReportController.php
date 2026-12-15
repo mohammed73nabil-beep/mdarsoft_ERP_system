@@ -599,9 +599,18 @@ class EmailReportController extends Controller
             'triggered_by' => Auth::id(),
         ]);
 
-        EmailReportDispatchJob::dispatch($log->id);
+        try {
+            EmailReportDispatchJob::dispatchSync($log->id);
+        } catch (\Throwable $e) {
+            return back()->with('error', 'تعذر إرسال التقرير فوراً: ' . $e->getMessage());
+        }
 
-        return back()->with('success', "تمت جدولة إرسال التقرير «{$report->name}» بنجاح.");
+        $log->refresh();
+        if ($log->status === 'failed') {
+            return back()->with('error', 'فشل إرسال التقرير: ' . ($log->error_message ?: 'تحقق من إعدادات البريد (SMTP).'));
+        }
+
+        return back()->with('success', "تم إرسال التقرير «{$report->name}» فوراً بنجاح.");
     }
 
     public function retryLog(int $logId): RedirectResponse
@@ -640,9 +649,18 @@ class EmailReportController extends Controller
             'triggered_by' => Auth::id(),
         ]);
 
-        EmailReportDispatchJob::dispatch($retryLog->id);
+        try {
+            EmailReportDispatchJob::dispatchSync($retryLog->id);
+        } catch (\Throwable $e) {
+            return back()->with('error', 'تعذر إعادة إرسال التقرير: ' . $e->getMessage());
+        }
 
-        return back()->with('success', 'تمت إعادة جدولة إرسال التقرير بنجاح.');
+        $retryLog->refresh();
+        if ($retryLog->status === 'failed') {
+            return back()->with('error', 'فشل إعادة إرسال التقرير: ' . ($retryLog->error_message ?: 'تحقق من إعدادات البريد (SMTP).'));
+        }
+
+        return back()->with('success', 'تمت إعادة إرسال التقرير بنجاح.');
     }
 
     public function downloadLog(int $logId): BinaryFileResponse
