@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Branch;
+use App\Models\Brand;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductSerial;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
 use App\Models\Warehouse;
+use App\Services\SerializedStocktakingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -16,6 +19,72 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StocktakingReportController extends Controller
 {
+    /**
+     * تقرير جرد الأجهزة بالسيريال (Serialized Stocktaking Report)
+     */
+    public function serials(Request $request, SerializedStocktakingService $service): Response
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->can('inventory.view') || $user->can('inventory.stocktaking_sale.view') || $user->can('inventory.stocktaking_cost.view')),
+            403,
+            'غير مصرح لك بعرض تقرير جرد الأجهزة بالسيريال.'
+        );
+
+        $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
+        $canViewCost = (bool) ($user->can('inventory.view_cost'));
+
+        $query = $service->buildSerialsQuery($request, $allowedWarehouseIds);
+        $kpis = $service->computeKpis($query, $canViewCost);
+
+        $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
+        $serials = $query->paginate($perPage)->withQueryString();
+        $serials->getCollection()->transform(fn (ProductSerial $s) => $service->transformSerialRow($s, $canViewCost));
+
+        $allowedBranchIds = Warehouse::whereIn('id', $allowedWarehouseIds)->pluck('branch_id')->unique()->filter();
+
+        return Inertia::render('Inventory/Reports/StocktakingSerials', [
+            'serials'     => $serials,
+            'kpis'        => $kpis,
+            'canViewCost' => $canViewCost,
+            'filters'     => [
+                'branch_id'    => $request->input('branch_id', ''),
+                'warehouse_id' => $request->input('warehouse_id', ''),
+                'category_id'  => $request->input('category_id', ''),
+                'brand_id'     => $request->input('brand_id', ''),
+                'status'       => $request->input('status', 'in_stock'),
+                'search'       => $request->input('search', ''),
+                'per_page'     => $perPage,
+            ],
+            'branches'    => Branch::whereIn('id', $allowedBranchIds)->select('id', 'name')->get(),
+            'warehouses'  => Warehouse::whereIn('id', $allowedWarehouseIds)->select('id', 'name', 'branch_id')->get(),
+            'categories'  => ProductCategory::select('id', 'name')->orderBy('name')->get(),
+            'brands'      => Brand::select('id', 'name')->orderBy('name')->get(),
+        ]);
+    }
+
+    /**
+     * تصدير جرد الأجهزة بالسيريال إلى Excel (.xlsx) أو CSV
+     */
+    public function exportSerials(Request $request, SerializedStocktakingService $service): StreamedResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->can('inventory.view') || $user->can('inventory.stocktaking_sale.view') || $user->can('inventory.stocktaking_cost.view')),
+            403,
+            'غير مصرح لك بتصدير تقرير جرد الأجهزة بالسيريال.'
+        );
+
+        $allowedWarehouseIds = $this->getAllowedWarehouseIds($user);
+        $canViewCost = (bool) ($user->can('inventory.view_cost'));
+
+        if ($request->query('format') === 'csv') {
+            return $service->exportCsv($request, $allowedWarehouseIds, $canViewCost);
+        }
+
+        return $service->exportXlsx($request, $allowedWarehouseIds, $canViewCost);
+    }
+
     /**
      * تقرير جرد بسعر التكلفة (Stocktaking at Cost Price)
      */

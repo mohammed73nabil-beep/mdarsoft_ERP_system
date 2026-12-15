@@ -76,6 +76,7 @@ export const menuConfig = [
             { key: 'inventory_stocktaking_cost', label: 'تقرير جرد بسعر التكلفة', href: '/inventory/reports/stocktaking-cost', permission: 'inventory.stocktaking_cost.view', enabled: true },
             { key: 'inventory_stocktaking_sale', label: 'تقرير جرد بسعر البيع', href: '/inventory/reports/stocktaking-sale', permission: 'inventory.stocktaking_sale.view', enabled: true },
             { key: 'inventory_stocktaking_no_price', label: 'تقرير جرد بدون أسعار', href: '/inventory/reports/stocktaking-no-price', permission: 'inventory.stocktaking_no_price.view', enabled: true },
+            { key: 'inventory_stocktaking_serials', label: 'جرد الأجهزة بالسيريال', href: '/inventory/reports/stocktaking-serials', permission: 'inventory.view', enabled: true },
             { key: 'inventory_summary_report', label: 'ملخص تقرير المخزون', href: '/inventory/reports/summary', permission: 'inventory.summary_report.view', enabled: true },
             { key: 'inventory_delivery_voucher', label: 'أذن صرف', href: '/inventory/vouchers/delivery', permission: 'inventory.delivery_voucher.view', enabled: true },
             { key: 'inventory_receiving_voucher', label: 'أذن إضافة', href: '/inventory/vouchers/receiving', permission: 'inventory.receiving_voucher.view', enabled: true },

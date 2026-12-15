@@ -19,7 +19,8 @@ import {
     FileText,
     ExternalLink,
     Hash,
-    CheckCircle2
+    CheckCircle2,
+    Copy
 } from 'lucide-react';
 
 export default function Create({ warehouses = [], products = [], initialProduct = null }) {
@@ -183,6 +184,20 @@ export default function Create({ warehouses = [], products = [], initialProduct 
         if (data.lines.length <= 1) return;
         const newLines = [...data.lines];
         newLines.splice(index, 1);
+        setData('lines', newLines);
+    };
+
+    const duplicateLine = (index) => {
+        const source = data.lines[index];
+        if (!source) return;
+        const cloned = {
+            ...source,
+            quantity: source.tracking_type === 'serial' ? 1 : source.quantity,
+            serials_text: '',
+            serials: [],
+        };
+        const newLines = [...data.lines];
+        newLines.splice(index + 1, 0, cloned);
         setData('lines', newLines);
     };
 
@@ -594,10 +609,10 @@ export default function Create({ warehouses = [], products = [], initialProduct 
                                         <th className="py-3 px-3 min-w-[120px]">تكلفة الوحدة (قبل الخصم)</th>
                                         <th className="py-3 px-3 min-w-[120px]">تكلفة الوحدة (قبل الضريبة)</th>
                                         <th className="py-3 px-3 min-w-[110px]">الاجمالي قبل الضريبة</th>
-                                        <th className="py-3 px-3 min-w-[100px]">ضريبة الاصناف</th>
-                                        <th className="py-3 px-3 min-w-[110px]">صافي التكلفة</th>
+                                        <th className="py-3 px-3 min-w-[110px]">ضريبة الاصناف (%)</th>
+                                        <th className="py-3 px-3 min-w-[120px]">تكلفة الوحدة (بعد الضريبة)</th>
                                         <th className="py-3 px-3 min-w-[120px]">اجمالي الصنف</th>
-                                        <th className="py-3 px-3 w-12 text-center">حذف</th>
+                                        <th className="py-3 px-3 w-20 text-center">إجراءات</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -717,17 +732,27 @@ export default function Create({ warehouses = [], products = [], initialProduct 
                                                         {totalLine.toFixed(2)} ر.س
                                                     </td>
 
-                                                    {/* Delete Line */}
+                                                    {/* Actions: Duplicate & Delete Line */}
                                                     <td className="py-3 px-3 text-center">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removeLine(idx)}
-                                                            disabled={data.lines.length <= 1}
-                                                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed"
-                                                            title="حذف هذا الصنف"
-                                                        >
-                                                            <Trash2 size={16} />
-                                                        </button>
+                                                        <div className="inline-flex items-center gap-1">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => duplicateLine(idx)}
+                                                                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
+                                                                title="تكرار السطر بنفس المنتج والسعر مع تفريغ السيريال"
+                                                            >
+                                                                <Copy size={15} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeLine(idx)}
+                                                                disabled={data.lines.length <= 1}
+                                                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                                                title="حذف هذا الصنف"
+                                                            >
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        </div>
                                                     </td>
                                                 </tr>
 

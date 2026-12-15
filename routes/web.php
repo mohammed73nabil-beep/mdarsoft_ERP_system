@@ -194,6 +194,8 @@ Route::post('/inventory/opening-stock/{openingStock}/post', [\App\Http\Controlle
 Route::get('/inventory/reports/stocktaking-cost', [\App\Http\Controllers\StocktakingReportController::class, 'cost'])->name('inventory.reports.stocktaking_cost');
 Route::get('/inventory/reports/stocktaking-sale', [\App\Http\Controllers\StocktakingReportController::class, 'sale'])->name('inventory.reports.stocktaking_sale');
 Route::get('/inventory/reports/stocktaking-no-price', [\App\Http\Controllers\StocktakingReportController::class, 'noPrice'])->name('inventory.reports.stocktaking_no_price');
+Route::get('/inventory/reports/stocktaking-serials', [\App\Http\Controllers\StocktakingReportController::class, 'serials'])->name('inventory.reports.stocktaking_serials');
+Route::get('/inventory/reports/stocktaking-serials/export', [\App\Http\Controllers\StocktakingReportController::class, 'exportSerials'])->name('inventory.reports.stocktaking_serials.export');
 Route::get('/inventory/reports/summary', [\App\Http\Controllers\StocktakingReportController::class, 'summary'])->name('inventory.reports.summary');
 Route::get('/inventory/reports/product-ledger/{product?}', [\App\Http\Controllers\StocktakingReportController::class, 'productLedger'])->name('inventory.reports.product_ledger');
 Route::get('/inventory/stocktaking-session', [\App\Http\Controllers\StocktakingSessionController::class, 'index'])->name('inventory.stocktaking_session');

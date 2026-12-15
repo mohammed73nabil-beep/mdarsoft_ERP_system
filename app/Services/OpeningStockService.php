@@ -44,6 +44,9 @@ class OpeningStockService
                         throw new InvalidArgumentException("Serial ID required for line {$line->id}.");
                     }
 
+                    // Ensure per-device cost_price in product_serials matches this line's exact unit_cost
+                    $line->serial()->update(['cost_price' => $cost]);
+
                     $this->stockService->recordIn(
                         productId: $line->product_id,
                         variationId: $line->variation_id,

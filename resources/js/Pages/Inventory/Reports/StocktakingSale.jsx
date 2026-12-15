@@ -132,6 +132,12 @@ export default function StocktakingSale({ balances, filters, warehouses, categor
                         الجرد بالتكلفة
                     </Link>
                     <Link
+                        href="/inventory/reports/stocktaking-serials"
+                        className="px-3.5 py-1.5 rounded-xl font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition"
+                    >
+                        جرد الأجهزة بالسيريال / تصدير Excel
+                    </Link>
+                    <Link
                         href="/inventory/reports/stocktaking-sale"
                         className="px-3.5 py-1.5 rounded-xl font-bold bg-[#2167B2] text-white shadow-xs transition"
                     >
