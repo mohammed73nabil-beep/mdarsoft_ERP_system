@@ -29,7 +29,7 @@ class EmailReportMailerService
 
         $port = (int) ($settings['mail_port'] ?? 587);
         $username = (string) ($settings['mail_username'] ?? '');
-        $password = $this->decryptPassword((string) ($settings['mail_password_encrypted'] ?? $settings['mail_password_encrypted'] ?? $settings['mail_password'] ?? ''));
+        $password = $this->decryptPassword((string) ($settings['mail_password_encrypted'] ?? $settings['mail_password_encrypted'] ?? $settings['mail_password_encrypted'] ?? $settings['mail_password'] ?? ''));
         $encryption = (string) ($settings['mail_encryption'] ?? 'tls');
         $fromName = (string) ($settings['mail_from_name'] ?? config('app.name'));
 
